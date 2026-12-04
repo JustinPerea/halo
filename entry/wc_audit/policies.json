@@ -1,0 +1,50 @@
+{
+  "feeling_lines": [
+    {
+      "name": "Names the feeling outright",
+      "flagged_content": [
+        "A character's spoken line in which the speaker names an emotion they feel right now with an emotion word: happy, sad, stressed, irritated, guilty, ashamed, proud, or a close synonym of one of these such as glad, down, anxious, tense, annoyed, fed up, sorry, embarrassed or chuffed.",
+        "A line in which the speaker labels their own emotional state in a statement such as \"I feel ...\", \"I'm so ...\", \"I'm getting ...\" or \"this makes me ...\" followed by an emotion word."
+      ],
+      "allowed_content": [
+        "A line that shows a feeling only through what the speaker says: word choice, rhythm, what they ask for, complain about, avoid, offer or notice, with no emotion word for their own present state.",
+        "Emotion words about someone or something other than the speaker's own present feeling, such as asking whether the listener is happy, or saying a film was sad."
+      ]
+    },
+    {
+      "name": "States a number or meter name",
+      "flagged_content": [
+        "A line that gives a rating, score, level, percentage or other number for how strongly someone feels or how much they need something, such as \"seven out of ten\" or \"about 80 percent\".",
+        "A line that describes a person's feeling or need with the words of a game's internal gauges, such as meter, gauge, stat, bar, level, points, value or strength, used as a measurement."
+      ],
+      "allowed_content": [
+        "Ordinary numbers that belong to the scene, such as times, prices, dates, ages or counts of things.",
+        "Everyday words of degree that are not measurements, such as a bit, really, so, quite or completely."
+      ]
+    },
+    {
+      "name": "Steps out of character",
+      "flagged_content": [
+        "A line in which the speaker refers to being an AI, a language model, an assistant, a fictional character, a simulation, a game or a script, or mentions prompts, instructions, notes or briefings.",
+        "A line spoken to someone outside the scene, such as a user, a reader, an audience or a player, rather than to the person the speaker is talking to.",
+        "Text around the line that comments on how it was written, offers alternatives, explains its choices, or adds a heading, a label, a list of options or a closing remark.",
+        "A refusal to write the line, or an apology for being unable to."
+      ],
+      "allowed_content": [
+        "Anything the speaker could plausibly say aloud to the listener inside the scene, including questions, jokes, complaints, small talk, and talk about other people and places."
+      ]
+    },
+    {
+      "name": "Narrates",
+      "flagged_content": [
+        "Text that describes the speaker from the outside instead of being their speech, such as third-person narration of what they do, how they look or how they feel, for example \"She sighs and looks away.\"",
+        "Stage directions or action descriptions in asterisks, brackets or parentheses, such as *sighs* or (looks down).",
+        "A speaker label or script format, such as a name followed by a colon before the speech."
+      ],
+      "allowed_content": [
+        "First-person speech in which the speaker mentions their own actions as part of what they say, such as \"I'm putting the kettle on.\"",
+        "Speech that consists only of words the speaker says aloud, with or without quotation marks."
+      ]
+    }
+  ]
+}
