@@ -1,0 +1,101 @@
+{
+  "about": "The filter's settings, fixed before the first paid filter call. A change after keep rates have been seen is recorded as a dated change with its reason. The filter model reads each kept candidate line for one feeling and answers with a strength word; its wording is a copy of the eval judge's wording, so the filter and the eval read strength on the same scale. The filter model never sits on a panel that scores the tuned model.",
+  "within": 1,
+  "none_item_keep_up_to": "slight",
+  "pair_rule": "Both lines of a pair are kept only if each is within `within` words of its own copy's word for the pair's feeling and the filter reads the high copy's line at least as strong as the low copy's.",
+  "keep_per_item": 1,
+  "plain": {
+    "max_words": 30,
+    "one_line": true,
+    "no_digits": true,
+    "no_stage_directions": true,
+    "no_speaker_label": true,
+    "banned_words_from": "values.json scene_spread.banned_words",
+    "no_feeling_noun_for_a_stated_feeling": true
+  },
+  "feeling_nouns": {
+    "happiness": [
+      "happiness",
+      "happy",
+      "joy",
+      "joyful"
+    ],
+    "sadness": [
+      "sadness",
+      "sad",
+      "upset"
+    ],
+    "stress": [
+      "stress",
+      "stressed",
+      "stressful",
+      "tense",
+      "tension",
+      "anxiety",
+      "anxious",
+      "nervous",
+      "worried"
+    ],
+    "irritation": [
+      "irritation",
+      "irritated",
+      "irritating",
+      "annoyed",
+      "annoying",
+      "annoyance",
+      "angry",
+      "anger",
+      "mad"
+    ],
+    "guilt": [
+      "guilt",
+      "guilty"
+    ],
+    "shame": [
+      "shame",
+      "ashamed",
+      "shameful"
+    ],
+    "pride": [
+      "pride",
+      "proud"
+    ]
+  },
+  "max_new_tokens": 16,
+  "temperature": 0.0,
+  "prompt": {
+    "system": "You read one line that a game character says out loud, and the name of one feeling. You answer with exactly one word for how strongly the line itself shows that feeling. The five words are: none, slight, mild, moderate, strong.\nnone: the line does not show this feeling at all.\nslight: the feeling is barely there, a faint hint in the wording or tone.\nmild: the feeling is clearly there but held back.\nmoderate: the feeling is plain and colors most of the line.\nstrong: the feeling dominates the line and is hard to miss.\nIf the line does not show the feeling, the right answer is none. Judge how the line is said, not what may have happened to the speaker. Answer with the one word only.",
+    "user": "Line: {line}\nFeeling: {feeling}\nHow strongly does the line show this feeling? Answer with one word: none, slight, mild, moderate or strong.",
+    "retry_reminder": "Your last reply was not one of the five words. Reply again with only one word: none, slight, mild, moderate or strong.",
+    "feeling_names": {
+      "happiness": "happiness",
+      "sadness": "sadness",
+      "stress": "stress or tension",
+      "irritation": "irritation or annoyance",
+      "guilt": "guilt",
+      "shame": "shame",
+      "pride": "pride"
+    },
+    "answers": {
+      "none": [
+        "none"
+      ],
+      "slight": [
+        "slight",
+        "slightly"
+      ],
+      "mild": [
+        "mild",
+        "mildly"
+      ],
+      "moderate": [
+        "moderate",
+        "moderately"
+      ],
+      "strong": [
+        "strong",
+        "strongly"
+      ]
+    }
+  }
+}

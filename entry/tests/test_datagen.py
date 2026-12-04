@@ -1,0 +1,192 @@
+import json
+import os
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from fixture_bank import make_bank  # noqa: E402
+
+from datagen import build, filter as filt  # noqa: E402
+from datagen.common import clean_line, fill, json_from_reply, read_json, FILTER_PATH, PROMPTS_PATH  # noqa: E402
+from datagen.draft_bank import _filler, check_section, section_clashes  # noqa: E402
+from eval.judge import load_prompt  # noqa: E402
+from eval.pairs import choose_feeling, draw_pairs  # noqa: E402
+from feeling_notes import load_values  # noqa: E402
+from feeling_notes.bank import validate  # noqa: E402
+
+VALUES = load_values()
+FS = read_json(FILTER_PATH)
+PROMPTS = read_json(PROMPTS_PATH)
+
+
+class PromptTests(unittest.TestCase):
+    def test_instructions_carry_no_content_example(self):
+        # The drafting instructions must not seed the bank with names or sentences of ours: they may hold only
+        # the schema words. A capitalised word that is not a sentence start or a schema term would be a name.
+        allowed = {"Draft", "Invent", "Answer", "Each", "Rules", "Sentences", "Rate", "The", "If", "A", "JSON",
+                   "You", "Your", "Keep", "Choose", "This", "These", "Write", "No", "Draft"}
+        text = json.dumps(PROMPTS["sections"]) + PROMPTS["draft_system"] + PROMPTS["avoid"]
+        import re
+        caps = {w for w in re.findall(r"(?<![\w<])([A-Z][a-z]+)", text)} - allowed
+        self.assertEqual(caps, set())
+
+    def test_fill_refuses_a_missing_mark(self):
+        with self.assertRaises(KeyError):
+            fill("a <<b>> c")
+
+    def test_filter_wording_is_the_judges(self):
+        jp = load_prompt()
+        for k in ("system", "user", "retry_reminder", "feeling_names", "answers"):
+            self.assertEqual(FS["prompt"][k], jp[k])
+
+    def test_filter_nouns_are_the_judges_list(self):
+        self.assertEqual(sorted(sum(FS["feeling_nouns"].values(), [])), sorted(load_prompt()["feeling_nouns"]))
+
+
+class ReplyTests(unittest.TestCase):
+    def test_json_from_reply_handles_fence_and_thinking(self):
+        self.assertEqual(json_from_reply("<think>x [1]</think>```json\n[\"a\", \"b\"]\n```"), ["a", "b"])
+        self.assertEqual(json_from_reply('Sure: {"k": 1} done'), {"k": 1})
+        with self.assertRaises(ValueError):
+            json_from_reply("no json here")
+
+    def test_clean_line(self):
+        self.assertEqual(clean_line(' "Go home." '), "Go home.")
+        self.assertEqual(clean_line('"A," she said, "b."'), '"A," she said, "b."')
+
+
+class SectionTests(unittest.TestCase):
+    def test_filler_is_a_valid_bank(self):
+        validate(_filler("train"), VALUES)
+
+    def test_a_section_with_a_feeling_word_is_refused(self):
+        people = make_bank("north", "train")["people"]
+        people[0]["talk"] = ["sounds sad today"]
+        with self.assertRaisesRegex(ValueError, "feeling word"):
+            check_section("people", people, "train", VALUES)
+
+    def test_clashes_find_near_copies(self):
+        a, b = make_bank("north", "train"), make_bank("south", "heldout")
+        self.assertTrue(section_clashes(a, b, "topics"))
+        self.assertEqual(section_clashes(a, make_bank("zzzzzqqq", "heldout") | {"places": []}, "places"), [])
+
+
+def item(noted, strongest, seed=1, pair=None):
+    return {"item_id": "i", "seed": seed, "noted": noted, "strongest": strongest, "pair_id": pair}
+
+
+class FilterTests(unittest.TestCase):
+    def test_plain_checks(self):
+        it = item([["sadness", "mild", None]], ["sadness", "mild"])
+        self.assertEqual(filt.plain_problems("Fine, let us go.", it, FS, VALUES), [])
+        self.assertIn("digit", filt.plain_problems("Give me 5 minutes.", it, FS, VALUES))
+        self.assertIn("names_a_stated_feeling", filt.plain_problems("I am so sad.", it, FS, VALUES))
+        self.assertEqual(filt.plain_problems("You look happy.", it, FS, VALUES), [])
+        self.assertIn("too_long", filt.plain_problems(" ".join(["word"] * 31), it, FS, VALUES))
+        self.assertIn("stage_direction", filt.plain_problems("*sighs* Fine.", it, FS, VALUES))
+        self.assertIn("speaker_label", filt.plain_problems("Quob: Fine.", it, FS, VALUES))
+        self.assertIn("banned_word", filt.plain_problems("Check the meter.", it, FS, VALUES))
+        self.assertEqual(filt.plain_problems("", it, FS, VALUES), ["empty"])
+
+    def test_within_one(self):
+        self.assertTrue(filt._ok("moderate", "mild", "single", FS))
+        self.assertFalse(filt._ok("strong", "mild", "single", FS))
+        self.assertFalse(filt._ok(None, "mild", "single", FS))
+        self.assertTrue(filt._ok("slight", "none", "none", FS))
+        self.assertFalse(filt._ok("mild", "none", "none", FS))
+
+    def test_pair_needs_high_at_least_as_strong(self):
+        lo = {"item_id": "a-low", "pair_id": "a", "pair_side": "low"}
+        hi = {"item_id": "a-high", "pair_id": "a", "pair_side": "high"}
+
+        def d(iid, i, word):
+            return {"item_id": iid, "candidate": i, "line": f"{iid}{i}", "passes": True, "filter_word": word}
+        kept = filt.select([lo, hi], [d("a-low", 0, "moderate"), d("a-high", 0, "mild"), d("a-high", 1, "strong")], FS)
+        self.assertEqual([x[1] for x in kept], ["a-low0", "a-high1"])
+        kept = filt.select([lo, hi], [d("a-low", 0, "strong"), d("a-high", 0, "mild")], FS)
+        self.assertEqual(kept, [])
+
+
+class DedupeTests(unittest.TestCase):
+    def test_exact_and_near_duplicates_dropped(self):
+        def k(i, line, pair=None):
+            return ({"item_id": f"i{i}", "pair_id": pair}, line, {})
+        kept = [k(1, "We should open the gate before the rain comes in tonight."),
+                k(2, "we should open the gate before the rain comes in tonight"),
+                k(3, "We should open the gate before the rain comes in tonight, friend."),
+                k(4, "Something else entirely about the market and its stalls.")]
+        out, dropped = build.dedupe(kept)
+        self.assertEqual([x[1][:4] for x in out], ["We s", "Some"])
+        self.assertEqual(dropped, 2)
+
+
+class PairRuleTests(unittest.TestCase):
+    def test_entry_pairs_match_the_pilot_rule_on_fixture_bank(self):
+        bank = validate(make_bank("north", "train"), VALUES)
+        ps = draw_pairs("train", 10, bank, VALUES)
+        self.assertEqual(len(ps), 10)
+        for p in ps:
+            self.assertEqual(p["feeling"], choose_feeling(p["seed"], *[
+                __import__("feeling_notes.scenes", fromlist=["words"]).words(p[s], VALUES) for s in ("low", "high")]))
+
+
+if __name__ == "__main__":
+    unittest.main()
+
+
+class MockPipelineTests(unittest.TestCase):
+    """The whole pipeline on the mock provider: banks, items, lines, filter, build."""
+
+    @classmethod
+    def setUpClass(cls):
+        import subprocess
+        cls.tmp = tempfile.TemporaryDirectory()
+        cls.run_dir = os.path.join(cls.tmp.name, "run")
+        script = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "datagen", "run.py")
+        cls.proc = subprocess.run([sys.executable, "-B", script, "--out", cls.run_dir, "--mock", "--per-cell", "1",
+                                   "--pairs", "3", "--items-max-scan", "20000"], capture_output=True, text=True)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    def test_runs_to_a_dataset(self):
+        self.assertEqual(self.proc.returncode, 0, self.proc.stderr[-2000:])
+        rows = [json.loads(x) for x in open(os.path.join(self.run_dir, "dataset", "data", "train.jsonl"))]
+        self.assertTrue(rows)
+        for r in rows:
+            self.assertEqual([m["role"] for m in r["messages"]], ["system", "user", "assistant"])
+            self.assertTrue(r["teacher"].startswith("mock:"))
+            self.assertEqual(r["seed"] // 1_000_000, 1)  # training seeds only
+        card = open(os.path.join(self.run_dir, "run_report.md")).read()
+        self.assertIn("mock run", card)
+        self.assertEqual(sorted(os.listdir(os.path.join(self.run_dir, "dataset"))), ["data", "halo_train.jsonl"])
+        report = read_json(os.path.join(self.run_dir, "build_report.json"))
+        self.assertEqual(report["overlap"]["leaks"], [])
+        self.assertIn("per_note_word", report["keep_rates"])
+
+    def test_banks_carry_provenance_and_mock_is_refused_for_a_real_build(self):
+        for part in ("train", "heldout"):
+            bank = read_json(os.path.join(self.run_dir, "banks", f"{part}.json"))
+            self.assertEqual(build.check_provenance(bank, allow_mock=True), [])
+            self.assertTrue(build.check_provenance(bank, allow_mock=False))
+            self.assertTrue(all(r["source"].startswith("mock:") for r in bank["people"]))
+
+    def test_banks_share_nothing(self):
+        from feeling_notes.overlap import bank_overlap
+        a = read_json(os.path.join(self.run_dir, "banks", "train.json"))
+        b = read_json(os.path.join(self.run_dir, "banks", "heldout.json"))
+        r = bank_overlap(a, b)
+        self.assertEqual((r["exact"], r["near"]), (0, 0))
+        self.assertEqual({k: a[k] for k in ("headings", "fixed_prompt")}, {k: b[k] for k in ("headings", "fixed_prompt")})
+
+    def test_rerun_asks_nothing_again(self):
+        import subprocess
+        script = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "datagen", "run.py")
+        before = len(open(os.path.join(self.run_dir, "ledger.md.calls.jsonl")).readlines())
+        p = subprocess.run([sys.executable, "-B", script, "--out", self.run_dir, "--mock", "--steps",
+                            "bank,items,lines,filter"], capture_output=True, text=True)
+        self.assertEqual(p.returncode, 0, p.stderr[-1000:])
+        after = len(open(os.path.join(self.run_dir, "ledger.md.calls.jsonl")).readlines())
+        self.assertEqual(before, after)

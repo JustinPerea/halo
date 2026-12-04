@@ -1,0 +1,126 @@
+"""The training files (entry/train): the config, the dataset rewrite and the smoke script."""
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+
+import yaml
+
+ENTRY = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+TRAIN = os.path.join(ENTRY, "train")
+CONFIG = os.path.join(TRAIN, "sft_feeling_lines_lora.yaml")
+EXAMPLE = os.path.join(ENTRY, "..", "..", "..", "halo-private", "examples", "sft", "qwen3",
+                       "qwen3-4b-ultrachat-lora.yaml")
+NOTES = os.path.join(ENTRY, "..", "implementation-notes.md")
+# Standard trainer arguments added to the example's keys (trl's SFTConfig extends transformers' TrainingArguments).
+ADDED = {"seed", "data_seed", "model_revision"}  # model_revision: trl's ModelConfig
+
+
+class ConfigTests(unittest.TestCase):
+    def setUp(self):
+        with open(CONFIG, encoding="utf-8") as f:
+            self.cfg = yaml.safe_load(f)
+
+    def test_settings_from_the_brief(self):
+        c = self.cfg
+        self.assertEqual(c["model_name_or_path"], "Qwen/Qwen3-4B-Instruct-2507")
+        self.assertEqual((c["lora_r"], c["lora_alpha"], c["learning_rate"]), (64, 128, 1e-4))
+        self.assertEqual(c["assistant_message_template"], "<|im_start|>assistant\n")
+        self.assertEqual(c["conversation_field"], "messages")
+        self.assertEqual((c["eval_strategy"], c["report_to"]), ("no", "none"))
+        self.assertNotIn("test_size", c)
+        self.assertTrue(c["packing"])
+        tp = yaml.safe_load(open(os.path.join(ENTRY, "cards", "third_party.json")))
+        self.assertEqual(c["model_revision"], tp["models"][c["model_name_or_path"]]["revision"])
+
+    @unittest.skipUnless(os.path.exists(EXAMPLE), "the private Halo copy is not next to this worktree")
+    def test_keys_are_the_examples_or_standard(self):
+        with open(EXAMPLE, encoding="utf-8") as f:
+            example = yaml.safe_load(f)
+        self.assertEqual(set(self.cfg) - set(example), ADDED)
+        self.assertEqual(self.cfg["lora_target_modules"], example["lora_target_modules"])
+
+    def test_with_dataset_rewrites_only_the_dataset(self):
+        with tempfile.TemporaryDirectory() as d:
+            data = os.path.join(d, "halo_train.jsonl")
+            open(data, "w").close()
+            out = os.path.join(d, "c.yaml")
+            r = subprocess.run([sys.executable, os.path.join(TRAIN, "with_dataset.py"), CONFIG, data, out],
+                               capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            with open(out, encoding="utf-8") as f:
+                new = yaml.safe_load(f)
+            self.assertEqual(new["dataset"], [os.path.abspath(data)])
+            self.assertEqual({k: v for k, v in new.items() if k != "dataset"},
+                             {k: v for k, v in self.cfg.items() if k != "dataset"})
+
+
+class SmokeScriptTests(unittest.TestCase):
+    def test_parses_and_checks_the_noted_warning(self):
+        path = os.path.join(TRAIN, "smoke.sh")
+        self.assertEqual(subprocess.run(["bash", "-n", path]).returncode, 0)
+        with open(path, encoding="utf-8") as f:
+            script = f.read()
+        warning = "miscompiles fla's gated delta-rule chunk backward"
+        self.assertIn(warning, script)
+        if os.path.exists(NOTES):  # the notes are in the private repository only
+            with open(NOTES, encoding="utf-8") as f:
+                self.assertIn(warning, f.read())
+        self.assertIn("import halo.model_loading.model_preparation, halo.model_loading.finalization", script)
+        self.assertIn("--max_steps=5", script)
+
+
+
+
+
+class HaloVersionCheckTests(unittest.TestCase):
+    """modal_app's image check names Halo 1.3.0 and fails on any other version. modal itself is not needed: the
+    check's code is read from the file and run here against a stand-in importlib.metadata."""
+
+    def check_code(self, required):
+        import ast
+        src = open(os.path.join(TRAIN, "modal_app.py")).read()
+        tree = ast.parse(src)
+        keep = [n for n in tree.body if (isinstance(n, ast.Assign) and any(getattr(t, "id", "") == "HALO_VERSION"
+                                                                         for t in n.targets))
+                or (isinstance(n, ast.FunctionDef) and n.name == "halo_version_check")]
+        ns = {}
+        exec(compile(ast.Module(body=keep, type_ignores=[]), "modal_app", "exec"), ns)
+        self.assertEqual(ns["HALO_VERSION"], "1.3.0")
+        return ns["halo_version_check"](required)
+
+    def run_check(self, code, installed):
+        import importlib.metadata as md
+        from unittest import mock
+
+        def version(name):
+            if name in installed:
+                return installed[name]
+            raise md.PackageNotFoundError(name)
+
+        with mock.patch.object(md, "version", version):
+            try:
+                exec(code, {})
+            except SystemExit as e:
+                return e.code or 0
+        return 0
+
+    def test_names_1_3_0_and_fails_otherwise(self):
+        code = self.check_code(True)
+        self.assertIn("1.3.0", code)
+        self.assertEqual(self.run_check(code, {"whitehalo": "1.3.0"}), 0)
+        self.assertEqual(self.run_check(code, {"halo": "1.3.0"}), 0)
+        self.assertEqual(self.run_check(code, {"whitehalo": "1.2.9"}), 1)
+        self.assertEqual(self.run_check(code, {}), 1)
+        self.assertEqual(self.run_check(self.check_code(False), {}), 0)
+        self.assertEqual(self.run_check(self.check_code(False), {"halo": "1.4.0"}), 1)
+
+    def test_both_image_checks_call_it(self):
+        src = open(os.path.join(TRAIN, "modal_app.py")).read()
+        self.assertIn("halo_version_check(required=True)", src)
+        self.assertIn("halo_version_check(required=False)", src)
+
+
+if __name__ == "__main__":
+    unittest.main()

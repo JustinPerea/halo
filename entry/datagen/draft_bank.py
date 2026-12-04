@@ -1,0 +1,244 @@
+"""Draft a bank with the teacher model, one section at a time, and check it before it is used.
+
+Sections, in order: the shared template (drafted once, for the training bank, and copied into the held-out
+bank), then people, places, topics and event kinds. Each section's reply is read as JSON and checked on its own
+(feeling_notes.bank.validate, with neutral filler in the other sections), and a section that fails is asked
+again with the reason, up to draft_attempts times. Every record carries "source" ("<service>: <model>"), and
+bank["provenance"] records which model drafted each section, the attempt, and when.
+
+The held-out bank is drafted second and is shown the training bank's names and phrases to avoid. After both
+are drafted, any exact or near-duplicate content string between them (feeling_notes.overlap.bank_overlap) sends
+the held-out section that holds it back to the teacher.
+
+Then the spread check: the rules run over the first seeds of a namespace that reads the bank, and the strongest
+word of each scene is counted. A word that never comes up, or one that dominates, sends the event kinds back to
+the teacher with the counts (settings.json, "spread"). No rating is edited by hand.
+"""
+from __future__ import annotations
+
+import copy
+import time
+
+from .common import fill, json_from_reply, source_name
+from feeling_notes import load_values
+from feeling_notes.bank import ABOUT, HEADINGS, RATING_KEYS, _content_texts, validate
+from feeling_notes.feelings import FEELINGS
+from feeling_notes.overlap import NEAR, bank_overlap, char_grams, jaccard
+from feeling_notes.pick import quota_report
+from feeling_notes.words import BAND_ORDER
+
+SECTIONS = ("people", "places", "topics", "kinds")
+TEMPLATE_KEYS = ("headings", "feel_phrases", "band_words", "aim", "feel_none", "mind_none", "fixed_prompt")
+SPREAD_NAMESPACE = {"train": "train", "heldout": "eval"}
+_WORDS = ("alpha", "bravo", "delta", "echo", "golf", "hotel", "india", "juliet", "kilo", "lima", "oscar",
+          "papa", "quebec", "romeo", "sierra", "tango", "whiskey", "yankee", "zulu")
+
+
+class DraftFailed(RuntimeError):
+    pass
+
+
+def _filler(partition: str) -> dict:
+    """A neutral bank used only to check one drafted section on its own; never written anywhere."""
+    w = _WORDS
+    people = [{"id": f"f{w[i]}", "name": f"Filler {w[i].title()}", "role": "filler", "cares": ["filler"],
+               "talk": ["filler"]} for i in range(8)]
+    places = [{"id": f"f{w[i]}", "text": f"filler {w[i]}"} for i in range(6)]
+    topics = [{"id": f"f{w[i]}", "belief": ["filler"], "want": ["filler"], "stance": ["filler"]} for i in range(8)]
+    kinds = [{"id": f"f{w[i]}", "about": "nobody",
+              "rating": {"I": 0.5, "g": 0.0, "blame_self": 0.0, "blame_other": 0.0, "h": 0.0, "u": 0.0},
+              "memory": [f"filler {w[i]}"]} for i in range(16)]
+    return {"about": "filler", "partition": partition, "people": people, "places": places, "topics": topics,
+            "kinds": kinds, "headings": {k: k for k in HEADINGS}, "feel_phrases": {f: "filler" for f in FEELINGS},
+            "band_words": {b: f"filler {w[i]}" for i, b in enumerate(BAND_ORDER)},
+            "aim": {"at": "filler {name}", "nobody": "filler"}, "feel_none": "filler", "mind_none": "filler",
+            "fixed_prompt": {"system": "filler", "ask": "filler {listener}"}}
+
+
+def _shape(section: str, value, count: int | None):
+    """Keep only the keys the schema names, in a fixed order, and check the basic shape. Raises ValueError."""
+    if section == "template":
+        if not isinstance(value, dict):
+            raise ValueError("the answer must be a JSON object")
+        missing = [k for k in TEMPLATE_KEYS if k not in value]
+        if missing:
+            raise ValueError(f"keys missing: {missing}")
+        return {k: value[k] for k in TEMPLATE_KEYS}
+    if not isinstance(value, list):
+        raise ValueError("the answer must be a JSON array")
+    if count is not None and len(value) < count:
+        raise ValueError(f"asked for {count} entries, got {len(value)}")
+    keys = {"people": ("id", "name", "role", "cares", "talk"), "places": ("id", "text"),
+            "topics": ("id", "belief", "want", "stance"), "kinds": ("id", "about", "rating", "memory")}[section]
+    out = []
+    for i, row in enumerate(value):
+        if not isinstance(row, dict):
+            raise ValueError(f"entry {i} is not an object")
+        miss = [k for k in keys if k not in row]
+        if miss:
+            raise ValueError(f"entry {i} lacks {miss}")
+        rec = {k: row[k] for k in keys}
+        if section == "kinds":
+            if rec["about"] not in ABOUT:
+                raise ValueError(f"entry {i}: about must be one of {list(ABOUT)}")
+            if not isinstance(rec["rating"], dict) or sorted(rec["rating"]) != sorted(RATING_KEYS):
+                raise ValueError(f"entry {i}: rating must have exactly the keys {list(RATING_KEYS)}")
+        out.append(rec)
+    return out
+
+
+def check_section(section: str, value, partition: str, values: dict) -> None:
+    """Validate one section inside an otherwise neutral bank. Raises ValueError naming the problem."""
+    bank = _filler(partition)
+    if section == "template":
+        bank.update(value)
+    else:
+        bank[section] = value
+    validate(bank, values)
+
+
+def section_strings(bank: dict, section: str) -> list:
+    """The content strings one section of a bank puts into notes."""
+    out = []
+    for r in bank.get(section, []):
+        if section == "people":
+            out += [r["name"], r["role"], *r["cares"], *r["talk"]]
+        elif section == "places":
+            out.append(r["text"])
+        elif section == "topics":
+            out += [*r["belief"], *r["want"], *r["stance"]]
+        elif section == "kinds":
+            out += r["memory"]
+    return out
+
+
+def section_clashes(train: dict, heldout: dict, section: str, near: float = NEAR) -> list:
+    """Held-out strings of one section that equal, or are near (character 5-gram Jaccard), a training string."""
+    theirs = set(_content_texts(train))
+    grams = [char_grams(t) for t in theirs]
+    out = []
+    for s in section_strings(heldout, section):
+        g = char_grams(s)
+        if s in theirs or any(jaccard(g, h) >= near for h in grams):
+            out.append(s)
+    return out
+
+
+def _context(bank: dict) -> str:
+    people = "; ".join(f"{p['name']} ({p['role']})" for p in bank.get("people", []))
+    return people or "not drafted yet"
+
+
+def _avoid_list(other: dict | None) -> list:
+    if not other:
+        return []
+    return sorted(set(_content_texts(other)) | {p["id"] for k in SECTIONS for p in other[k]})
+
+
+class Drafter:
+    def __init__(self, client, prompts: dict, settings: dict, values: dict | None = None, log=print):
+        self.client, self.prompts, self.settings = client, prompts, settings
+        self.values = values or load_values()
+        self.log = log
+        self.source = source_name(client.provider, client.model)
+
+    def ask(self, section: str, partition: str, bank: dict, other: dict | None, feedback: str = ""):
+        spec = self.prompts["sections"][section]
+        avoid = ""
+        if other is not None and section != "template":
+            avoid = fill(self.prompts["avoid"], list="; ".join(_avoid_list(other)))
+        sv = self.values["scene_spread"]
+        text = fill(spec["ask"], count=self.settings["bank_sizes"].get(section, ""),
+                    banned=", ".join(sv["banned_words"]), stems=", ".join(sv["feeling_stems"]),
+                    context=_context(bank), avoid=avoid, feedback=feedback)
+        messages = [{"role": "system", "content": self.prompts["draft_system"]}, {"role": "user", "content": text}]
+        reply = self.client.chat(messages, max_tokens=spec["max_tokens"],
+                                 temperature=self.settings["teacher"]["draft_temperature"])
+        return reply
+
+    def section(self, section: str, partition: str, bank: dict, other: dict | None, reason: str = ""):
+        """Draft one section until it passes its checks. Returns (value, provenance)."""
+        attempts = self.settings["draft_attempts"]
+        feedback = fill(self.prompts["feedback"], reason=reason) if reason else ""
+        for attempt in range(1, attempts + 1):
+            reply = self.ask(section, partition, bank, other, feedback)
+            try:
+                value = _shape(section, json_from_reply(reply.text), self.settings["bank_sizes"].get(section))
+                if section != "template":
+                    for rec in value:
+                        rec["source"] = self.source
+                check_section(section, value, partition, self.values)
+            except ValueError as e:
+                self.log(f"  {partition} {section}: attempt {attempt} not used: {e}")
+                feedback = fill(self.prompts["feedback"], reason=str(e))
+                continue
+            prov = {"source": self.source, "attempt": attempt,
+                    "drafted": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
+            return value, prov
+        raise DraftFailed(f"{partition} {section}: no usable answer in {attempts} attempts")
+
+    def bank(self, partition: str, template: dict | None, other: dict | None = None) -> dict:
+        bank = {"about": f"Bank drafted by {self.source}; every content string comes from that model.",
+                "partition": partition, "provenance": {}}
+        if template is None:
+            value, prov = self.section("template", partition, bank, None)
+            bank.update(value)
+            bank["provenance"]["template"] = prov
+        else:
+            bank.update({k: copy.deepcopy(template[k]) for k in TEMPLATE_KEYS})
+            bank["provenance"]["template"] = copy.deepcopy(template["provenance"]["template"])
+        for section in SECTIONS:
+            bank[section], bank["provenance"][section] = self.section(section, partition, bank, other)
+        validate(bank, self.values)
+        return bank
+
+    def separate(self, train: dict, heldout: dict) -> dict:
+        """Redraft each held-out section that holds a string equal or near (feeling_notes.overlap) to one of the
+        training bank's, up to draft_attempts rounds. Raises DraftFailed if any remain."""
+        for _ in range(self.settings["draft_attempts"]):
+            clashes = {sec: section_clashes(train, heldout, sec) for sec in SECTIONS}
+            if not any(clashes.values()):
+                return heldout
+            for sec, hits in clashes.items():
+                if hits:
+                    reason = f"these strings repeat or closely copy the first group: {hits[:10]}"
+                    heldout[sec], heldout["provenance"][sec] = self.section(sec, "heldout", heldout, train, reason)
+            validate(heldout, self.values)
+        if any(section_clashes(train, heldout, sec) for sec in SECTIONS):
+            r = bank_overlap(train, heldout)
+            raise DraftFailed(f"the held-out bank still shares {r['exact']} exact and {r['near']} near strings")
+        return heldout
+
+    def spread(self, bank: dict) -> dict:
+        """Share of scenes whose strongest word is each band, over the first seeds of the bank's namespace."""
+        ns = SPREAD_NAMESPACE[bank["partition"]]
+        counts = quota_report(ns, bank, self.values, self.settings["spread"]["seeds"])
+        per_word = {b: 0 for b in BAND_ORDER}
+        for (feeling, band), n in counts.items():
+            per_word[band] += n
+        total = sum(per_word.values())
+        stated = total - per_word["none"]
+        missing = [b for b in BAND_ORDER[1:] if per_word[b] == 0]
+        top = max(BAND_ORDER[1:], key=lambda b: per_word[b])
+        dominates = top if stated and per_word[top] / stated > self.settings["spread"]["dominates_above"] else None
+        return {"namespace": ns, "seeds": total, "per_word": per_word,
+                "share": {b: round(per_word[b] / total, 4) for b in BAND_ORDER},
+                "share_of_stated": {b: round(per_word[b] / stated, 4) if stated else 0.0 for b in BAND_ORDER[1:]},
+                "missing": missing, "dominates": dominates}
+
+    def fix_spread(self, bank: dict, other: dict | None) -> tuple:
+        """Run the spread check and redraft the event kinds while a word is missing or one dominates.
+        Returns (bank, list of spread reports, oldest first)."""
+        reports = [self.spread(bank)]
+        for _ in range(self.settings["spread"]["redrafts"]):
+            r = reports[-1]
+            if not (r["missing"] or r["dominates"]):
+                break
+            problem = (f"These words never came out: {', '.join(r['missing'])}. " if r["missing"] else "") + \
+                (f"The word {r['dominates']} came out for most scenes that state a feeling." if r["dominates"] else "")
+            shares = ", ".join(f"{b} {r['share'][b]:.1%}" for b in BAND_ORDER)
+            reason = fill(self.prompts["spread_feedback"], shares=shares, problem=problem)
+            bank["kinds"], bank["provenance"]["kinds"] = self.section("kinds", bank["partition"], bank, other, reason)
+            validate(bank, self.values)
+            reports.append(self.spread(bank))
+        return bank, reports

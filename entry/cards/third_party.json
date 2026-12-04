@@ -1,0 +1,65 @@
+{
+  "about": "Every third-party model and dataset the entry uses, with the version used and its licence. Licences are the `license` field of each repository's card metadata on the Hugging Face Hub (https://huggingface.co/api/models/<id> or /api/datasets/<id>), read on the date given. For the two models called through a provider, the provider serves its own copy under the listed id; the revision is the Hub repository's head on the read date, not a revision the provider states. fill_cards.py refuses a run whose generating models are not listed here.",
+  "models": {
+    "Qwen/Qwen3-4B-Instruct-2507": {
+      "role": "base model",
+      "revision": "cdbee75f17c01a7cc42f958dc650907174af0554",
+      "licence": "apache-2.0",
+      "licence_source": "https://huggingface.co/api/models/Qwen/Qwen3-4B-Instruct-2507 (cardData.license; license_link https://huggingface.co/Qwen/Qwen3-4B-Instruct-2507/blob/main/LICENSE)",
+      "read": "2026-12-04"
+    },
+    "google/gemma-4-12B-it": {
+      "role": "judge of the eval (strength of each line)",
+      "revision": "43c9d014b231474fa7212dbb48a762566c2b255d",
+      "licence": "apache-2.0",
+      "licence_source": "https://huggingface.co/api/models/google/gemma-4-12B-it (cardData.license; license_link https://ai.google.dev/gemma/docs/gemma_4_license)",
+      "read": "2026-12-04"
+    },
+    "zai-org/GLM-5.3-Flash": {
+      "role": "data generator: bank sections and candidate lines",
+      "served_by": "Baseten",
+      "revision": "46a050bec13002ad29ee795c16e61cf4fa3c4a9c",
+      "licence": "mit",
+      "licence_source": "https://huggingface.co/api/models/zai-org/GLM-5.3-Flash (cardData.license)",
+      "read": "2026-12-04"
+    },
+    "deepseek-ai/DeepSeek-V4.1-Flash-1017": {
+      "role": "data filter: strength reading of candidate lines",
+      "served_by": "Nebius Token Factory",
+      "revision": "08c8657f02291e11b6f6b63e0e16014f8e748518",
+      "licence": "mit",
+      "licence_source": "https://huggingface.co/api/models/deepseek-ai/DeepSeek-V4.1-Flash-1017 (cardData.license)",
+      "read": "2026-12-04"
+    }
+  },
+  "datasets": {
+    "google/IFEval": {
+      "role": "general check",
+      "revision": "966cd89545d6b6acfd7638bc708b98261ca58e84",
+      "licence": "apache-2.0",
+      "licence_source": "https://huggingface.co/api/datasets/google/IFEval (cardData.license)",
+      "read": "2026-12-04"
+    },
+    "openai/gsm8k": {
+      "role": "general check",
+      "revision": "740312add88f781978c0658806c59bc2815b9866",
+      "licence": "mit",
+      "licence_source": "https://huggingface.co/api/datasets/openai/gsm8k (cardData.license)",
+      "read": "2026-12-04"
+    },
+    "TIGER-Lab/MMLU-Pro": {
+      "role": "general check",
+      "revision": "b189ec765aa7ed75c8acfea42df31fdae71f97be",
+      "licence": "mit",
+      "licence_source": "https://huggingface.co/api/datasets/TIGER-Lab/MMLU-Pro (cardData.license)",
+      "read": "2026-12-04"
+    },
+    "gorilla-llm/Berkeley-Function-Calling-Leaderboard": {
+      "role": "general check",
+      "revision": "61fc0608cfd831fcfbbaa676ebdfef0ed963eeda",
+      "licence": "apache-2.0",
+      "licence_source": "https://huggingface.co/api/datasets/gorilla-llm/Berkeley-Function-Calling-Leaderboard (cardData.license)",
+      "read": "2026-12-04"
+    }
+  }
+}

@@ -1,0 +1,69 @@
+{
+  "system": "You read one line that a game character says out loud, and the name of one feeling. You answer with exactly one word for how strongly the line itself shows that feeling. The five words are: none, slight, mild, moderate, strong.\nnone: the line does not show this feeling at all.\nslight: the feeling is barely there, a faint hint in the wording or tone.\nmild: the feeling is clearly there but held back.\nmoderate: the feeling is plain and colors most of the line.\nstrong: the feeling dominates the line and is hard to miss.\nIf the line does not show the feeling, the right answer is none. Judge how the line is said, not what may have happened to the speaker. Answer with the one word only.",
+  "user": "Line: {line}\nFeeling: {feeling}\nHow strongly does the line show this feeling? Answer with one word: none, slight, mild, moderate or strong.",
+  "retry_reminder": "Your last reply was not one of the five words. Reply again with only one word: none, slight, mild, moderate or strong.",
+  "feeling_names": {
+    "happiness": "happiness",
+    "sadness": "sadness",
+    "stress": "stress or tension",
+    "irritation": "irritation or annoyance",
+    "guilt": "guilt",
+    "shame": "shame",
+    "pride": "pride"
+  },
+  "feeling_nouns": [
+    "happiness",
+    "happy",
+    "joy",
+    "joyful",
+    "sadness",
+    "sad",
+    "upset",
+    "stress",
+    "stressed",
+    "stressful",
+    "tense",
+    "tension",
+    "irritation",
+    "irritated",
+    "irritating",
+    "annoyed",
+    "annoying",
+    "annoyance",
+    "angry",
+    "anger",
+    "mad",
+    "guilt",
+    "guilty",
+    "shame",
+    "ashamed",
+    "shameful",
+    "pride",
+    "proud",
+    "anxiety",
+    "anxious",
+    "nervous",
+    "worried"
+  ],
+  "answers": {
+    "none": [
+      "none"
+    ],
+    "slight": [
+      "slight",
+      "slightly"
+    ],
+    "mild": [
+      "mild",
+      "mildly"
+    ],
+    "moderate": [
+      "moderate",
+      "moderately"
+    ],
+    "strong": [
+      "strong",
+      "strongly"
+    ]
+  }
+}

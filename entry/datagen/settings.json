@@ -1,0 +1,17 @@
+{
+  "about": "Settings of the data pipeline. Sizes and thresholds are our own choices.",
+  "teacher": {"provider": "baseten", "model": "zai-org/GLM-5.3-Flash", "draft_temperature": 0.8,
+              "lines_temperature": 0.9},
+  "filter": {"provider": "nebius", "model": "deepseek-ai/DeepSeek-V4.1-Flash-1017"},
+  "bank_sizes": {"people": 14, "places": 10, "topics": 12, "kinds": 20},
+  "draft_attempts": 3,
+  "spread": {
+    "about": "After a bank is drafted, the rules run over the first `seeds` seeds of a namespace that reads it, and the strongest word of each scene is counted. A word from slight to strong that never comes up is missing; one word above `dominates_above` of the scenes that state a feeling dominates. Either sends the event kinds back to the teacher with the counts, at most `redrafts` times. No rating is edited by hand.",
+    "seeds": 5000,
+    "dominates_above": 0.6,
+    "redrafts": 2
+  },
+  "lines": {"k": 3, "max_words": 30, "max_tokens": 800},
+  "items_max_scan": 300000,
+  "overlap_seeds": 3000
+}

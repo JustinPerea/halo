@@ -1,0 +1,63 @@
+# The eval command
+
+One command scores one model on reactivity pairs and runs the general check. It is run once per model and seed:
+
+```bash
+# the base model
+python halo/entry/eval/run_eval.py --bank BANK.json --role base \
+    --model Qwen/Qwen3-4B-Instruct-2507 --seed 0 --out runs/base-s0
+# the fine-tuned model: the base model with the LoRA adapter served beside it
+python halo/entry/eval/run_eval.py --bank BANK.json --role tuned \
+    --model Qwen/Qwen3-4B-Instruct-2507 --lora ADAPTER --seed 0 --out runs/tuned-s0
+# the change between two runs on the same pairs
+python halo/entry/eval/run_eval.py --compare runs/base-s0 runs/tuned-s0
+```
+
+## Arguments to change between runs
+
+| Argument | What it sets |
+| --- | --- |
+| `--model ID` | The model under test, a Hub id or a path. With `--lora`, the base model under the adapter. |
+| `--revision SHA` | The model's revision (optional). |
+| `--lora ADAPTER` | A LoRA adapter folder or Hub id. vLLM serves it beside the base model, and the general check scores both. |
+| `--role base` or `--role tuned` | Labels the run. `tuned` is refused until `eval_settings.json` is frozen. |
+| `--seed N` | The run's sampling seed. Each request's seed is a hash of N, the item and the sample, so runs with different seeds share no request seed. |
+| `--out DIR` | The run folder. It holds one run; a second command on it with another model, seed, bank or settings is refused. |
+
+`--bank` is the held-out bank file. It holds the eval's cast, places and events, and it stays the same for every run.
+
+## vLLM
+
+- When `VLLM_SERVER_URL` is set, lines are generated on that server, and the server must already be serving the model under test. With `--lora`, the server must serve the adapter under the name `tuned`, or the name given with `--served-name`.
+- When `VLLM_SERVER_URL` is not set, the command starts a server itself, prints the launch command and stops the server when the lines are written. The launch command has this form:
+
+  ```bash
+  vllm serve MODEL --host 127.0.0.1 --port PORT --seed SEED --max-model-len 4096 \
+      --gpu-memory-utilization 0.85 --max-logprobs 20 [--revision SHA] \
+      [--enable-lora --lora-modules tuned=ADAPTER --max-lora-rank 64]
+  ```
+
+- The judge is a second server, started the same way for `google/gemma-4-12B-it` at its pinned revision (with `--dtype bfloat16`), unless `JUDGE_SERVER_URL` names one. `--judge-path transformers` runs the judge in the process instead.
+- The two servers run one after the other, never together.
+
+## Other arguments
+
+- `--steps items,lines,judge,general,score` runs only some steps. Each step skips what the run folder already holds.
+- `--workers` sets how many requests are in flight at once, and `--judge-batch-size` the transformers judge's batch. Both default to `eval_settings.json`.
+- `--gpu-memory-utilization` is passed to a server the command starts.
+- `--general-device` and `--general-batch-size` set where and how the general check runs.
+- `--prefetch` downloads the model, the adapter (when it is a Hub id), the judge and the general check's sets, then stops. With it, the download time can be measured apart from the eval.
+
+## Output
+
+`score.json` in the run folder holds:
+
+- the score: the share of pairs whose high-reactivity line the judge reads as stronger, with a tie counting half;
+- the counts of high, tie and low;
+- the eval and fresh seeds separately;
+- a 95% bootstrap interval;
+- every pair's outcome;
+- the general check's report;
+- the time each step took.
+
+The last lines of the output print the score with its counts.

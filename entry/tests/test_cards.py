@@ -1,0 +1,169 @@
+"""The card templates and cards/fill_cards.py, on a mock data run and made-up eval results."""
+import copy
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import unittest
+
+ENTRY = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ENTRY)
+from cards import fill_cards  # noqa: E402
+
+TP = fill_cards.read_json(os.path.join(ENTRY, "cards", "third_party.json"))
+BASE = "Qwen/Qwen3-4B-Instruct-2507"
+
+
+def score(model, all_score, general=None, role="base", lora=None, pairs_sha="p" * 64):
+    block = {"pairs": 300, "comparisons": 900, "high": 1, "tie": 1, "low": 1, "score": all_score,
+             "interval_95": [all_score - 0.05, all_score + 0.05]}
+    return {"model": model, "role": role, "lora": lora, "pairs_sha256": pairs_sha, "summary": {"all": dict(block, pairs=600), "eval": block, "fresh": block},
+            "general": general}
+
+
+GENERAL = {"sets": [{"set": "gsm8k", "n": 200, "floor": 0.0, "base": 0.81, "adapter": 0.8, "delta": -0.01,
+                     "delta_ci95": [-0.04, 0.02]}]}
+
+
+class CardsTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        cls.run_dir = os.path.join(cls.tmp.name, "run")
+        p = subprocess.run([sys.executable, "-B", os.path.join(ENTRY, "datagen", "run.py"), "--out", cls.run_dir,
+                            "--mock", "--per-cell", "1", "--pairs", "2", "--items-max-scan", "20000"],
+                           capture_output=True, text=True)
+        assert p.returncode == 0, p.stderr[-2000:]
+        cls.base_score = os.path.join(cls.tmp.name, "base.json")
+        cls.tuned_score = os.path.join(cls.tmp.name, "tuned.json")
+        for path, s in ((cls.base_score, score(BASE, 0.61)), (cls.tuned_score, score(BASE, 0.74, GENERAL, "tuned", "adapter"))):
+            with open(path, "w") as f:
+                json.dump(s, f)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    def fill(self, *extra):
+        out = tempfile.mkdtemp(dir=self.tmp.name)
+        rc = fill_cards.main(["--out", out, *extra])
+        cards = {}
+        for name in ("model", "dataset"):
+            path = os.path.join(out, name, "README.md")
+            cards[name] = open(path).read() if os.path.exists(path) else None
+        return rc, cards
+
+    def test_full_fill(self):
+        rc, c = self.fill("--run", self.run_dir, "--ledger", os.path.join(self.run_dir, "ledger.md"),
+                          "--base-score", self.base_score, "--tuned-score", self.tuned_score, "--allow-mock",
+                          "--base-revision", TP["models"][BASE]["revision"])
+        self.assertEqual(rc, 0)
+        for text in c.values():
+            self.assertIn("white-circle-halo-competition", text)
+            self.assertIn("For the White Circle Halo Competition.", text)
+            self.assertIn("Mock run", text)
+            self.assertNotIn("{{", text)
+            for name, m in list(TP["models"].items()) + list(TP["datasets"].items()):
+                self.assertIn(f"`{name}` | `{m['revision']}` | {m['licence']}", text)
+        m, d = c["model"], c["dataset"]
+        self.assertIn("base_model: " + BASE, m)
+        self.assertIn(f"| Base model revision | `{TP['models'][BASE]['revision']}` |", m)
+        self.assertIn("0.74 [0.69, 0.79] over 600 pairs", m)
+        self.assertIn("| gsm8k | 200 | 0.81 | 0.8 | -0.01 | [-0.04, 0.02] |", m)
+        self.assertIn("`lora_r` | 64", m)
+        rows = [json.loads(x) for x in open(os.path.join(self.run_dir, "dataset", "data", "train.jsonl"))]
+        self.assertIn(f"| rows | {len(rows)} |", d)
+        self.assertIn("train bank: kinds | mock: mock/teacher", d)
+        self.assertIn("| mock | `mock/teacher` |", d)
+        report = json.load(open(os.path.join(self.run_dir, "build_report.json")))
+        self.assertIn(f"| all | {report['keep_rates']['candidates']} |", d)
+        sha = fill_cards.sha256(os.path.join(self.run_dir, "dataset", "halo_train.jsonl"))
+        self.assertIn(sha, d)
+        self.assertIn(sha, m)
+
+    def test_pending_without_runs(self):
+        rc, c = self.fill()
+        self.assertEqual(rc, 0)
+        self.assertIn("## Strength-order eval", c["model"])
+        self.assertRegex(c["model"], r"## General check\n\nPENDING")
+        self.assertRegex(c["dataset"], r"## Counts\n\nPENDING")
+        self.assertNotIn("Mock run", c["dataset"])
+        self.assertIn(f"| Base model revision | `{TP['models'][BASE]['revision']}` |", c["model"])
+        rc, _ = self.fill("--base-revision", "0" * 40)
+        self.assertEqual(rc, 2)
+
+    def test_mock_refused_without_flag(self):
+        rc, c = self.fill("--run", self.run_dir)
+        self.assertEqual(rc, 2)
+        self.assertIsNone(c["dataset"])
+
+    def test_unlisted_generator_refused(self):
+        tp = copy.deepcopy(TP)
+        with self.assertRaises(fill_cards.FillError):
+            fill_cards.check_sources({"Baseten: some-org/unlisted-model"}, tp, False)
+        self.assertFalse(fill_cards.check_sources({"Baseten: zai-org/GLM-5.3-Flash",
+                                                    "Nebius Token Factory: deepseek-ai/DeepSeek-V4.1-Flash-1017"},
+                                                   tp, False))
+
+    def test_score_of_another_model_refused(self):
+        other = os.path.join(self.tmp.name, "other.json")
+        with open(other, "w") as f:
+            json.dump(score("some-org/other", 0.5), f)
+        rc, _ = self.fill("--base-score", other)
+        self.assertEqual(rc, 2)
+
+    def test_swapped_or_mismatched_scores_refused(self):
+        rc, _ = self.fill("--base-score", self.tuned_score, "--tuned-score", self.base_score)
+        self.assertEqual(rc, 2)
+        other = os.path.join(self.tmp.name, "other_pairs.json")
+        with open(other, "w") as f:
+            json.dump(score(BASE, 0.7, None, "tuned", "adapter", "q" * 64), f)
+        rc, _ = self.fill("--base-score", self.base_score, "--tuned-score", other)
+        self.assertEqual(rc, 2)
+
+    def test_unlisted_ledger_model_refused(self):
+        path = os.path.join(self.tmp.name, "ledger_unlisted.md")
+        with open(path, "w") as f:
+            f.write("| 2026-12-04 10:00 | baseten | `some-org/unlisted` | 1 | 1 | 1 | 0.0001 | training data |\n")
+        with self.assertRaises(fill_cards.FillError):
+            fill_cards.ledger_table(path, None, TP)
+
+    def test_ledger_purpose_filter(self):
+        path = os.path.join(self.tmp.name, "ledger.md")
+        with open(path, "w") as f:
+            f.write("| Date (UTC) | Provider | Model | Calls | Input tokens | Output tokens | Estimated cost (USD) "
+                    "| Purpose |\n|---|---|---|---|---|---|---|---|\n"
+                    "| 2026-12-04 10:00 | baseten | `zai-org/GLM-5.3-Flash` | 3 | 100 | 50 | 0.0100 | training data |\n"
+                    "| 2026-12-04 11:00 | baseten | `zai-org/GLM-5.3-Flash` | 2 | 10 | 5 | 0.0010 | training data |\n"
+                    "| 2026-12-04 12:00 | nebius | `deepseek-ai/DeepSeek-V4.1-Flash-1017` | 9 | 9 | 9 | 0.5 | pilot |\n")
+        t = fill_cards.ledger_table(path, "training data")
+        self.assertIn("| baseten | `zai-org/GLM-5.3-Flash` | 5 | 110 | 55 | 0.01 |", t)
+        self.assertNotIn("nebius", t)
+
+    def test_third_party_covers_every_pinned_source(self):
+        from general_check import sets
+        for src in sets.SOURCES.values():
+            d = TP["datasets"][src["repo"]]
+            self.assertEqual((d["revision"], d["licence"]), (src["revision"], src["license"]))
+        settings = json.load(open(os.path.join(ENTRY, "datagen", "settings.json")))
+        for role in ("teacher", "filter"):
+            self.assertIn(settings[role]["model"], TP["models"])
+        judge = json.load(open(os.path.join(ENTRY, "eval", "eval_settings.json")))["judge"]
+        self.assertEqual(TP["models"][judge["model"]]["revision"], judge["revision"])
+        for m in list(TP["models"].values()) + list(TP["datasets"].values()):
+            self.assertRegex(m["revision"], r"^[0-9a-f]{40}$")
+            self.assertTrue(m["licence_source"].startswith("https://huggingface.co/api/"))
+
+    def test_templates_hold_facts_only(self):
+        for name in ("model_card.md", "dataset_card.md"):
+            text = open(os.path.join(ENTRY, "cards", name)).read()
+            self.assertIn("white-circle-halo-competition", text)
+            prose = [ln for ln in text.splitlines()
+                     if ln and not ln.startswith(("|", "#", "-", "{{", "`", "---")) and ":" not in ln[:20]]
+            self.assertLessEqual(sum(len(re.findall(r"\w+", ln)) for ln in prose), 90, prose)
+
+
+if __name__ == "__main__":
+    unittest.main()

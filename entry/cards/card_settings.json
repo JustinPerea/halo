@@ -1,0 +1,7 @@
+{
+  "about": "Values of the cards that no run records. The licences of our adapter and dataset are our own choice (apache-2.0 is the base model's licence and the one datagen/build.py's card already states); to be confirmed before anything is published. The repository names are placeholders until the Hub repositories exist.",
+  "model_licence": "apache-2.0",
+  "dataset_licence": "apache-2.0",
+  "model_repo": "PENDING/model-repo",
+  "dataset_repo": "PENDING/dataset-repo"
+}

@@ -1,0 +1,100 @@
+/* Colours: pairs checked by entry/tests/test_demo.py against access:contrast.text-aa (4.5:1 text) and
+   access:contrast.nontext-aa (3:1 for control boundaries and the slider thumb). Spacing on a 4 px base
+   (spacing:scale.base-unit-count, steps as spacing:scale.primer). Cards are set apart by a tonal fill and a
+   1 px border (elevation:separation.survey-no-numeric-rule), never a coloured left edge. */
+:root {
+  --bg: #f6f5f3;
+  --surface: #ffffff;
+  --text: #1d1b19;
+  --muted: #5a5650;
+  --border: #8a857e;
+  --divider: #dcd8d2;
+  --accent: #245a8c;
+  --accent-text: #ffffff;
+  --selected: #e7eef6;
+  --s1: 4px; --s2: 8px; --s3: 12px; --s4: 16px; --s6: 24px; --s8: 32px; --s12: 48px;
+  --radius: 8px;
+  color-scheme: light dark;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #171615;
+    --surface: #211f1d;
+    --text: #f2f0ed;
+    --muted: #b1aca5;
+    --border: #8b867f;
+    --divider: #3a3734;
+    --accent: #8fbbe6;
+    --accent-text: #10202f;
+    --selected: #24313d;
+  }
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  /* System faces; no library entry picks a typeface for this page (my default). Body 16 px
+     (typeface:size.web-body-butterick), line height 1.45 (typeface:leading.butterick-120-145). */
+  font: 16px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+main { max-width: 880px; margin: 0 auto; padding: var(--s8) var(--s4) var(--s12); }
+header p { max-width: 65ch; } /* typeface:measure.butterick-45-90 */
+h1 { font-size: 28px; line-height: 1.2; margin: 0 0 var(--s2); }
+h2 { font-size: 14px; font-weight: 600; margin: 0 0 var(--s2); }
+h3 { font-size: 14px; font-weight: 600; margin: 0 0 var(--s3); }
+section { margin-top: var(--s6); }
+.muted { color: var(--muted); }
+.small { font-size: 14px; }
+.badge {
+  display: inline-block; margin: var(--s2) 0 0; padding: var(--s1) var(--s3);
+  background: var(--selected); border: 1px solid var(--border); border-radius: 999px; font-size: 14px;
+}
+.options { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: var(--s2); }
+.chips { display: flex; flex-wrap: wrap; gap: var(--s2); }
+.option, .chip {
+  /* At least 44 px tall: access:target.enhanced-44 (AA needs 24, access:target.min-24). */
+  min-height: 44px; padding: var(--s2) var(--s3); text-align: left;
+  font: inherit; color: var(--text); background: var(--surface);
+  border: 1px solid var(--border); border-radius: var(--radius); cursor: pointer;
+}
+.chip { border-radius: 999px; padding: var(--s2) var(--s4); }
+.option[aria-checked="true"], .chip[aria-checked="true"] {
+  background: var(--selected); border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent);
+}
+.option small { display: block; color: var(--muted); font-size: 14px; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; } /* states:wcag.focus */
+.strength { margin-top: var(--s4); max-width: 480px; padding-bottom: var(--s1); }
+.strength label { display: block; font-weight: 600; font-size: 14px; margin-bottom: var(--s1); }
+input[type="range"] { width: 100%; height: 44px; accent-color: var(--accent); margin: 0; }
+/* Each word sits under its stop: the thumb's centre runs from half a thumb in to half a thumb from the end. */
+.ticks { position: relative; height: 20px; margin: 0 var(--s2); font-size: 14px; color: var(--muted); }
+.ticks span { position: absolute; top: 0; transform: translateX(-50%); white-space: nowrap; }
+.ticks span[data-on="true"] { color: var(--text); font-weight: 600; }
+#strength-now { display: inline-block; font-weight: 600; color: var(--text); }
+.actions { display: flex; gap: var(--s2); margin-top: var(--s6); }
+button#write, button#again {
+  min-height: 44px; padding: 0 var(--s6); font: inherit; font-weight: 600; border-radius: var(--radius);
+  cursor: pointer; border: 1px solid var(--accent);
+}
+button#write { background: var(--accent); color: var(--accent-text); }
+button.quiet { background: var(--surface); color: var(--accent); }
+button:disabled { opacity: 0.5; cursor: default; }
+.lines { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s4); }
+@media (max-width: 640px) { .lines { grid-template-columns: 1fr; } }
+.panel {
+  background: var(--surface); border: 1px solid var(--divider); border-radius: var(--radius);
+  padding: var(--s4); min-height: 140px;
+}
+.line { font-size: 18px; margin: 0 0 var(--s3); max-width: 60ch; }
+.meta { margin: 0; font-size: 14px; color: var(--muted); }
+.skeleton { display: block; height: 18px; border-radius: 4px; background: var(--divider); margin: var(--s2) 0; }
+.skeleton.short { width: 60%; }
+details { margin-top: var(--s6); }
+summary { cursor: pointer; min-height: 44px; display: flex; align-items: center; }
+pre {
+  white-space: pre-wrap; background: var(--surface); border: 1px solid var(--divider); border-radius: var(--radius);
+  padding: var(--s4); font-size: 14px; line-height: 1.45;
+}
+footer { margin-top: var(--s8); }
+.visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }

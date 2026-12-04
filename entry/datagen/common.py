@@ -1,0 +1,132 @@
+"""Small helpers for the data pipeline: files, settings, reading JSON out of a model's reply, cleaning a line."""
+from __future__ import annotations
+
+import fcntl
+import hashlib
+import json
+import os
+import re
+import sys
+import tempfile
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ENTRY = os.path.dirname(HERE)
+if ENTRY not in sys.path:
+    sys.path.insert(0, ENTRY)
+
+PROMPTS_PATH = os.path.join(HERE, "prompts.json")
+SETTINGS_PATH = os.path.join(HERE, "settings.json")
+FILTER_PATH = os.path.join(HERE, "filter_settings.json")
+
+
+def read_json(path: str):
+    with open(path, encoding="utf-8") as f:
+        return json.load(f)
+
+
+def write_json(path: str, data) -> None:
+    """Written beside the target and moved into place, so a stopped run never leaves half a file."""
+    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(os.path.abspath(path)), prefix=".", suffix=".part")
+    with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
+        f.write(json.dumps(data, indent=2, sort_keys=True, ensure_ascii=False) + "\n")
+    os.replace(tmp, path)
+
+
+def read_jsonl(path: str) -> list:
+    """Rows of a JSON-lines file. A last line cut off by a killed run is left out; a bad line elsewhere stops."""
+    if not os.path.exists(path):
+        return []
+    with open(path, encoding="utf-8") as f:
+        lines = f.read().split("\n")
+    rows = []
+    for n, x in enumerate(lines, 1):
+        if not x.strip():
+            continue
+        try:
+            rows.append(json.loads(x))
+        except ValueError:
+            if n >= len(lines) - 1:  # the last line, possibly cut off
+                break
+            raise SystemExit(f"line {n} of {path} is not whole JSON")
+    return rows
+
+
+def append_jsonl(path: str, rows: list) -> None:
+    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+    with open(path, "a", encoding="utf-8", newline="\n") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        try:
+            for r in rows:
+                f.write(json.dumps(r, sort_keys=True, ensure_ascii=False) + "\n")
+        finally:
+            fcntl.flock(f, fcntl.LOCK_UN)
+
+
+def write_jsonl(path: str, rows: list) -> None:
+    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(os.path.abspath(path)), prefix=".", suffix=".part")
+    with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
+        f.write("".join(json.dumps(r, sort_keys=True, ensure_ascii=False) + "\n" for r in rows))
+    os.replace(tmp, path)
+
+
+def sha256_file(path: str) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def fill(template: str, **marks) -> str:
+    """Replace <<name>> marks. A mark with no value is an error, so a prompt is never sent half filled."""
+    def sub(m):
+        key = m.group(1)
+        if key not in marks:
+            raise KeyError(f"no value for <<{key}>>")
+        return str(marks[key])
+    return re.sub(r"<<([a-z_]+)>>", sub, template)
+
+
+_FENCE = re.compile(r"^```[a-zA-Z]*\s*|\s*```$")
+_THINK = re.compile(r"<think>.*?</think>", re.S | re.I)
+
+
+def json_from_reply(text: str):
+    """The JSON value in a reply: a reasoning block and a code fence are taken off, then the text from the
+    first [ or { to its last matching ] or } is read. Raises ValueError when there is none."""
+    t = _THINK.sub("", text or "").strip()
+    t = _FENCE.sub("", t).strip()
+    starts = [i for i in (t.find("["), t.find("{")) if i >= 0]
+    if not starts:
+        raise ValueError("the reply holds no JSON array or object")
+    start = min(starts)
+    end = t.rfind("]" if t[start] == "[" else "}")
+    if end < start:
+        raise ValueError("the reply's JSON is not closed")
+    return json.loads(t[start:end + 1])
+
+
+QUOTE_PAIRS = (('"', '"'), ("'", "'"), ("“", "”"), ("‘", "’"))
+DOUBLE_MARKS = '"“”'
+
+
+def clean_line(text: str) -> str:
+    """Surrounding space and one pair of quote marks around the whole line taken off (double marks stay when
+    more double marks sit inside)."""
+    t = (text or "").strip()
+    for left, right in QUOTE_PAIRS:
+        if len(t) >= 2 and t[0] == left and t[-1] == right:
+            inner = t[1:-1]
+            if left in DOUBLE_MARKS and any(m in inner for m in DOUBLE_MARKS):
+                return t
+            return inner.strip()
+    return t
+
+
+def source_name(provider: str, model: str) -> str:
+    """How a generating model is named in the manifest: "<service>: <model>"."""
+    service = {"baseten": "Baseten", "nebius": "Nebius Token Factory", "openrouter": "OpenRouter",
+               "mock": "mock"}.get(provider, provider)
+    return f"{service}: {model}"
