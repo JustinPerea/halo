@@ -13,8 +13,14 @@
 #   PREFETCH_COMMAND  a command run in EVAL_IMAGE before the eval that only downloads what the eval reads (for
 #                 ours: the eval command with --prefetch). Its time counts toward the 30 minutes, the strict
 #                 reading of the rules, and the eval runs after it with the downloads in place.
-# Writes WORK_DIR/results/: machine.txt, commands.txt, one log per step, timings.tsv and summary.txt.
+# The eval runs as the manifest writes it, with VLLM_SERVER_URL unset (on the host, and never passed into the
+# container), so it starts, prints and stops its own vLLM servers. Before each eval run the GPU's memory is read
+# with nvidia-smi; afterwards the eval's own log lines on memory (free GiB as the judge loads, the judge's peak)
+# and the launch lines it printed are copied out.
+# Writes WORK_DIR/results/: machine.txt, commands.txt, one log per step, timings.tsv, gpu_memory.tsv,
+# eval_memory.txt and summary.txt.
 set -uo pipefail
+unset VLLM_SERVER_URL JUDGE_SERVER_URL HALO_VLLM_API_KEY
 
 repo_url="$1"
 branch="$2"
@@ -82,7 +88,11 @@ eval_command="$(field eval_command)"
     echo "run.command:   $run_command"
     echo "train command: $train_command"
     echo "eval command:  $eval_command"
+    echo "VLLM_SERVER_URL: unset (the eval starts its own server)"
 } | tee "$res/commands.txt"
+case "$eval_command" in
+    *VLLM_SERVER_URL=*) echo "the manifest's eval command sets VLLM_SERVER_URL; it should leave it unset"; exit 1 ;;
+esac
 
 # run.command: at least twice on the base commit and twice on ours, within the 30 minutes everything apart from
 # training and eval has (the sum of these runs is what counts).
@@ -102,9 +112,23 @@ if [ -n "$PREFETCH_COMMAND" ]; then
     timed downloads 1800 in_image "$EVAL_IMAGE" "$work/fork" "$PREFETCH_COMMAND"
 fi
 
+printf "when\tmemory_used_mib\tmemory_free_mib\tmemory_total_mib\n" > "$res/gpu_memory.tsv"
+gpu_memory() {  # gpu_memory LABEL: the first GPU's memory, as nvidia-smi reads it
+    printf "%s\t%s\n" "$1" "$(nvidia-smi --query-gpu=memory.used,memory.free,memory.total \
+        --format=csv,noheader,nounits -i 0 | tr -d ' ' | tr ',' '\t')" >> "$res/gpu_memory.tsv"
+}
+
 if [ -n "$eval_command" ]; then
+    : > "$res/eval_memory.txt"
     for i in $(seq 1 "$EVAL_REPEATS"); do
+        gpu_memory "before eval_command_$i"
         timed "eval_command_$i" 7200 in_image "$EVAL_IMAGE" "$work/fork" "$eval_command"
+        gpu_memory "after eval_command_$i"
+        {
+            echo "eval_command_$i:"
+            grep -E "starting: vllm serve|gpu memory|judge peak GPU memory|refused" "$res/eval_command_$i.log" \
+                || echo "  (no memory or launch lines in the log)"
+        } >> "$res/eval_memory.txt"
     done
 fi
 
@@ -121,5 +145,15 @@ for r in rows:
 print(f"run.command and downloads: {other} s of the 1800 s that everything apart from training and eval has "
       f"({'ok' if other <= 1800 else 'OVER LIMIT'}), counting downloads there (the strict reading)")
 PY
+if [ -s "$res/eval_memory.txt" ]; then
+    {
+        echo
+        echo "GPU memory (MiB, nvidia-smi on GPU 0):"
+        column -t -s "$(printf '\t')" "$res/gpu_memory.tsv" 2>/dev/null || cat "$res/gpu_memory.tsv"
+        echo
+        echo "From the eval's own log (the launch lines, free GiB as the judge loads, the judge's peak):"
+        cat "$res/eval_memory.txt"
+    } >> "$res/summary.txt"
+fi
 cat "$res/summary.txt"
 date -u +"finished %Y-%m-%dT%H:%M:%SZ" >> "$res/machine.txt"

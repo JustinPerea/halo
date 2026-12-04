@@ -14,7 +14,8 @@ Where each value comes from:
                        Hub repositories, eval data, branch, agents, trajectories, builds_on, writeup and post
                        addresses, title, description, the description's prose sections, notes, limitations.
                        A null leaves the field as the manifest has it; nothing here is invented.
-  --eval-base/-tuned   each run's score.json. result.baseline and result.value are the means of the runs'
+  --eval-base/-tuned   each run's score.json (the first tuned run's also gives the vLLM launch lines the eval
+                       printed, for How to reproduce). result.baseline and result.value are the means of the runs'
                        scores (baseline rounded up, value rounded down, at six decimals, so rounding never
                        favours the entry); one point per seed; repeats is the number of runs per side. The runs
                        must share their pairs (pairs_sha256), their settings and their seeds, base without an
@@ -51,6 +52,9 @@ from submission import check as checker  # noqa: E402
 from submission.manifest import ManifestError, load, set_values  # noqa: E402
 
 SETTINGS_PATH = os.path.join(HERE, "settings.json")
+# Fixed text with the launch lines the eval printed (fill.launch_lines); check.py looks for both.
+EVAL_SERVER_NOTE = ("Leave `VLLM_SERVER_URL` unset: the eval starts its own vLLM server, stops it before the judge "
+                    "loads, and prints each launch line. On our runs it printed these, with the port it picked written as PORT:")
 TRAIN_CONFIG = os.path.join(ENTRY, "train", "sft_feeling_lines_lora.yaml")
 SETTABLE = {  # settings.json key -> manifest key
     "track": "track", "partner_tracks": "partner_tracks", "title": "title", "description": "description",
@@ -182,7 +186,7 @@ def fmt(x) -> str:
     return f"{x:g}" if isinstance(x, float) else str(x)
 
 
-def description(md: str, m: dict, settings: dict) -> str:
+def description(md: str, m: dict, settings: dict, launch: list | None = None) -> str:
     md = _set_line(md, "Track", m["track"])
     md = _set_line(md, "Model", m["extra"]["model"])
     md = _set_line(md, "Best-use tracks", ", ".join(m["partner_tracks"]) or "none")
@@ -207,7 +211,13 @@ def description(md: str, m: dict, settings: dict) -> str:
         if run["minutes"] is not None:
             after.append(f"about {fmt(run['minutes'])} minutes")
         tail = ("\n\n" + ", ".join(after) + ".") if after else ""
-        md = _replace_section(md, "How to reproduce", f"```bash\n{run['command']}\n```{tail}")
+        body = f"```bash\n{run['command']}\n```{tail}"
+        ev = (m.get("finetune") or {}).get("eval_command")
+        if ev and launch:
+            body += ("\n\nThe eval, `finetune.eval_command` (the pinned install first):\n\n"
+                     f"```bash\n{ev}\n```\n\n"
+                     f"{EVAL_SERVER_NOTE}\n\n```bash\n" + "\n".join(launch) + "\n```")
+        md = _replace_section(md, "How to reproduce", body)
     if settings.get("builds_on") is not None:
         md = _replace_section(md, "What it builds on",
                               "\n".join(f"- {b}" for b in m["builds_on"]) if m["builds_on"] else "Nothing.")
@@ -216,10 +226,25 @@ def description(md: str, m: dict, settings: dict) -> str:
     return md
 
 
+def launch_lines(run_dirs: list) -> list:
+    """The vLLM launch lines the eval command printed on its first run (the generation server's, then the general
+    check's), from score.json's timing, with the port written as PORT (each run picks a free one). A run that
+    used a server at VLLM_SERVER_URL printed none and is refused."""
+    if not run_dirs:
+        return []
+    timing = read_json(os.path.join(run_dirs[0], "score.json")).get("timing") or {}
+    lines = [timing.get("launch_lines"), timing.get("launch_general")]
+    if not all(lines):
+        raise FillError(f"{run_dirs[0]} records no launch line for the generation server and the general check: "
+                        "run the eval with VLLM_SERVER_URL unset, as the manifest's eval command does")
+    return [re.sub(r"--port \d+", "--port PORT", x) for x in lines]
+
+
 def fill(manifest_text: str, md_text: str, template_text: str, settings: dict, args) -> tuple:
     values = manifest_values(settings, args, load(manifest_text))
     new_manifest = set_values(manifest_text, values)
-    new_md = description(md_text, load(new_manifest), settings)
+    launch = launch_lines(args.eval_tuned or args.eval_base or [])
+    new_md = description(md_text, load(new_manifest), settings, launch)
     report = checker.check(new_manifest, new_md, template_text, args.repo_root, settings.get("track") or "ft-hf",
                            load(new_manifest)["extra"]["model"])
     return new_manifest, new_md, report

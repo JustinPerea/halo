@@ -276,6 +276,7 @@ def _vllm_model(args, base_id, adapter, items, out_dir):
     with vllm_io.Server(command=cmd, port=port, log_path=str(out_dir / "vllm_general.log"),
                         log=lambda m: print(m, file=sys.stderr, flush=True)) as srv:
         model.connect(srv.url)
+        model.server_launch = srv.launch
         yield model
 
 
@@ -338,6 +339,7 @@ def main(argv=None):
         rows, results = _run_sets(model, names, items, adapter, out_dir, args)
 
     report = {"base": base_id, "revision": args.revision, "adapter": adapter, "backend": args.backend,
+              "server_launch": getattr(model, "server_launch", None),
               "device": args.device if args.backend == "transformers" else None, "sets": rows,
               "ifeval_loose": results.get("ifeval_loose"), "subsets": str(sets.SUBSETS.name),
               "total_seconds": round(sum(sum(r["seconds"].values()) for r in rows), 1)}

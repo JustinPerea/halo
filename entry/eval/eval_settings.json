@@ -38,5 +38,10 @@
   "limits_seconds": {
     "vllm_eval": 7200,
     "other": 1800
+  },
+  "judge_memory": {
+    "about": "GPU memory the in-process (transformers) judge needs, for the check at the start of a run that uses a server at VLLM_SERVER_URL on the same GPU. peak_gib is torch's peak allocation for the judge measured on run eval-order-1 (4 December, one H100 80GB, Modal app ap-9zLkZdd2pCAB71gFKMQ2ih, timing.json judge_peak_gib). margin_gib is our own choice: room for the CUDA context, allocator fragmentation and longer prompts than that run's. Not part of the settings hash.",
+    "peak_gib": 28.09,
+    "margin_gib": 4.0
   }
 }

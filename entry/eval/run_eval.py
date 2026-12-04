@@ -100,10 +100,12 @@ def prompt_sha(prompt: dict) -> str:
 
 
 def settings_sha(settings: dict) -> str:
-    """A hash of the settings that decide a run's result; workers (requests in flight) are left out."""
+    """A hash of the settings that decide a run's result; workers (requests in flight) and the judge's memory
+    figures (a check before the run, not a setting of it) are left out."""
     core = json.loads(json.dumps(settings))
     for part in ("generation", "judge"):
         core[part].pop("workers", None)
+    core.pop("judge_memory", None)
     return hashlib.sha256(json.dumps(core, sort_keys=True).encode()).hexdigest()
 
 
@@ -455,6 +457,44 @@ def transformers_judge_step(args, settings, prompt, questions, grid_path, backen
     return c, peak
 
 
+def gpu_memory_gib(device: str = "cuda"):
+    """(free, total) GiB on the GPU this process would use, or None when it cannot be read (no torch, no CUDA)."""
+    try:
+        import torch
+        if not torch.cuda.is_available():
+            return None
+        free, total = torch.cuda.mem_get_info(torch.device(device))
+        return round(free / 2 ** 30, 2), round(total / 2 ** 30, 2)
+    except Exception:
+        return None
+
+
+def judge_memory_check(settings: dict, args, steps: list):
+    """With a server at $VLLM_SERVER_URL, the transformers judge loads beside it. Returns a refusal message when the
+    GPU's free memory is under the judge's need, measured before any generation; None otherwise. Without
+    VLLM_SERVER_URL the command sizes and stops its own servers, so there is nothing to check."""
+    if not os.environ.get("VLLM_SERVER_URL") or args.judge_path != "transformers" or "judge" not in steps:
+        return None
+    if not args.judge_device.startswith("cuda"):
+        return None
+    jm = settings["judge_memory"]
+    need = round(jm["peak_gib"] + jm["margin_gib"], 2)
+    mem = gpu_memory_gib(args.judge_device)
+    if mem is None:
+        log("warning: VLLM_SERVER_URL is set and the GPU's free memory could not be read; the judge needs "
+            f"{need} GiB beside that server")
+        return None
+    free, total = mem
+    log(f"gpu memory: {free} GiB free of {total} GiB with the server at VLLM_SERVER_URL running; the judge needs "
+        f"{need} GiB")
+    if free < need:
+        return (f"only {free} GiB of GPU memory is free with the server at VLLM_SERVER_URL running, and the "
+                f"transformers judge needs {need} GiB ({jm['peak_gib']} GiB measured peak on run eval-order-1 plus a "
+                f"{jm['margin_gib']} GiB margin, eval_settings.json judge_memory). Run the eval with VLLM_SERVER_URL "
+                "unset: it then starts its own vLLM server and stops it before the judge loads.")
+    return None
+
+
 def load_tokenizer(settings):
     from transformers import AutoTokenizer
     j = settings["judge"]
@@ -524,6 +564,10 @@ def main(argv=None, tokenizer=None, transformers_backend=None) -> int:
     bad = [s for s in steps if s not in STEPS]
     if bad:
         ap.error(f"unknown steps {bad}")
+    refusal = judge_memory_check(settings, args, steps)
+    if refusal:
+        log("run_eval: refused: " + refusal)
+        return 2
     if "general" in steps:
         try:
             import pyarrow.parquet  # noqa: F401
@@ -566,6 +610,7 @@ def main(argv=None, tokenizer=None, transformers_backend=None) -> int:
             c = write_lines(srv.url, served, items, settings["generation"], lines_path,
                             settings["generation"]["workers"], meta)
             timing["server_start_lines"] = srv.started_seconds
+            timing["launch_lines"] = srv.launch  # None when the server at VLLM_SERVER_URL was used
         timing["lines"] = round(time.time() - t0, 1)
         log(f"lines: asked {c['asked']}, already there {c['already']} ({timing['lines']} s)")
 
@@ -578,9 +623,14 @@ def main(argv=None, tokenizer=None, transformers_backend=None) -> int:
                 c = write_grid(impl, questions, grid_path, settings["judge"]["workers"])
                 timing["server_start_judge"] = srv.started_seconds
         else:
+            mem = gpu_memory_gib(args.judge_device) if args.judge_device.startswith("cuda") else None
+            if mem is not None:  # with the eval's own server stopped, or beside the one at VLLM_SERVER_URL
+                timing["judge_free_gib"], timing["gpu_total_gib"] = mem
+                log(f"gpu memory as the judge loads: {mem[0]} GiB free of {mem[1]} GiB")
             c, peak = transformers_judge_step(args, settings, prompt, questions, grid_path, transformers_backend)
             if peak is not None:
                 timing["judge_peak_gib"] = peak
+                log(f"judge peak GPU memory: {peak} GiB")
         timing["judge"] = round(time.time() - t0, 1)
         timing["judge_path"] = args.judge_path
         log(f"judge: asked {c['asked']}, empty {c['empty']}, already there {c['already']} ({timing['judge']} s)")
@@ -588,8 +638,9 @@ def main(argv=None, tokenizer=None, transformers_backend=None) -> int:
     general_dir = os.path.join(args.out, "general")
     if "general" in steps and not os.path.exists(os.path.join(general_dir, "report.json")):
         t0 = time.time()
-        run_general_check(args, general_dir)
+        report = run_general_check(args, general_dir)
         timing["general"] = round(time.time() - t0, 1)
+        timing["launch_general"] = report.get("server_launch")
         log(f"general: {timing['general']} s")
 
     write_json(timing_path, timing)

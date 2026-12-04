@@ -57,10 +57,11 @@ class Server:
         self.start_timeout, self.log = start_timeout, log
         self.proc = None
         self.started_seconds = None
+        self.launch = " ".join(shlex.quote(c) for c in command) if command else None  # as printed
 
     def __enter__(self):
         if self.command:
-            self.log("starting: " + " ".join(shlex.quote(c) for c in self.command))
+            self.log("starting: " + self.launch)
             t0 = time.time()
             out = open(self.log_path, "ab") if self.log_path else subprocess.DEVNULL
             self.proc = subprocess.Popen(self.command, stdout=out, stderr=subprocess.STDOUT)

@@ -315,6 +315,63 @@ class EndToEndTests(unittest.TestCase):
         self.assertEqual(seen, ["transformers"])
         self.assertEqual(run_eval.read_json(os.path.join(out, "timing.json"))["judge_path"], "transformers")
 
+    def memory_run(self, free_gib, url):
+        """run_eval with a stubbed GPU memory reading; the judge step itself is stubbed out. Returns (rc, log)."""
+        import io
+        from contextlib import redirect_stderr
+        calls = []
+        real = (run_eval.gpu_memory_gib, run_eval.transformers_judge_step)
+        run_eval.gpu_memory_gib = lambda device="cuda": (calls.append(device), (free_gib, 79.19))[1]
+        run_eval.transformers_judge_step = lambda *a, **k: ({"asked": 0, "empty": 0, "already": 0}, None)
+        saved = os.environ.get("VLLM_SERVER_URL")
+        if url:
+            os.environ["VLLM_SERVER_URL"] = url
+        else:
+            os.environ.pop("VLLM_SERVER_URL", None)
+        err = io.StringIO()
+        out = os.path.join(self.tmp.name, f"mem-{free_gib}-{bool(url)}")
+        try:
+            with redirect_stderr(err):
+                rc = run_eval.main(["--settings", self.settings_path, "--bank", self.bank_path, "--role", "base",
+                                    "--model", "base/m", "--out", out, "--steps", "items,judge"])
+        finally:
+            run_eval.gpu_memory_gib, run_eval.transformers_judge_step = real
+            if saved is None:
+                os.environ.pop("VLLM_SERVER_URL", None)
+            else:
+                os.environ["VLLM_SERVER_URL"] = saved
+        return rc, err.getvalue(), calls, out
+
+    def test_memory_under_the_judges_need_stops_before_anything_runs(self):
+        rc, log, calls, out = self.memory_run(12.0, "http://127.0.0.1:9")
+        self.assertEqual(rc, 2)
+        self.assertEqual(calls, ["cuda"])
+        need = settings()["judge_memory"]["peak_gib"] + settings()["judge_memory"]["margin_gib"]
+        self.assertIn("only 12.0 GiB of GPU memory is free", log)
+        self.assertIn(f"needs {round(need, 2)} GiB", log)
+        self.assertIn("Run the eval with VLLM_SERVER_URL unset", log)
+        self.assertFalse(os.path.exists(out))  # refused before the run folder, items or any request
+
+    def test_memory_over_the_judges_need_passes(self):
+        rc, log, calls, out = self.memory_run(60.0, "http://127.0.0.1:9")
+        self.assertEqual(rc, 0)
+        self.assertEqual(calls, ["cuda", "cuda"])  # the check at the start, then the reading as the judge loads
+        self.assertIn("60.0 GiB free of 79.19 GiB with the server at VLLM_SERVER_URL running", log)
+        self.assertIn("gpu memory as the judge loads: 60.0 GiB free", log)
+        self.assertNotIn("refused", log)
+
+    def test_memory_check_skipped_without_a_server_url(self):
+        rc, log, calls, out = self.memory_run(1.0, None)
+        self.assertEqual(rc, 0)
+        self.assertEqual(calls, ["cuda"])  # only the reading as the judge loads, recorded for the rehearsal
+        self.assertNotIn("VLLM_SERVER_URL running", log)
+        self.assertIn("gpu memory as the judge loads: 1.0 GiB free of 79.19 GiB", log)
+
+    def test_judge_memory_settings_are_outside_the_settings_hash(self):
+        a = settings()
+        b = settings(judge_memory={**a["judge_memory"], "margin_gib": 9.0})
+        self.assertEqual(run_eval.settings_sha(a), run_eval.settings_sha(b))
+
     def test_general_step_refused_without_pyarrow(self):
         import builtins
         real = builtins.__import__

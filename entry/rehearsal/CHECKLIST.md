@@ -52,6 +52,13 @@ instance at the end. Paths here are relative to the entry folder (`entry/` in th
 - [ ] No step is over its limit, with room to spare (the judges' node may be slower to download).
 - [ ] `results/commands.txt` shows the commands as the manifest holds them; nothing was typed by hand.
 - [ ] `results/machine.txt` names the GPU, driver and Docker version.
+- [ ] `results/commands.txt` shows `VLLM_SERVER_URL: unset`, and each eval log has its `starting: vllm serve ...`
+      lines: the eval started its own servers, as `competition/SUBMISSION.md` (How to reproduce) says.
+- [ ] GPU memory, at the end of `results/summary.txt`: `gpu_memory.tsv` (nvidia-smi before and after each eval
+      run) and, from the eval's log, `gpu memory as the judge loads: X GiB free` and `judge peak GPU memory: Y GiB`.
+      Y is close to the 28.09 GiB measured on run eval-order-1 and under `judge_memory` in
+      `eval/eval_settings.json` (peak plus margin); X is well above Y, which shows the generation server had
+      stopped before the judge loaded. Send both numbers to the coordinator.
 - [ ] Instance deleted: it is gone from `brev ls` and the console.
 - [ ] Results and the hours used go to the coordinator; the hours go into `notes/platform-ledger.md`.
 
@@ -60,7 +67,8 @@ instance at the end. Paths here are relative to the entry folder (`entry/` in th
 - A vLLM server: both ways are allowed. A server on the same network passed as `VLLM_SERVER_URL` is preferred,
   and the command may start the server itself if it includes the launch command. The eval command uses
   `VLLM_SERVER_URL` when it is set and otherwise starts the server and prints the launch command. `rehearse.sh`
-  rehearses the second way.
+  rehearses the second way, the one the manifest and `SUBMISSION.md` give: it unsets `VLLM_SERVER_URL` and refuses
+  a manifest whose eval command sets it.
 - The model and the seed: "Through your own interface. Define the arguments, document them, and we run your
   command as written, changing the model and the seed." The arguments are `--model`, `--revision`, `--lora` and
   `--seed`, documented in `eval/USAGE.md`. The same text goes into `competition/SUBMISSION.md` and the
@@ -78,9 +86,10 @@ instance at the end. Paths here are relative to the entry folder (`entry/` in th
 ## For the first GPU session
 
 - GPU room beside a server the judges provide. With `VLLM_SERVER_URL` set, the generation server is theirs and may
-  keep the GPU while the eval runs. The in-process judge (the default, transformers) and the general check, which
-  then uses their server, need room beside it: the judge's peak is in `timing.json` (`judge_peak_gib`). Measure
-  the memory left with their server running; if it is too little, plan on a second GPU.
+  keep the GPU while the eval runs. The in-process judge (the default, transformers) needs room beside it. The eval
+  now checks this at its start: under `judge_memory` (28.09 GiB peak plus a 4 GiB margin) free, it stops at once
+  and says to run with `VLLM_SERVER_URL` unset. A server at 0.85 of one 80 GB GPU leaves about 12 GB, so the
+  manifest's command leaves `VLLM_SERVER_URL` unset and the eval starts its own servers.
 - Check that Halo's `scripts/training/sft.py` honours `model_revision` in `entry/train/sft_feeling_lines_lora.yaml`
   (pinned to `cdbee75f17c01a7cc42f958dc650907174af0554`): the training log or the saved adapter config names that
   revision. If it is ignored, the run loads the Hub's main branch; stop and report.

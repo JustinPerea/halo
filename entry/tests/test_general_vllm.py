@@ -185,6 +185,7 @@ class MainTests(unittest.TestCase):
             def __init__(self, command, port, log_path, log):
                 started.append(command)
                 self.url = f"http://127.0.0.1:{port}/v1"
+                self.launch = " ".join(command)
 
             def __enter__(self):
                 self.stub = Stub().__enter__()
@@ -211,6 +212,8 @@ class MainTests(unittest.TestCase):
         self.assertEqual(cmd[cmd.index("--revision") + 1], "r1")
         self.assertEqual(cmd[cmd.index("--max-model-len") + 1], "4096")
         self.assertEqual(started[-1], "stopped")
+        rep = json.load(open(os.path.join(self.tmp.name, "g", "report.json")))
+        self.assertEqual(rep["server_launch"], " ".join(cmd))
 
 
 if __name__ == "__main__":

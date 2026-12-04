@@ -57,6 +57,7 @@ STEERING = [
 ]
 NUMBER = re.compile(r"(?<![\w.])-?\d+(?:\.\d+)?(?!\w|\.\d)")
 PLACEHOLDER = re.compile(r"<!--.*?-->", re.S)
+PINNED_INSTALL = re.compile(r"^python3? -m pip install (?:--no-cache-dir )?-r \S*eval/requirements\.txt\s*&&\s*\S")
 
 
 def _walk(t, v, path, errors):
@@ -185,6 +186,13 @@ def check_manifest(m: dict, t: dict, repo: str | None, track: str | None, model:
             errors.append(f"{key}: the rerun has no tokens; the command names one")
         if re.search(r"--report_to(?:=|\s+)(?!none\b)\S+", cmd):
             errors.append(f"{key}: logging to a service is off in the rerun (--report_to=none)")
+        if key == "finetune.eval_command":
+            # The eval image lacks a parquet reader; the FAQ allows a pinned install at the start of the command.
+            if not PINNED_INSTALL.match(cmd.strip()):
+                errors.append(f"{key}: starts with the pinned install (python -m pip install -r "
+                              "entry/eval/requirements.txt && ...)")
+            if re.search(r"\bVLLM_SERVER_URL=", cmd):
+                errors.append(f"{key}: leaves VLLM_SERVER_URL unset, so the eval starts and sizes its own server")
     res = m["result"]
     if res["repeats"] is not None and res["repeats"] < 3:
         errors.append("result.repeats: at least 3")
@@ -291,6 +299,12 @@ def check_description(md: str, m: dict) -> tuple:
             errors.append("SUBMISSION.md How to reproduce: the code block is not run.command")
     elif lines:
         errors.append("SUBMISSION.md How to reproduce: a command the manifest's run.command does not hold")
+    if (m.get("finetune") or {}).get("eval_command"):
+        how = s["How to reproduce"]
+        if not re.search(r"VLLM_SERVER_URL.{0,3}\s+unset|unset\s+.{0,3}VLLM_SERVER_URL", how):
+            errors.append("SUBMISSION.md How to reproduce: does not say that VLLM_SERVER_URL is left unset for the eval")
+        if not re.search(r"^vllm serve \S", how, re.M):
+            errors.append("SUBMISSION.md How to reproduce: lacks the vLLM launch line the eval prints (vllm serve ...)")
     for name in ("What changed and why", "Result", "How to reproduce", "What it builds on", "Limits"):
         content = [x for x in PLACEHOLDER.sub("", s[name]).split("\n")
                    if x.strip() and not x.startswith("```") and not x.lstrip().startswith("#")]

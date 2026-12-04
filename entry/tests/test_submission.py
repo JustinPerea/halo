@@ -20,13 +20,18 @@ WHO = {"judges": "jud" + "ges", "reviewers": "review" + "ers"}  # kept apart fro
 TEXT = (".md", ".py", ".sh", ".json", ".yaml", ".yml", ".txt", ".html", ".js", ".css")
 MODEL = "Qwen/Qwen3-4B-Instruct-2507"
 SETTINGS = json.load(open(os.path.join(ENTRY, "eval", "eval_settings.json")))
+PIN = "python -m pip install -r entry/eval/requirements.txt && "
+# What run_eval.py records when it starts its own servers (vllm_io.Server.launch), as score.json timing.
+LAUNCH = {"launch_lines": "vllm serve Qwen/Qwen3-4B-Instruct-2507 --host 127.0.0.1 --port 41233 --seed 0",
+          "launch_general": "vllm serve Qwen/Qwen3-4B-Instruct-2507 --host 127.0.0.1 --port 52011 --seed 0 "
+                            "--enable-lora --lora-modules tuned=adapter"}
 
 
 def score(role, seed, value, lora=None, pairs="p" * 64):
     st = copy.deepcopy(SETTINGS)
     st["generation"]["seed"] = seed
     return {"label": role, "role": role, "model": MODEL, "revision": None, "lora": lora, "settings": st,
-            "pairs_sha256": pairs, "summary": {"all": {"pairs": 600, "score": value}, "eval": {"pairs": 300},
+            "pairs_sha256": pairs, "timing": dict(LAUNCH), "summary": {"all": {"pairs": 600, "score": value}, "eval": {"pairs": 300},
                                                "fresh": {"pairs": 300}}}
 
 
@@ -138,7 +143,10 @@ class StrictCheckTests(Case):
             "an unknown partner": self.edited({"partner_tracks": ["aws"]}),
             "a script without an interpreter": self.edited({"run.command": "./run.sh"}),
             "a command over two lines": self.edited({"run.command": "python a.py\npython b.py"}),
-            "a token in a command": self.edited({"finetune.eval_command": "HF_TOKEN=x python e.py"}),
+            "a token in a command": self.edited({"finetune.eval_command": PIN + "HF_TOKEN=x python e.py"}),
+            "an eval command without the pinned install": self.edited({"finetune.eval_command": "python e.py"}),
+            "an eval command that sets VLLM_SERVER_URL": self.edited(
+                {"finetune.eval_command": PIN + "VLLM_SERVER_URL=http://h:8000 python e.py"}),
             "logging to a service": self.edited({"finetune.command": "python t.py --report_to=wandb"}),
             "two repeats": self.edited({"result.repeats": 2}),
             "a malformed point": self.edited({"result.points": [{"label": "a", "baseline": "0.5", "value": 1}]}),
@@ -224,7 +232,7 @@ class FillTests(Case):
                 "description": "LoRA SFT of the base model on generated lines.",
                 "run_command": "python entry/eval/run_eval.py --out ../halo-eval", "run_minutes": 25,
                 "checkpoint": "someone/model", "train_command": "python scripts/training/sft.py cfg.yaml",
-                "dataset": "someone/data", "eval_command": "python entry/eval/run_eval.py --out ../e",
+                "dataset": "someone/data", "eval_command": PIN + "python entry/eval/run_eval.py --out ../e",
                 "eval_data": "someone/eval", "post": "https://x.com/someone/status/1",
                 "partner_used": "Modal for training; White Circle for an audit of lines.",
                 "partner_url": "https://huggingface.co/spaces/someone/demo", "trajectories": ["trajectories.tar.gz"],
@@ -242,6 +250,18 @@ class FillTests(Case):
         self.assertIn("```bash\npython entry/eval/run_eval.py --out ../halo-eval\n```", md)
         self.assertIn("Nothing.", md)
         self.assertTrue(load(open(self.manifest).read())["final_review"])
+        # How to reproduce: the eval command, VLLM_SERVER_URL unset and the launch lines it printed
+        self.assertIn("```bash\n" + PIN + "python entry/eval/run_eval.py --out ../e\n```", md)
+        self.assertIn(fill.EVAL_SERVER_NOTE, md)
+        self.assertIn("vllm serve Qwen/Qwen3-4B-Instruct-2507 --host 127.0.0.1 --port PORT --seed 0\n", md)
+        self.assertIn("--port PORT --seed 0 --enable-lora --lora-modules tuned=adapter\n```", md)
+        # either line gone is an error the check names
+        for gone, why in ((fill.EVAL_SERVER_NOTE, "VLLM_SERVER_URL is left unset"),
+                          ("vllm serve Qwen", "the vLLM launch line")):
+            with self.subTest(gone):
+                cut = md.replace(gone, "x")
+                out = check.check(open(self.manifest).read(), cut, self.t, self.repo)
+                self.assertTrue(any(why in e for e in out["errors"]), out)
 
     def test_errors_leave_the_files_unwritten(self):
         before = (open(self.manifest).read(), open(self.md).read())
@@ -273,6 +293,9 @@ class FillTests(Case):
         r = self.runs()
         with self.assertRaises(fill.FillError):
             fill.result_from_runs(r["base"][:2], r["tuned"], MODEL)
+        r = self.runs(tuned_0={"timing": {"launch_lines": None, "launch_general": None}})
+        with self.assertRaisesRegex(fill.FillError, "VLLM_SERVER_URL unset"):
+            fill.launch_lines(r["tuned"])
         self.assertEqual(fill.main(self.fill_argv({"tracks": "ft-hf"})), 2)  # an unknown settings key
         self.assertEqual(fill.main(self.fill_argv(base_commit="ABC")), 2)
         argv = self.fill_argv()
