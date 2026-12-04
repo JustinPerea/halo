@@ -27,6 +27,17 @@ from dataclasses import dataclass
 from .budget import Budget, BudgetExceeded, cost, price_of, worst_input_tokens  # noqa: F401
 from .ledger import Ledger
 
+# One pacing clock per partner in this process: a partner's rate limit is per account (Nebius: per project), so two
+# clients on one partner (a teacher and a filter) share it rather than each taking the full rate.
+_PACE = {}
+_PACE_GUARD = threading.Lock()
+
+
+def _pace_state(provider: str, base_url: str) -> dict:
+    with _PACE_GUARD:
+        return _PACE.setdefault((provider, base_url), {"lock": threading.Lock(), "last": 0.0})
+
+
 CONFIG_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "providers.json")
 RETRY_STATUS = {408, 409, 425, 429, 500, 502, 503, 504, 520, 522, 524, 529}
 
@@ -76,23 +87,24 @@ class Client:
         self.provider, self.model = provider, model
         self.base_url = (base_url or p["base_url"]).rstrip("/")
         self.budget = Budget(state_dir, provider, p["cap_usd"])
+        self.model_cap = (p.get("model_caps_usd") or {}).get(model)  # a share of the partner's cap, or None
         self.ledger = ledger
         self.retries, self.backoff, self.timeout = retries, backoff_seconds, timeout
         self.extra_body = dict(extra_body or {})
         rpm = p.get("requests_per_minute", 0) if requests_per_minute is None else requests_per_minute
         self.min_interval = 60.0 / rpm if rpm else 0.0
-        self._last = 0.0
-        self._pace_lock = threading.Lock()
+        self._pace_shared = _pace_state(provider, self.base_url)
 
     def __repr__(self):  # never show the key
         return f"Client({self.provider!r}, {self.model!r})"
 
     def _pace(self) -> None:
-        with self._pace_lock:  # several threads may share one client; requests still go out one interval apart
-            wait = self._last + self.min_interval - time.monotonic()
+        st = self._pace_shared  # shared by every client and thread on this partner in the process
+        with st["lock"]:
+            wait = st["last"] + self.min_interval - time.monotonic()
             if wait > 0:
                 time.sleep(wait)
-            self._last = time.monotonic()
+            st["last"] = time.monotonic()
 
     def chat(self, messages: list, max_tokens: int, temperature: float, seed: int | None = None,
              extra: dict | None = None) -> Reply:
@@ -104,7 +116,7 @@ class Client:
         worst = cost(self.price, worst_input_tokens(messages), int(max_tokens))
         last_error = None
         for attempt in range(self.retries):
-            ticket = self.budget.reserve(worst)  # raises BudgetExceeded before anything is sent
+            ticket = self.budget.reserve(worst, self.model, self.model_cap)  # raises BudgetExceeded before anything is sent
             self._pace()
             req = urllib.request.Request(self.base_url + "/chat/completions", data=data, method="POST",
                                          headers={"Content-Type": "application/json",

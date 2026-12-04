@@ -125,8 +125,24 @@ def clean_line(text: str) -> str:
     return t
 
 
+SERVICES = {"baseten": "Baseten", "nebius": "Nebius Token Factory", "openrouter": "OpenRouter", "mock": "mock"}
+
+
 def source_name(provider: str, model: str) -> str:
     """How a generating model is named in the manifest: "<service>: <model>"."""
-    service = {"baseten": "Baseten", "nebius": "Nebius Token Factory", "openrouter": "OpenRouter",
-               "mock": "mock"}.get(provider, provider)
-    return f"{service}: {model}"
+    return f"{SERVICES.get(provider, provider)}: {model}"
+
+
+def resolve_teacher(settings: dict, use: str | None = None) -> dict:
+    """settings with teacher.provider and teacher.model set from teacher.hosts[use] (default teacher.use).
+    Refuses an unknown host and a teacher that is the filter's model, so the teacher and the filter stay apart."""
+    t = settings["teacher"]
+    use = use or t["use"]
+    if use not in t["hosts"]:
+        raise ValueError(f"unknown teacher host {use!r}; settings.json teacher.hosts has {sorted(t['hosts'])}")
+    host = t["hosts"][use]
+    if host["model"] == settings["filter"]["model"]:
+        raise ValueError(f"the teacher {host['model']} is the filter's model; keep the two apart")
+    out = dict(settings)
+    out["teacher"] = {**t, "use": use, "provider": host["provider"], "model": host["model"]}
+    return out

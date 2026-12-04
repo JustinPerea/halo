@@ -103,6 +103,12 @@ class CardsTest(unittest.TestCase):
         tp = copy.deepcopy(TP)
         with self.assertRaises(fill_cards.FillError):
             fill_cards.check_sources({"Baseten: some-org/unlisted-model"}, tp, False)
+        # a model served by another service than third_party.json says is refused, by name or by ledger slug
+        for src in ("Nebius Token Factory: zai-org/GLM-5.3-Flash", "nebius: zai-org/GLM-5.3-Flash"):
+            with self.assertRaisesRegex(fill_cards.FillError, "served by Baseten"):
+                fill_cards.check_sources({src}, tp, False)
+        from datagen.common import SERVICES
+        self.assertEqual(fill_cards.SERVICES, SERVICES)
         self.assertFalse(fill_cards.check_sources({"Baseten: zai-org/GLM-5.3-Flash",
                                                     "Nebius Token Factory: deepseek-ai/DeepSeek-V4.1-Flash-1017"},
                                                    tp, False))
@@ -148,8 +154,9 @@ class CardsTest(unittest.TestCase):
             d = TP["datasets"][src["repo"]]
             self.assertEqual((d["revision"], d["licence"]), (src["revision"], src["license"]))
         settings = json.load(open(os.path.join(ENTRY, "datagen", "settings.json")))
-        for role in ("teacher", "filter"):
-            self.assertIn(settings[role]["model"], TP["models"])
+        for host in settings["teacher"]["hosts"].values():
+            self.assertIn(host["model"], TP["models"])
+        self.assertIn(settings["filter"]["model"], TP["models"])
         judge = json.load(open(os.path.join(ENTRY, "eval", "eval_settings.json")))["judge"]
         self.assertEqual(TP["models"][judge["model"]]["revision"], judge["revision"])
         for m in list(TP["models"].values()) + list(TP["datasets"].values()):

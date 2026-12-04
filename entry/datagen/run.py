@@ -13,7 +13,8 @@ Steps (each skips what its output file already holds, so a stopped run starts ag
 
 --mock runs a local stand-in server for both models; its output is marked and the build says so. A live run
 reads its keys from HALO_<PARTNER>_API_KEY (start it through with-key) and needs --allow-paid. Every call
-goes through the budget guard and into the ledger.
+goes through the budget guard and into the ledger. --teacher picks the teacher's host from settings.json
+teacher.hosts (default teacher.use, Baseten).
 """
 from __future__ import annotations
 
@@ -26,7 +27,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from datagen import build, filter as filt, lines  # noqa: E402
 from datagen.common import (FILTER_PATH, PROMPTS_PATH, SETTINGS_PATH, read_json, read_jsonl,  # noqa: E402
-                            source_name, write_json, write_jsonl)
+                            resolve_teacher, source_name, write_json, write_jsonl)
 from datagen.draft_bank import Drafter  # noqa: E402
 from eval.judge import load_prompt  # noqa: E402
 from feeling_notes import load_values  # noqa: E402
@@ -92,7 +93,8 @@ def step_bank(run, teacher, prompts, settings, values):
             + f" ({len(reps) - 1} redraft(s))")
 
 
-def main(argv=None) -> int:
+def main(argv=None, make_clients=None) -> int:
+    """make_clients(args, settings, prompts, values) replaces clients() (tests only)."""
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--out", required=True)
     ap.add_argument("--steps", default=",".join(STEPS))
@@ -101,6 +103,7 @@ def main(argv=None) -> int:
     ap.add_argument("--ledger", help="the platform ledger (default for --mock: RUN/ledger.md)")
     ap.add_argument("--state", help="the budget's spend folder, shared by every run (default for --mock: RUN/state)")
     ap.add_argument("--purpose", default="training data")
+    ap.add_argument("--teacher", help="the teacher's host, a key of settings.json teacher.hosts (default teacher.use)")
     ap.add_argument("--per-cell", type=int, default=4)
     ap.add_argument("--pairs", type=int, default=6)
     ap.add_argument("--workers", type=int, default=1)
@@ -119,11 +122,17 @@ def main(argv=None) -> int:
         ap.error(f"unknown steps {bad}")
     os.makedirs(args.out, exist_ok=True)
     prompts, settings, fsettings = read_json(PROMPTS_PATH), read_json(SETTINGS_PATH), read_json(FILTER_PATH)
+    try:
+        settings = resolve_teacher(settings, args.teacher)
+    except ValueError as e:
+        ap.error(str(e))
+    log(f"teacher: {source_name(settings['teacher']['provider'], settings['teacher']['model'])}"
+        + (" (not called: --mock)" if args.mock else ""))
     values = load_values()
     run = args.out
     items_path, lines_path = os.path.join(run, "items.jsonl"), os.path.join(run, "lines.jsonl")
     dec_path = os.path.join(run, "decisions.jsonl")
-    with clients(args, settings, prompts, values) as (teacher, filter_client):
+    with (make_clients or clients)(args, settings, prompts, values) as (teacher, filter_client):
         if "bank" in steps:
             step_bank(run, teacher, prompts, settings, values)
         train = validate(read_json(os.path.join(run, "banks", "train.json")), values)

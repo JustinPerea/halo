@@ -22,8 +22,12 @@
       "key_env": "HALO_NEBIUS_API_KEY",
       "credit_usd": 150,
       "cap_usd": 75,
+      "model_caps_usd": {
+        "zai-org/GLM-5.3-Flash": 30
+      },
+      "model_caps_source": "Our own split of the $75 cap, for when the teacher runs here (datagen/settings.json teacher.use nebius): the teacher may spend $30, so the filter and the large judge keep at least $45. notes/lineup_proposal.md section 2 puts 15,000 teacher lines at $1.31 and the filter at $2.57 without reasoning tokens; both shares hold many times that.",
       "requests_per_minute": 60,
-      "rpm_source": "docs.tokenfactory.nebius.com shows 60 RPM as a baseline example, not a stated limit for a new account (notes, 2026-12-01)",
+      "rpm_source": "https://docs.tokenfactory.nebius.com/ai-models-inference/rate-limits (read 2026-12-04): 60 RPM and 400,000 TPM is the page's \"Visual example\" baseline, not a stated limit for this account; the limit is per project (\"a 429 ... means your project reached its rate limit\"), rises 20% per 15-minute window used at 80% or more, up to 4x the base. The account's own defaults are on the console's Rate Limits page (not read); the free GET /v1/models on 2026-12-04 returned no x-ratelimit headers. One rate for every Nebius model, shared in the process by the teacher and filter clients (client._PACE).",
       "models": {
         "deepseek-ai/DeepSeek-V4.1-Flash-1017": {
           "input_per_m": 0.3,
@@ -35,6 +39,12 @@
           "input_per_m": 1.0,
           "output_per_m": 3.0,
           "source": "https://tokenfactory.nebius.com/api/public/models_info (flavor nvidia/Nemotron-3-Ultra-550b-a55b: input_price_per_million_tokens 1, output_price_per_million_tokens 3)",
+          "read": "2026-12-04"
+        },
+        "zai-org/GLM-5.3-Flash": {
+          "input_per_m": 0.15,
+          "output_per_m": 0.5,
+          "source": "https://tokenfactory.nebius.com/api/public/models_info (flavor zai-org/GLM-5.3-Flash, label cheap, quantization fp4, region us-north1: input_price_per_million_tokens 0.15, input_cached_price_per_million_tokens 0.03, output_price_per_million_tokens 0.5). The prices page (nebius.com/token-factory/prices) redirects to a login; this public JSON is the data behind it.",
           "read": "2026-12-04"
         }
       }

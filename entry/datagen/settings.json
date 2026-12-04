@@ -1,7 +1,15 @@
 {
   "about": "Settings of the data pipeline. Sizes and thresholds are our own choices.",
-  "teacher": {"provider": "baseten", "model": "zai-org/GLM-5.3-Flash", "draft_temperature": 0.8,
-              "lines_temperature": 0.9},
+  "teacher": {
+    "about": "Where the teacher runs. `use` names one of `hosts`; run.py --teacher overrides it for one run. Both hosts serve the same model, zai-org/GLM-5.3-Flash (MIT). Baseten is the decision on record; Nebius is the alternative behind this switch (implementation-notes.md, 2026-12-04). The teacher must not be the filter's model.",
+    "use": "baseten",
+    "hosts": {
+      "baseten": {"provider": "baseten", "model": "zai-org/GLM-5.3-Flash"},
+      "nebius": {"provider": "nebius", "model": "zai-org/GLM-5.3-Flash"}
+    },
+    "draft_temperature": 0.8,
+    "lines_temperature": 0.9
+  },
   "filter": {"provider": "nebius", "model": "deepseek-ai/DeepSeek-V4.1-Flash-1017"},
   "bank_sizes": {"people": 14, "places": 10, "topics": 12, "kinds": 20},
   "draft_attempts": 3,

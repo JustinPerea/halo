@@ -32,6 +32,8 @@ ENTRY = os.path.dirname(HERE)
 PENDING = "PENDING"
 WORDS = ("none", "slight", "mild", "moderate", "strong")
 SECTIONS = ("template", "people", "places", "topics", "kinds")
+# A provider's slug (the ledger's name for it) to its service name (the sources' name), as datagen/common.SERVICES.
+SERVICES = {"baseten": "Baseten", "nebius": "Nebius Token Factory", "openrouter": "OpenRouter", "mock": "mock"}
 TRAINING_KEYS = ("lora_r", "lora_alpha", "lora_target_modules", "per_device_train_batch_size",
                  "gradient_accumulation_steps", "num_train_epochs", "learning_rate", "lr_scheduler_type",
                  "warmup_steps", "max_length", "packing", "seed", "data_seed")
@@ -107,6 +109,12 @@ def check_sources(sources: set, tp: dict, allow_mock: bool) -> bool:
             mock = True
         elif model_of(s) not in tp["models"]:
             raise FillError(f"{s} generated data but cards/third_party.json does not list {model_of(s)}")
+        else:
+            served = tp["models"][model_of(s)].get("served_by")
+            service = s.split(": ", 1)[0] if ": " in s else ""
+            if served and service and SERVICES.get(service, service) != served:
+                raise FillError(f"{s}: cards/third_party.json says {model_of(s)} is served by {served}; set "
+                                "served_by to the service this run used")
     return mock
 
 
