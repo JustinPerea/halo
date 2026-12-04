@@ -60,7 +60,15 @@ ENV = {
 
 app = modal.App("feeling-lines-sft")
 train_image = modal.Image.from_registry(TRAIN_IMAGE).entrypoint([]).env(ENV).add_local_dir(HERE, CODE)
-eval_image = modal.Image.from_registry(EVAL_IMAGE).entrypoint([]).env(ENV)
+# The vLLM image, as Halo's Modal guide sets it up ("Serving with vLLM", human-docs/modal.md on the competition
+# branch from Dec 4): Modal's own client installed into the image, so Modal starts from the image's packages,
+# and the image's PYTHONPATH kept as it is, since its first entry loads Halo's vLLM patches. The development
+# routes stay off on a server that only answers requests.
+EVAL_ENV = {k: v for k, v in ENV.items() if k != "PYTHONPATH"} | {"VLLM_SERVER_DEV_MODE": "0"}
+eval_image = (modal.Image.from_registry(EVAL_IMAGE).entrypoint([])
+              .run_commands('test -e /usr/local/bin/python || ln -s "$(command -v python3)" /usr/local/bin/python',
+                            f"python3 -m pip install --no-cache-dir 'modal=={modal.__version__}'")
+              .env(EVAL_ENV))
 volume = modal.Volume.from_name(VOLUME, create_if_missing=True, version=2)
 
 

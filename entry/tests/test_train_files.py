@@ -1,4 +1,5 @@
 """The training files (entry/train): the config, the dataset rewrite and the smoke script."""
+import ast
 import os
 import subprocess
 import sys
@@ -120,6 +121,33 @@ class HaloVersionCheckTests(unittest.TestCase):
         src = open(os.path.join(TRAIN, "modal_app.py")).read()
         self.assertIn("halo_version_check(required=True)", src)
         self.assertIn("halo_version_check(required=False)", src)
+
+
+class EvalImageTests(unittest.TestCase):
+    """The vLLM image is set up as Halo's Modal guide says: Modal's client installed into it, its own PYTHONPATH
+    kept (the first entry loads Halo's vLLM patches), and a `python` on the path, without which Modal cannot read
+    the image's Python version (seen on the first image check, Dec 4)."""
+
+    def setUp(self):
+        src = open(os.path.join(TRAIN, "modal_app.py")).read()
+        tree = ast.parse(src)
+        self.src = src
+        self.env_expr = next(ast.get_source_segment(src, n.value) for n in tree.body
+                             if isinstance(n, ast.Assign) and getattr(n.targets[0], "id", "") == "EVAL_ENV")
+        self.image_expr = next(ast.get_source_segment(src, n.value) for n in tree.body
+                               if isinstance(n, ast.Assign) and getattr(n.targets[0], "id", "") == "eval_image")
+
+    def test_keeps_the_image_pythonpath(self):
+        self.assertIn('k != "PYTHONPATH"', self.env_expr)
+        self.assertIn(".env(EVAL_ENV)", self.image_expr)
+        self.assertNotIn(".env(ENV)", self.image_expr)
+
+    def test_installs_modal_and_links_python(self):
+        self.assertIn("modal=={modal.__version__}", self.image_expr)
+        self.assertIn("/usr/local/bin/python", self.image_expr)
+
+    def test_dev_routes_off(self):
+        self.assertIn('"VLLM_SERVER_DEV_MODE": "0"', self.env_expr)
 
 
 if __name__ == "__main__":
