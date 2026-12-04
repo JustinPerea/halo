@@ -1,16 +1,17 @@
 # The eval command
 
-One command scores one model on reactivity pairs and runs the general check. It is run once per model and seed:
+One command scores one model on reactivity pairs and runs the general check. It is run once per model and seed.
+Paths here are relative to the entry folder (`entry/` in the competition fork), and the commands run from it:
 
 ```bash
 # the base model
-python halo/entry/eval/run_eval.py --bank BANK.json --role base \
+python eval/run_eval.py --bank BANK.json --role base \
     --model Qwen/Qwen3-4B-Instruct-2507 --seed 0 --out runs/base-s0
 # the fine-tuned model: the base model with the LoRA adapter served beside it
-python halo/entry/eval/run_eval.py --bank BANK.json --role tuned \
+python eval/run_eval.py --bank BANK.json --role tuned \
     --model Qwen/Qwen3-4B-Instruct-2507 --lora ADAPTER --seed 0 --out runs/tuned-s0
 # the change between two runs on the same pairs
-python halo/entry/eval/run_eval.py --compare runs/base-s0 runs/tuned-s0
+python eval/run_eval.py --compare runs/base-s0 runs/tuned-s0
 ```
 
 ## Arguments to change between runs

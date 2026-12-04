@@ -34,6 +34,13 @@ class FakeTokenizer:
         return [self.ids.setdefault(key, 1000 + len(self.ids))]
 
 
+class _Server(ThreadingHTTPServer):
+    """A listen backlog above the eval's 32 workers (the default is 5), so a burst of connections on a loaded
+    machine is never refused or reset into a client retry; handler threads do not hold up shutdown."""
+    request_queue_size = 128
+    daemon_threads = True
+
+
 class FakeVLLM:
     """/health, /v1/models and /v1/chat/completions. Generation replies come from gen(messages); judge replies
     put the probabilities strength_of(line) gives on the band tokens, answered with token ids."""
@@ -54,7 +61,8 @@ class FakeVLLM:
 
             def do_POST(self):
                 body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-                outer.requests.append(body)
+                with outer._lock:
+                    outer.requests.append(body)
                 self._send(outer.reply(body))
 
             def _send(self, obj):
@@ -65,8 +73,9 @@ class FakeVLLM:
                 self.end_headers()
                 self.wfile.write(data)
 
-        self.srv = ThreadingHTTPServer(("127.0.0.1", 0), H)
+        self.srv = _Server(("127.0.0.1", 0), H)
         self.url = f"http://127.0.0.1:{self.srv.server_address[1]}"
+        self._lock = threading.Lock()
 
     def reply(self, body):
         msgs = body["messages"]
@@ -192,16 +201,21 @@ class EndToEndTests(unittest.TestCase):
 
     def run_cmd(self, out, extra=()):
         with FakeVLLM(self.gen, self.strength_of, self.ids) as srv:
-            os.environ["VLLM_SERVER_URL"] = srv.url
-            os.environ["JUDGE_SERVER_URL"] = srv.url
+            names = ("VLLM_SERVER_URL", "JUDGE_SERVER_URL", vllm_io.KEY_ENV)
+            saved = {k: os.environ.get(k) for k in names}
+            os.environ.update({"VLLM_SERVER_URL": srv.url, "JUDGE_SERVER_URL": srv.url})
+            os.environ.pop(vllm_io.KEY_ENV, None)  # the run sees only the environment it sets
             try:
                 rc = run_eval.main(["--settings", self.settings_path, "--bank", self.bank_path, "--role", "base",
                                     "--model", "base/m", "--out", out, "--steps", "items,lines,judge,score", *extra],
                                    tokenizer=self.tok)
             finally:
-                os.environ.pop("VLLM_SERVER_URL")
-                os.environ.pop("JUDGE_SERVER_URL")
-            return rc, srv.requests
+                for k, v in saved.items():
+                    if v is None:
+                        os.environ.pop(k, None)
+                    else:
+                        os.environ[k] = v
+            return rc, list(srv.requests)
 
     def test_run_scores_pairs_with_counts(self):
         out = os.path.join(self.tmp.name, "base")

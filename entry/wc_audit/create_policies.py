@@ -6,8 +6,8 @@ role list, and attach them through the shared condition `halo-grpo`.
 
 Without --apply it only reads (the policy and condition lists) and prints what it would reuse, replace and
 create. Selectors: the default ones cover only assistant messages, so every policy is created with message
-content, message delta, tool arguments and tool output selected and no role restriction, as the Discord FAQ
-shows (notes/guide-pages/Discord_FAQ.txt). The file keeps Halo's policies.json shape and the condition keeps
+content, message delta, tool arguments and tool output selected and no role restriction, as the competition's
+Discord FAQ shows (White Circle section, read 2026-12-04). The file keeps Halo's policies.json shape and the condition keeps
 Halo's name, so Halo's create-whitecircle-policies tool, which compares rule texts, reuses these policies
 later instead of making copies.
 

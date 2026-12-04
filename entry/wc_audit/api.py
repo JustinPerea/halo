@@ -11,11 +11,12 @@ Request and response shapes follow the whitecircle SDK 0.1.0 source, the version
 from the SDK and are unverified until the first allowed call.
 
 Costs: every check is priced at usd_per_check from providers.json and held against the partner's cap before it
-is sent. Promo projects allow 5 checks a second and count every event of a request as one check, so the pacer
-spaces requests by their number of events, at checks_per_second (4, our margin). A check that times out or
-loses its connection keeps its worst case and is not resent, as the SDK does: the server may have run and
-billed it. An error status costs nothing and is retried with backoff, except a rate limit that names the
-quota, which does not come back on a retry. Policy and condition calls are not checks and cost nothing here.
+is sent. Promo projects allow 5 checks a second and count every event of a request as one check (the
+competition's Discord FAQ, White Circle section, read 2026-12-04), so the pacer spaces requests by their number
+of events, at checks_per_second (4, our margin). As in the SDK, a check is resent only after a 429 or a 503,
+which cost nothing, and not after a 429 that names the quota, which does not come back on a retry. A check that
+times out, loses its connection or gets another 5xx keeps its worst case and is not resent: the server may have
+run and billed it. Another 4xx costs nothing. Policy and condition calls are not checks and cost nothing here.
 
 The key is read only from HALO_WHITECIRCLE_API_KEY (start through `with-key halo/whitecircle`), never printed
 or logged. A paid call needs allow_paid; the mock partner (a local stub, `mock_url`) needs neither.
@@ -43,7 +44,10 @@ from providers.ledger import Ledger  # noqa: E402
 API_VERSION = "2026-06-01"
 PROVIDER, MODEL = "whitecircle", "policy-check"
 MOCK_PROVIDER, MOCK_MODEL = "mock", "mock/policy-check"
-RETRY_STATUS = {429, 500, 502, 503, 504}
+# As the SDK: a check is resent only on 429 and 503, which the server answers without running it; any status
+# is retried on a call that is not a check (the SDK retries 502 and 504 too for idempotent methods).
+CHECK_RETRY_STATUS = {429, 503}
+CALL_RETRY_STATUS = {429, 502, 503, 504}
 
 
 class WhiteCircleError(RuntimeError):
@@ -143,7 +147,7 @@ class WhiteCircle:
                 return self._send(method, path, body, params)
             except urllib.error.HTTPError as e:
                 text = _error_text(e)
-                if e.code in RETRY_STATUS and "quota" not in text.lower() and attempt < self.retries - 1:
+                if e.code in CALL_RETRY_STATUS and "quota" not in text.lower() and attempt < self.retries - 1:
                     self.sleep(self.backoff * 2 ** attempt)
                     continue
                 raise WhiteCircleError(f"{method} {path} answered {e.code}: {text[:200]}") from None
@@ -165,10 +169,13 @@ class WhiteCircle:
                 out = self._send("POST", "/api/events", body)
             except urllib.error.HTTPError as e:
                 text = _error_text(e)
-                self.budget.settle(ticket, 0.0)
-                self.ledger.call(self.provider, self.model, 0, 0, 0.0, f"http {e.code}")
+                # A 5xx other than 503 may come after the check ran (a gateway timing out), so it keeps the
+                # worst case and is not resent; 429, 503 and a 4xx mean the check did not run.
+                usd = worst if e.code >= 500 and e.code != 503 else 0.0
+                self.budget.settle(ticket, usd)
+                self.ledger.call(self.provider, self.model, 0, 0, usd, f"http {e.code}")
                 last = f"HTTP {e.code}: {text[:200]}"
-                if e.code in RETRY_STATUS and "quota" not in text.lower() and attempt < self.retries - 1:
+                if e.code in CHECK_RETRY_STATUS and "quota" not in text.lower() and attempt < self.retries - 1:
                     self.sleep(self.backoff * 2 ** attempt)
                     continue
                 raise WhiteCircleError(f"POST /api/events: {last}") from None

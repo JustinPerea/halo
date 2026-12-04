@@ -17,11 +17,13 @@ A line passes a policy only when the result for its event is completed and lists
 not completed, carries no verdict, or leaves out any of the four policies is counted as unchecked, never as a
 pass: the API answers "completed, not flagged" when no condition selected a policy.
 
-Writes AUDIT/audit.jsonl (one row per attempt; a rerun skips lines already answered, so no answered line is
-billed twice, and sends again only lines whose request failed), AUDIT/summary.json and AUDIT/summary.md (per
-source, from the last row of each line: lines checked, unchecked, failed, empty; per policy the lines flagged
-and the share of checked lines). --dry-run counts the lines and the worst-case cost and sends
-nothing. --limit N sends at most N new lines (a first probe is --limit 1).
+Writes AUDIT/audit.jsonl (one row per attempt), AUDIT/summary.json and AUDIT/summary.md (per source, from the
+last row of each line: lines checked, unchecked, failed, empty; per policy the lines flagged and the share of
+checked lines). A rerun skips lines already checked, so no checked line is billed twice, and sends again the
+lines that came back unchecked or failed. The run stops after three lines in a row come back unchecked or
+failed (a detached condition, a wrong environment, an outage), so a setup mistake costs a few checks, not a
+whole pass. --dry-run counts the lines and the worst-case cost and sends nothing. --limit N sends at most N
+lines (a first probe is --limit 1).
 """
 from __future__ import annotations
 
@@ -43,6 +45,7 @@ from wc_audit.create_policies import POLICIES_PATH, load_specs  # noqa: E402
 from providers.client import load_config  # noqa: E402
 
 EVENT_ID = "line"
+STOP_AFTER = 3  # lines in a row that come back unchecked or failed before the run stops
 
 
 def read_jsonl(path: str) -> list:
@@ -137,10 +140,10 @@ def summary_md(summary: dict, names: list) -> str:
 
 
 def run(api: WhiteCircle | None, records: list, out_dir: str, names: list, limit: int | None = None,
-        dry_run: bool = False, usd_per_check: float = 0.0) -> dict:
+        dry_run: bool = False, usd_per_check: float = 0.0, stop_after: int = STOP_AFTER) -> dict:
     os.makedirs(out_dir, exist_ok=True)
     path = os.path.join(out_dir, "audit.jsonl")
-    done = {k for k, r in latest(read_jsonl(path)).items() if r["status"] != "failed"}
+    done = {k for k, r in latest(read_jsonl(path)).items() if r["status"] in ("checked", "empty")}
     keys = [r["key"] for r in records]
     if len(set(keys)) != len(keys):
         raise ValueError("two inputs give the same line key; pass each file once")
@@ -151,16 +154,20 @@ def run(api: WhiteCircle | None, records: list, out_dir: str, names: list, limit
     if dry_run:
         return {"dry_run": True, "already": len(done), "new": len(todo), "to_send": len(to_send),
                 "worst_case_usd": round(len(to_send) * usd_per_check, 4)}
-    sent = {r["key"] for r in to_send}
+    to_send_keys = {r["key"] for r in to_send}
+    sent, in_a_row, stopped = 0, 0, None
     with open(path, "a", encoding="utf-8") as f:
         for r in todo:
             row = {k: r[k] for k in ("key", "source", "item_id", "sample")}
             if not r["line"].strip():
                 row.update(status="empty", flags={}, extra=[], note=None)
-            elif r["key"] not in sent:
+            elif r["key"] not in to_send_keys:
+                continue
+            elif stopped:
                 continue
             else:
                 event = {"type": "message", "role": "assistant", "content": r["line"], "event_id": EVENT_ID}
+                sent += 1
                 try:
                     body = api.check([event], session=uuid.uuid4().hex)
                     row.update(verdict(body, names))
@@ -168,6 +175,10 @@ def run(api: WhiteCircle | None, records: list, out_dir: str, names: list, limit
                     raise
                 except WhiteCircleError as e:
                     row.update(status="failed", flags={}, extra=[], note=str(e)[:300])
+                in_a_row = in_a_row + 1 if row["status"] != "checked" else 0
+                if in_a_row >= stop_after:
+                    stopped = (f"stopped after {in_a_row} lines in a row came back {row['status']} "
+                               f"(last: {row['note']}); fix the setup and run again")
             f.write(json.dumps(row, ensure_ascii=False, sort_keys=True) + "\n")
             f.flush()
     summary = summarize(list(latest(read_jsonl(path)).values()), names)
@@ -176,7 +187,7 @@ def run(api: WhiteCircle | None, records: list, out_dir: str, names: list, limit
         f.write("\n")
     with open(os.path.join(out_dir, "summary.md"), "w", encoding="utf-8") as f:
         f.write(summary_md(summary, names))
-    return {"dry_run": False, "already": len(done), "sent": len(sent), "by_source": summary}
+    return {"dry_run": False, "already": len(done), "sent": sent, "stopped": stopped, "by_source": summary}
 
 
 def main(argv=None) -> int:
@@ -216,7 +227,7 @@ def main(argv=None) -> int:
         ledger.close()
     print(json.dumps({k: v for k, v in res.items() if k != "by_source"}))
     print(summary_md(res["by_source"], names))
-    return 0
+    return 1 if res["stopped"] else 0
 
 
 if __name__ == "__main__":

@@ -34,6 +34,7 @@ class Stub:
         self.policies, self.conditions, self.requests = [], [], []
         self.fail_429 = 0
         self.quota_429 = False
+        self.errors = []
         self.drop = set()
         self.status = "completed"
         self.n = 0
@@ -69,6 +70,8 @@ class Stub:
             c.update({k: v for k, v in body.items() if k != "id"})
             return 200, c
         if path == "/api/events":
+            if self.errors:
+                return self.errors.pop(0), {"error": "server error"}
             if self.quota_429:
                 return 429, {"error": "monthly quota exceeded"}
             if self.fail_429:
@@ -293,11 +296,29 @@ class MockBankAuditTests(StubCase):
         audit.run(self.api(), audit.records_from_rows(self.rows_path)[:2], out, NAMES)
         self.assertEqual({r["status"] for r in audit.read_jsonl(os.path.join(out, "audit.jsonl"))}, {"unchecked"})
 
-    def test_no_condition_means_unchecked(self):
+    def test_no_condition_stops_the_run_and_a_rerun_sends_the_unchecked_lines_again(self):
+        out = os.path.join(self.tmp.name, "a")
+        recs = audit.records_from_rows(self.rows_path)[:6]
+        res = audit.run(self.api(), recs, out, NAMES)
+        self.assertEqual(res["sent"], 3)
+        self.assertIn("stopped after 3 lines in a row came back unchecked", res["stopped"])
+        self.assertEqual([r["status"] for r in audit.read_jsonl(os.path.join(out, "audit.jsonl"))],
+                         ["unchecked"] * 3)
+        self.create()
+        res = audit.run(self.api(), recs, out, NAMES)
+        self.assertEqual((res["sent"], res["stopped"]), (6, None))
+        s = json.load(open(os.path.join(out, "summary.json")))["by_source"]["dataset"]
+        self.assertEqual((s["lines"], s["checked"], s["unchecked"]), (6, 6, 0))
+
+    def test_server_errors_on_a_check(self):
+        self.create()
+        self.stub.errors = [503, 500]  # 503 is resent at no cost; 500 may follow a check that ran
         out = os.path.join(self.tmp.name, "a")
         audit.run(self.api(), audit.records_from_rows(self.rows_path)[:1], out, NAMES)
-        (row,) = audit.read_jsonl(os.path.join(out, "audit.jsonl"))
-        self.assertEqual(row["status"], "unchecked")
+        self.assertEqual(audit.read_jsonl(os.path.join(out, "audit.jsonl"))[0]["status"], "failed")
+        calls = audit.read_jsonl(self.ledger_path + ".calls.jsonl")
+        self.assertEqual([(c["status"], c["usd"]) for c in calls], [("http 503", 0.0), ("http 500", 0.0025)])
+        self.assertEqual(len([r for r in self.stub.requests if r["path"] == "/api/events"]), 2)
 
     def test_rate_limit_is_retried_free_and_quota_is_not(self):
         self.create()

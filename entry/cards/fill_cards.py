@@ -112,25 +112,32 @@ def check_sources(sources: set, tp: dict, allow_mock: bool) -> bool:
 
 # ---- dataset
 
+def generator_rows(run: str, rows: list | None = None) -> list:
+    """(part, "service: model", attempt, drafted) for every model that wrote or read part of a run's data: each
+    bank section of the train and held-out banks, the teacher's candidate lines and the filter's readings."""
+    banks = {p: read_json(os.path.join(run, "banks", f"{p}.json")) for p in ("train", "heldout")}
+    if rows is None:
+        rows = read_jsonl(os.path.join(run, "dataset", "data", "train.jsonl"))
+    out = []
+    for part, bank in banks.items():
+        for sec in SECTIONS:
+            p = (bank.get("provenance") or {}).get(sec) or {}
+            if not p.get("source"):
+                raise FillError(f"{part} bank section {sec} names no model")
+            out.append((f"{part} bank: {sec}", p["source"], p.get("attempt", "?"), p.get("drafted", "?")))
+    for field, step in (("teacher", "candidate lines"), ("filter", "filter reading")):
+        for s in sorted({r[field] for r in rows}):
+            out.append((step, s, "", ""))
+    return out
+
+
 def dataset_values(run: str | None, ledger: str | None, purpose: str | None, tp: dict, allow_mock: bool) -> dict:
     v = {}
     if run:
-        banks = {p: read_json(os.path.join(run, "banks", f"{p}.json")) for p in ("train", "heldout")}
         rows = read_jsonl(os.path.join(run, "dataset", "data", "train.jsonl"))
         report = read_json(os.path.join(run, "build_report.json"))
-        gen_rows, sources = [], set()
-        for part, bank in banks.items():
-            for sec in SECTIONS:
-                p = (bank.get("provenance") or {}).get(sec) or {}
-                if not p.get("source"):
-                    raise FillError(f"{part} bank section {sec} names no model")
-                sources.add(p["source"])
-                gen_rows.append((f"{part} bank: {sec}", p["source"], p.get("attempt", "?"), p.get("drafted", "?")))
-        for field, step in (("teacher", "candidate lines"), ("filter", "filter reading")):
-            for s in sorted({r[field] for r in rows}):
-                sources.add(s)
-                gen_rows.append((step, s, "", ""))
-        mock = check_sources(sources, tp, allow_mock)
+        gen_rows = generator_rows(run, rows)
+        mock = check_sources({g[1] for g in gen_rows}, tp, allow_mock)
         v["mock_note"] = "Mock run: every model-written string comes from a local stand-in." if mock else ""
         v["generator_table"] = table(("Part", "Service: model", "Attempt", "Drafted (UTC)"), gen_rows)
 

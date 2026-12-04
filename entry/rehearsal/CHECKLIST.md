@@ -5,7 +5,7 @@ the public fork and run the manifest's commands exactly as written. Modal wraps 
 pass there does not show that the plain Docker path works; a fresh Brev instance is that plain path.
 
 Files: `rehearse.sh` runs on the instance; `brev_rehearsal.sh` drives it from this machine and deletes the
-instance at the end.
+instance at the end. Paths here are relative to the entry folder (`entry/` in the competition fork).
 
 ## Before
 
@@ -25,16 +25,16 @@ instance at the end.
 1. Create one instance by hand in the Brev console: one H100, an offer with Docker and the NVIDIA runtime, a
    disk of at least 300 GB (two images of about 45 GB each, the model, the judge and checkpoints). Write down
    its name and start time.
-2. From this machine:
+2. From this machine, in the entry folder:
 
    ```bash
    TRAIN_IMAGE=public.ecr.aws/whitecircle/halo:hopper-1.3.0 \
-     bash halo/entry/rehearsal/brev_rehearsal.sh <instance> <public fork URL> <branch>
+     bash rehearsal/brev_rehearsal.sh <instance> <public fork URL> <branch>
    ```
 
    For a run without training, add `SKIP_TRAIN=1`. To time the eval three times, add `EVAL_REPEATS=3`. To time
    the downloads as their own step, add `PREFETCH_COMMAND='<the eval command> --prefetch'`, with the eval
-   command's `--model`, `--revision` and `--lora` (`halo/entry/eval/USAGE.md`).
+   command's `--model`, `--revision` and `--lora` (`eval/USAGE.md`).
 3. The script deletes the instance when it ends, on success, failure or interruption. If it says
    `DELETE FAILED`, delete the instance in the console at once.
 
@@ -55,7 +55,7 @@ instance at the end.
 - [ ] Instance deleted: it is gone from `brev ls` and the console.
 - [ ] Results and the hours used go to the coordinator; the hours go into `notes/platform-ledger.md`.
 
-## What the organisers' Discord FAQ settles (halo/notes/guide-pages/Discord_FAQ.txt, "Post-training evaluation")
+## What the organisers' Discord FAQ settles (its "Post-training evaluation" section)
 
 - A vLLM server: both ways are allowed. A server on the same network passed as `VLLM_SERVER_URL` is preferred,
   and the command may start the server itself if it includes the launch command. The eval command uses
@@ -63,7 +63,7 @@ instance at the end.
   rehearses the second way.
 - The model and the seed: "Through your own interface. Define the arguments, document them, and we run your
   command as written, changing the model and the seed." The arguments are `--model`, `--revision`, `--lora` and
-  `--seed`, documented in `halo/entry/eval/USAGE.md`. The same text goes into `competition/SUBMISSION.md` and the
+  `--seed`, documented in `eval/USAGE.md`. The same text goes into `competition/SUBMISSION.md` and the
   manifest's eval entry in the private copy.
 - Installs: a pinned pip install at the start of the command is allowed (it counts as a patched image), and the
   job may download.

@@ -75,13 +75,13 @@
       "requests_per_minute": 0,
       "rpm_source": "paced by checks, not requests: see checks_per_second",
       "checks_per_second": 4,
-      "checks_source": "notes/guide-pages/Discord_FAQ.txt: promo projects allow 5 policy checks a second and every event in a batch counts as one; 4 is our own margin under it",
+      "checks_source": "the competition's Discord FAQ, White Circle section (read 2026-12-04): promo projects allow 5 policy checks a second and every event in a batch counts as one; 4 is our own margin under it",
       "models": {
         "policy-check": {
           "input_per_m": 0,
           "output_per_m": 0,
           "usd_per_check": 0.0025,
-          "source": "notes/guide-pages/Discord_FAQ.txt (\"$0.0025 per API request. There is no length limit on the content.\"); the audit sends one event per request, so a request and a check are the same thing here",
+          "source": "the competition's Discord FAQ, White Circle section (\"$0.0025 per API request. There is no length limit on the content.\"); the audit sends one event per request, so a request and a check are the same thing here",
           "read": "2026-12-04"
         }
       }
