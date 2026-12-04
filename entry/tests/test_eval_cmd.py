@@ -207,7 +207,8 @@ class EndToEndTests(unittest.TestCase):
             os.environ.pop(vllm_io.KEY_ENV, None)  # the run sees only the environment it sets
             try:
                 rc = run_eval.main(["--settings", self.settings_path, "--bank", self.bank_path, "--role", "base",
-                                    "--model", "base/m", "--out", out, "--steps", "items,lines,judge,score", *extra],
+                                    "--model", "base/m", "--out", out, "--steps", "items,lines,judge,score",
+                                    "--judge-path", "vllm", *extra],
                                    tokenizer=self.tok)
             finally:
                 for k, v in saved.items():
@@ -294,6 +295,25 @@ class EndToEndTests(unittest.TestCase):
         self.assertEqual(argv[argv.index("--lora-name") + 1], "tuned")
         self.assertNotIn("--server-url", argv)  # no VLLM_SERVER_URL here: the check starts its own server
         self.assertTrue(os.path.exists(os.path.join(out, "general", "report.json")))
+
+    def test_judge_path_defaults_to_transformers(self):
+        """Amendment 1 named the transformers path (run2/compare_cuda.json: 0 differing order calls against 1)."""
+        seen = []
+
+        def fake_step(args, settings, prompt, questions, grid_path, backend=None):
+            seen.append(args.judge_path)
+            return {"asked": 0, "empty": 0, "already": 0}, None
+
+        out = os.path.join(self.tmp.name, "default-judge")
+        real, run_eval.transformers_judge_step = run_eval.transformers_judge_step, fake_step
+        try:
+            rc = run_eval.main(["--settings", self.settings_path, "--bank", self.bank_path, "--role", "base",
+                                "--model", "base/m", "--out", out, "--steps", "items,judge"])
+        finally:
+            run_eval.transformers_judge_step = real
+        self.assertEqual(rc, 0)
+        self.assertEqual(seen, ["transformers"])
+        self.assertEqual(run_eval.read_json(os.path.join(out, "timing.json"))["judge_path"], "transformers")
 
     def test_general_step_refused_without_pyarrow(self):
         import builtins

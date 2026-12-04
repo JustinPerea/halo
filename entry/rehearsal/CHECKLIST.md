@@ -78,10 +78,9 @@ instance at the end. Paths here are relative to the entry folder (`entry/` in th
 ## For the first GPU session
 
 - GPU room beside a server the judges provide. With `VLLM_SERVER_URL` set, the generation server is theirs and may
-  keep the GPU while the eval runs. The judge server the eval command starts (0.85 of GPU memory by default) and
-  the in-process general check then need room beside it. Measure the memory left with their server running; if
-  it is too little, run with `--judge-path transformers` and a lower `--gpu-memory-utilization`, or plan on a
-  second GPU.
+  keep the GPU while the eval runs. The in-process judge (the default, transformers) and the general check, which
+  then uses their server, need room beside it: the judge's peak is in `timing.json` (`judge_peak_gib`). Measure
+  the memory left with their server running; if it is too little, plan on a second GPU.
 - Check that Halo's `scripts/training/sft.py` honours `model_revision` in `entry/train/sft_feeling_lines_lora.yaml`
   (pinned to `cdbee75f17c01a7cc42f958dc650907174af0554`): the training log or the saved adapter config names that
   revision. If it is ignored, the run loads the Hub's main branch; stop and report.

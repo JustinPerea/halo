@@ -4,6 +4,7 @@
   modal run entry/train/modal_app.py::smoke --data DATASET/halo_train.jsonl --run NAME
   modal run entry/train/modal_app.py::train --data DATASET/halo_train.jsonl --run NAME
   modal run entry/train/modal_app.py::general_parity --run NAME [--limit N]
+  modal run entry/train/modal_app.py::eval_order --bank BANK.json --settings SETTINGS.json --run NAME
 
 `check_images` prints the installed Halo package version in each image and fails unless it is 1.3.0 (the
 training image must have it; the eval image is checked only if Halo is installed there). `smoke` runs entry/train/smoke.sh: the import check, 5 training steps and the Triton warning check. `train` runs
@@ -214,6 +215,22 @@ def general_vllm(run: str, limit: int | None = None) -> int:
     return _general(run, "vllm", True, limit)
 
 
+@app.function(image=eval_image, gpu="H100", volumes={MNT: volume}, timeout=90 * 60)
+def eval_order_remote(bank_rel: str, settings_rel: str, run: str) -> int:
+    """The eval command end to end on one GPU, as the rerun calls it: the pinned install, then every step with
+    the defaults (generation server, in-process judge, the general check's server), on the base model."""
+    _dirs()
+    out = Path(MNT) / "runs" / run / "eval"
+    log = Path(MNT) / "runs" / run / "eval.log"
+    rc = _run(["python", "-m", "pip", "install", "--no-cache-dir", "-r", f"{ENTRY_CODE}/eval/requirements.txt"], log)
+    if rc == 0:
+        rc = _run(["bash", "-c", f"cd {ENTRY_CODE} && nvidia-smi --query-gpu=name,memory.total --format=csv && "
+                   f"time python eval/run_eval.py --settings {MNT}/{settings_rel} --bank {MNT}/{bank_rel} "
+                   f"--role base --model {BASE_MODEL} --revision {BASE_REVISION} --out {out}"], log)
+    volume.commit()
+    return rc
+
+
 def _upload(data: str) -> str:
     """Copy the dataset file to the volume once; returns its path inside the volume."""
     path = Path(data)
@@ -256,6 +273,14 @@ def general_parity(run: str, limit: int = 0, sides: str = "transformers,vllm") -
     print(f"general parity: exit codes {codes}; reports at {VOLUME}:/runs/{run}/general-*/report.json")
     if any(codes.values()):
         raise SystemExit(1)
+
+
+@app.local_entrypoint()
+def eval_order(bank: str, settings: str, run: str) -> None:
+    rc = eval_order_remote.remote(_upload(bank), _upload(settings), run)
+    print(f"eval order: exit code {rc}; log at {VOLUME}:/runs/{run}/eval.log")
+    if rc:
+        raise SystemExit(rc)
 
 
 @app.local_entrypoint()

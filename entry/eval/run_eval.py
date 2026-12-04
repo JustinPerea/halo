@@ -16,9 +16,11 @@ Steps (each skips what its output already holds, so a stopped run starts again w
   score   the order of each pair's two lines and the score with its counts                    RUN/score.json
 
 Generation goes to the vLLM server at $VLLM_SERVER_URL when it is set. Otherwise the command starts one
-(`vllm serve`, printed before it starts) and stops it when the lines are written. With --judge-path vllm the
-judge runs the same way, at $JUDGE_SERVER_URL or on a server started here; with --judge-path transformers it
-runs in this process on --judge-device. Both paths read the judge's first-word probabilities (eval/strength.py).
+(`vllm serve`, printed before it starts) and stops it when the lines are written. The judge runs in this
+process on --judge-device (--judge-path transformers, the default since amendment 1 named it) and is released
+before the general check; with --judge-path vllm it runs on a server instead, at $JUDGE_SERVER_URL or one
+started here. Both paths read the judge's first-word probabilities (eval/strength.py). One GPU is enough: the
+steps hold it one after the other (generation server, judge, general check's server).
 
 Settings come from eval/eval_settings.json (or --settings); --seed replaces the sampling seed, for the
 judges' reruns with several seeds. A run folder holds one run: a second command on it with other settings,
@@ -422,6 +424,37 @@ def judge_server(args, settings):
     return vllm_io.Server(command=cmd, port=port, log_path=os.path.join(args.out, "vllm_judge.log"), log=log)
 
 
+def transformers_judge_step(args, settings, prompt, questions, grid_path, backend=None):
+    """The judge in this process. A model loaded here is released before returning, with the GPU's cache,
+    so the general check's vLLM server that starts next finds the memory free. Returns (counts, peak GiB of
+    GPU memory the judge held, or None off CUDA)."""
+    import gc
+    j = settings["judge"]
+    own = backend is None
+    torch = None
+    if own:
+        try:
+            import torch
+            if torch.cuda.is_available():
+                torch.cuda.reset_peak_memory_stats()
+            else:
+                torch = None
+        except ImportError:
+            torch = None
+        backend = judge.TransformersBackend(
+            j["model"], revision=j["revision"], dtype=j["dtype"], device=args.judge_device,
+            attn_implementation=j["attn"], batch_size=j["batch_size"])
+    c = write_grid(TransformersJudge(backend, settings, prompt, j["batch_size"]), questions, grid_path, 1)
+    peak = None
+    if own:
+        del backend
+        gc.collect()
+        if torch is not None:
+            peak = round(torch.cuda.max_memory_allocated() / 2 ** 30, 2)
+            torch.cuda.empty_cache()
+    return c, peak
+
+
 def load_tokenizer(settings):
     from transformers import AutoTokenizer
     j = settings["judge"]
@@ -445,7 +478,11 @@ def main(argv=None, tokenizer=None, transformers_backend=None) -> int:
                                           "--lora-name with --lora)")
     ap.add_argument("--out")
     ap.add_argument("--steps", default=",".join(STEPS))
-    ap.add_argument("--judge-path", choices=("vllm", "transformers"), default="vllm")
+    # Amendment 1 to pilot/order_protocol.json (pilot/order_protocol_amendments.json) uses the judge path whose
+    # grid of the pair round's 160 lines differs least from the Mac grid. On an H100 (4 December,
+    # run2/compare_cuda.json) transformers differed on 0 of 80 order calls and vLLM on 1 (a move from a tie), so
+    # transformers is the default. --judge-path vllm stays for comparison only.
+    ap.add_argument("--judge-path", choices=("vllm", "transformers"), default="transformers")
     ap.add_argument("--judge-device", default="cuda")
     ap.add_argument("--judge-batch-size", type=int, help="transformers judge path (default: the settings')")
     ap.add_argument("--workers", type=int, help="requests in flight at once (default: the settings')")
@@ -541,11 +578,9 @@ def main(argv=None, tokenizer=None, transformers_backend=None) -> int:
                 c = write_grid(impl, questions, grid_path, settings["judge"]["workers"])
                 timing["server_start_judge"] = srv.started_seconds
         else:
-            j = settings["judge"]
-            backend = transformers_backend or judge.TransformersBackend(
-                j["model"], revision=j["revision"], dtype=j["dtype"], device=args.judge_device,
-                attn_implementation=j["attn"], batch_size=j["batch_size"])
-            c = write_grid(TransformersJudge(backend, settings, prompt, j["batch_size"]), questions, grid_path, 1)
+            c, peak = transformers_judge_step(args, settings, prompt, questions, grid_path, transformers_backend)
+            if peak is not None:
+                timing["judge_peak_gib"] = peak
         timing["judge"] = round(time.time() - t0, 1)
         timing["judge_path"] = args.judge_path
         log(f"judge: asked {c['asked']}, empty {c['empty']}, already there {c['already']} ({timing['judge']} s)")

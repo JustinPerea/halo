@@ -40,8 +40,9 @@ python eval/run_eval.py --compare runs/base-s0 runs/tuned-s0
       [--enable-lora --lora-modules tuned=ADAPTER --max-lora-rank 64]
   ```
 
-- The judge is a second server, started the same way for `google/gemma-4-12B-it` at its pinned revision (with `--dtype bfloat16`), unless `JUDGE_SERVER_URL` names one. `--judge-path transformers` runs the judge in the process instead.
-- The two servers run one after the other, never together.
+- The judge, `google/gemma-4-12B-it` at its pinned revision, runs in the command's own process with transformers (bfloat16, eager attention, batch 16 from `eval_settings.json`), after the generation server has stopped. It is released before the general check starts its server. This is the default because amendment 1 to the pair round's protocol names it. On an H100 its reading of the pair round's 160 lines differed from the validated Mac reading on 0 of 80 order calls, against 1 for a vLLM judge server.
+- `--judge-path vllm` runs the judge on a vLLM server instead, at `JUDGE_SERVER_URL` or one started the same way (`--dtype bfloat16`). It is kept for comparison; the eval's scores use the default.
+- The command's own servers and the judge hold the GPU one after the other, never together, so one GPU is enough. A server at `VLLM_SERVER_URL` on the same GPU has to leave room for the judge: about 24 GB of weights plus its working memory (measured peak in `timing.json`, `judge_peak_gib`).
 - The general check runs on vLLM as well (Halo's vLLM image has no `peft`, so the adapter cannot be loaded in the process). It uses `VLLM_SERVER_URL` when it is set: the base side asks that server for `--model` and the adapter side for `tuned` (or `--lora-name`). The check prints the `--max-model-len` its longest request needs. Otherwise it starts a third server, the generation server's command with `--max-model-len` set to that length, and stops it after the check. `--general-backend transformers` runs the check in the process instead; that needs `peft` when `--lora` is given.
 - The command refuses to start when the general step is asked for and `pyarrow` is missing, before any server starts.
 
