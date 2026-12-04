@@ -12,7 +12,7 @@ Steps (each skips what its output already holds, so a stopped run starts again w
   judge   the judge's strength of every line for its pair's feeling                           RUN/grid.jsonl
   general the general check (general_check/run_general.py): instruction following (IFEval), knowledge
           (MMLU-Pro), math (GSM8K) and tool use (BFCL); with --lora it scores the base and the adapter
-          in one load and reports the change                                                 RUN/general/
+          on one vLLM server ($VLLM_SERVER_URL, or one started here) and reports the change   RUN/general/
   score   the order of each pair's two lines and the score with its counts                    RUN/score.json
 
 Generation goes to the vLLM server at $VLLM_SERVER_URL when it is set. Otherwise the command starts one
@@ -357,8 +357,17 @@ def run_general_check(args, out_dir: str) -> dict:
     """The general check on the model under test (and, with --lora, on its base too); returns its report."""
     sys.path.insert(0, os.path.join(_ENTRY, "general_check"))
     import run_general
-    argv = ["--model", args.model, "--out", out_dir, "--device", args.general_device,
-            "--batch-size", str(args.general_batch_size)]
+    argv = ["--model", args.model, "--out", out_dir, "--backend", args.general_backend]
+    if args.general_backend == "vllm":
+        # The same server handling as the lines: $VLLM_SERVER_URL (serving --model and, under --lora-name, the
+        # adapter), or a server started for the check and stopped after it.
+        argv += ["--lora-name", args.lora_name, "--max-lora-rank", str(args.max_lora_rank),
+                 "--gpu-memory-utilization", str(args.gpu_memory_utilization),
+                 "--workers", str(args.workers or 32)]
+        if os.environ.get("VLLM_SERVER_URL"):
+            argv += ["--server-url", os.environ["VLLM_SERVER_URL"]]
+    else:
+        argv += ["--device", args.general_device, "--batch-size", str(args.general_batch_size)]
     if args.revision:
         argv += ["--revision", args.revision]
     if args.lora:
@@ -440,7 +449,9 @@ def main(argv=None, tokenizer=None, transformers_backend=None) -> int:
     ap.add_argument("--judge-device", default="cuda")
     ap.add_argument("--judge-batch-size", type=int, help="transformers judge path (default: the settings')")
     ap.add_argument("--workers", type=int, help="requests in flight at once (default: the settings')")
-    ap.add_argument("--general-device", default="cuda")
+    ap.add_argument("--general-backend", choices=("vllm", "transformers"), default="vllm",
+                    help="the general check on a vLLM server (the eval image has no peft) or in this process")
+    ap.add_argument("--general-device", default="cuda", help="transformers general check only")
     ap.add_argument("--general-batch-size", type=int, default=32)
     ap.add_argument("--gpu-memory-utilization", type=float, default=0.85)
     ap.add_argument("--seed", type=int, help="the run's sampling seed (default: the settings' generation seed); "
@@ -476,6 +487,13 @@ def main(argv=None, tokenizer=None, transformers_backend=None) -> int:
     bad = [s for s in steps if s not in STEPS]
     if bad:
         ap.error(f"unknown steps {bad}")
+    if "general" in steps:
+        try:
+            import pyarrow.parquet  # noqa: F401
+        except ImportError:
+            log("run_eval: refused: the general check reads parquet files and pyarrow is not installed; "
+                "run `python -m pip install -r eval/requirements.txt` first (eval/USAGE.md)")
+            return 2
     os.makedirs(args.out, exist_ok=True)
     run = {"role": args.role, "model": args.model, "revision": args.revision, "lora": args.lora,
            "bank_sha256": hashlib.sha256(open(args.bank, "rb").read()).hexdigest(),

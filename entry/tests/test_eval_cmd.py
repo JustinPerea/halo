@@ -290,7 +290,29 @@ class EndToEndTests(unittest.TestCase):
         self.assertEqual(argv[argv.index("--model") + 1], "base/m")
         self.assertEqual(argv[argv.index("--adapter") + 1], "/a")
         self.assertEqual(argv[argv.index("--revision") + 1], "r1")
+        self.assertEqual(argv[argv.index("--backend") + 1], "vllm")
+        self.assertEqual(argv[argv.index("--lora-name") + 1], "tuned")
+        self.assertNotIn("--server-url", argv)  # no VLLM_SERVER_URL here: the check starts its own server
         self.assertTrue(os.path.exists(os.path.join(out, "general", "report.json")))
+
+    def test_general_step_refused_without_pyarrow(self):
+        import builtins
+        real = builtins.__import__
+
+        def no_pyarrow(name, *a, **k):
+            if name.startswith("pyarrow"):
+                raise ImportError(name)
+            return real(name, *a, **k)
+
+        out = os.path.join(self.tmp.name, "nopa")
+        builtins.__import__ = no_pyarrow
+        try:
+            rc = run_eval.main(["--settings", self.settings_path, "--bank", self.bank_path, "--role", "base",
+                                "--model", "base/m", "--out", out, "--steps", "items,general"])
+        finally:
+            builtins.__import__ = real
+        self.assertEqual(rc, 2)
+        self.assertFalse(os.path.exists(out))
 
     def test_prefetch_downloads_model_judge_and_sets_only(self):
         import huggingface_hub

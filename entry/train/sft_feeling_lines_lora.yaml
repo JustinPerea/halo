@@ -34,8 +34,11 @@ lora_target_modules:
 - down_proj
 
 # --- Training ---
-per_device_train_batch_size: 4
-gradient_accumulation_steps: 4
+# One packed row of max_length per micro-batch, 16 per optimizer step: 16 x 4,096 = 65,536 token slots a step,
+# the example's 4 x 4 meant as independent rows. Halo merges a packed batch above 1 into one row of up to
+# batch x max_length (halo/data/collators/collator_rules.py), so batch 1 states the 16 packs directly.
+per_device_train_batch_size: 1
+gradient_accumulation_steps: 16
 num_train_epochs: 1.0
 gradient_checkpointing_kwargs:
   use_reentrant: false

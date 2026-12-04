@@ -4,6 +4,7 @@
     python general_check/run_general.py --model <base> --adapter <adapter>
     python general_check/run_general.py --model <base>                          # one model, scores only
     python general_check/run_general.py --self-test                             # scorers only, no model
+    python general_check/run_general.py --backend vllm --model <base> --adapter <adapter> [--server-url URL]
 
 Four fixed subsets of public sets (sets.py, subsets.json), read from the Hub at pinned revisions:
 
@@ -12,7 +13,10 @@ Four fixed subsets of public sets (sets.py, subsets.json), read from the Hub at 
     mmlu_pro  280 questions (20 per category)  highest next-token logit among the option letters
     bfcl      120 calls (60 simple, 60 multiple)  BFCL's AST check of the function call
 
-The model loads once; the base side runs with the adapter disabled, then the adapter side. Decoding is
+The model loads once; the base side runs with the adapter disabled, then the adapter side. With --backend vllm
+the base model and the adapter are served by one vLLM server (general_check/vllm_model.py), the one at
+--server-url or one started here, and the two sides ask for the base's and the adapter's served names; the
+eval image has vLLM but not peft, so this is the path the eval command takes. Decoding is
 greedy, with no system prompt and thinking off where the chat template has a switch. The report gives per
 set the base score, the adapter score, the delta with a paired bootstrap 95% interval, the item count, a flag
 when the base sits near the set's floor or ceiling (a delta there says little), and the seconds each side
@@ -227,6 +231,54 @@ def self_test(items):
     return report
 
 
+def _run_sets(model, names, items, adapter, out_dir, args):
+    """Both sides of every set; writes replies.jsonl and returns (rows, results)."""
+    sides = ["base", "adapter"] if adapter else ["base"]
+    results, rows = {}, []
+    with open(out_dir / "replies.jsonl", "w", encoding="utf-8") as fh:
+        for name in names:
+            per_side, seconds = {}, {}
+            for side in sides:
+                print(f"{name}: {side}", file=sys.stderr, flush=True)
+                with model.side(side):
+                    replies, seconds[side] = run_side(model, name, items[name], args.batch_size)
+                per_side[side] = [score(name, it, replies[it["id"]]) for it in items[name]]
+                for it, sc in zip(items[name], per_side[side]):
+                    fh.write(json.dumps({"set": name, "side": side, "id": it["id"], "score": sc, **replies[it["id"]]},
+                                        ensure_ascii=False) + "\n")
+                if name == "ifeval":
+                    results.setdefault("ifeval_loose", {})[side] = sum(score_loose(it, replies[it["id"]]) for it in items[name]) / len(items[name])
+            rows.append(summarize(name, items[name], per_side["base"], per_side.get("adapter"), seconds, args.seed))
+            results[name] = rows[-1]
+    return rows, results
+
+
+@contextlib.contextmanager
+def _vllm_model(args, base_id, adapter, items, out_dir):
+    """A VLLMModel on the server at --server-url, or on one started here for the length of the block."""
+    import vllm_model
+    from eval import vllm_io
+
+    model = vllm_model.VLLMModel(base_id, adapter, revision=args.revision, lora_name=args.lora_name,
+                                 workers=args.workers)
+    need = vllm_model.needed_model_len(model, items, MAX_NEW_TOKENS)
+    if args.server_url:
+        print(f"general check: the longest request needs a --max-model-len of {need} on {args.server_url}",
+              file=sys.stderr, flush=True)
+        model.connect(args.server_url)
+        yield model
+        return
+    port = vllm_io.free_port()
+    cmd = vllm_io.serve_command(base_id, port, revision=args.revision, lora=adapter, lora_name=args.lora_name,
+                                max_lora_rank=args.max_lora_rank, seed=0,
+                                max_model_len=need,
+                                gpu_memory_utilization=args.gpu_memory_utilization)
+    with vllm_io.Server(command=cmd, port=port, log_path=str(out_dir / "vllm_general.log"),
+                        log=lambda m: print(m, file=sys.stderr, flush=True)) as srv:
+        model.connect(srv.url)
+        yield model
+
+
 # ------------------------------------------------------------------ main
 def main(argv=None):
     ap = argparse.ArgumentParser(description="Compare an adapter with its base on IFEval, GSM8K, MMLU-Pro and BFCL subsets.")
@@ -240,6 +292,13 @@ def main(argv=None):
     ap.add_argument("--local-data", default=None, help="read the pinned files from this folder instead of the Hub")
     ap.add_argument("--seed", type=int, default=0, help="bootstrap seed (decoding is greedy)")
     ap.add_argument("--out", default=None)
+    ap.add_argument("--backend", choices=("transformers", "vllm"), default="transformers")
+    ap.add_argument("--server-url", default=None, help="vllm backend: a running server that serves --model and, "
+                                                       "under --lora-name, the adapter (default: start one)")
+    ap.add_argument("--lora-name", default="tuned", help="vllm backend: the adapter's served name")
+    ap.add_argument("--max-lora-rank", type=int, default=64)
+    ap.add_argument("--workers", type=int, default=32, help="vllm backend: requests in flight")
+    ap.add_argument("--gpu-memory-utilization", type=float, default=0.85)
     ap.add_argument("--self-test", action="store_true", help="score gold and empty replies; no model")
     args = ap.parse_args(argv)
 
@@ -271,27 +330,15 @@ def main(argv=None):
         # mkdtemp makes a new folder that only this user can read or write.
         out_dir = Path(tempfile.mkdtemp(prefix="general-check-"))
         print(f"general check: writing to {out_dir}", file=sys.stderr)
-    model = Model(base_id, adapter, args.device, args.revision)
+    with contextlib.ExitStack() as stack:
+        if args.backend == "vllm":
+            model = stack.enter_context(_vllm_model(args, base_id, adapter, items, out_dir))
+        else:
+            model = Model(base_id, adapter, args.device, args.revision)
+        rows, results = _run_sets(model, names, items, adapter, out_dir, args)
 
-    sides = ["base", "adapter"] if adapter else ["base"]
-    results, rows = {}, []
-    with open(out_dir / "replies.jsonl", "w", encoding="utf-8") as fh:
-        for name in names:
-            per_side, seconds = {}, {}
-            for side in sides:
-                print(f"{name}: {side}", file=sys.stderr, flush=True)
-                with model.side(side):
-                    replies, seconds[side] = run_side(model, name, items[name], args.batch_size)
-                per_side[side] = [score(name, it, replies[it["id"]]) for it in items[name]]
-                for it, sc in zip(items[name], per_side[side]):
-                    fh.write(json.dumps({"set": name, "side": side, "id": it["id"], "score": sc, **replies[it["id"]]},
-                                        ensure_ascii=False) + "\n")
-                if name == "ifeval":
-                    results.setdefault("ifeval_loose", {})[side] = sum(score_loose(it, replies[it["id"]]) for it in items[name]) / len(items[name])
-            rows.append(summarize(name, items[name], per_side["base"], per_side.get("adapter"), seconds, args.seed))
-            results[name] = rows[-1]
-
-    report = {"base": base_id, "revision": args.revision, "adapter": adapter, "device": args.device, "sets": rows,
+    report = {"base": base_id, "revision": args.revision, "adapter": adapter, "backend": args.backend,
+              "device": args.device if args.backend == "transformers" else None, "sets": rows,
               "ifeval_loose": results.get("ifeval_loose"), "subsets": str(sets.SUBSETS.name),
               "total_seconds": round(sum(sum(r["seconds"].values()) for r in rows), 1)}
     (out_dir / "report.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")

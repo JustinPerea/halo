@@ -4,6 +4,8 @@ One command scores one model on reactivity pairs and runs the general check. It 
 Paths here are relative to the entry folder (`entry/` in the competition fork), and the commands run from it:
 
 ```bash
+# once per machine, in Halo's vLLM image: the general check's parquet reader (eval/requirements.txt)
+python -m pip install -r eval/requirements.txt
 # the base model
 python eval/run_eval.py --bank BANK.json --role base \
     --model Qwen/Qwen3-4B-Instruct-2507 --seed 0 --out runs/base-s0
@@ -40,13 +42,15 @@ python eval/run_eval.py --compare runs/base-s0 runs/tuned-s0
 
 - The judge is a second server, started the same way for `google/gemma-4-12B-it` at its pinned revision (with `--dtype bfloat16`), unless `JUDGE_SERVER_URL` names one. `--judge-path transformers` runs the judge in the process instead.
 - The two servers run one after the other, never together.
+- The general check runs on vLLM as well (Halo's vLLM image has no `peft`, so the adapter cannot be loaded in the process). It uses `VLLM_SERVER_URL` when it is set: the base side asks that server for `--model` and the adapter side for `tuned` (or `--lora-name`). The check prints the `--max-model-len` its longest request needs. Otherwise it starts a third server, the generation server's command with `--max-model-len` set to that length, and stops it after the check. `--general-backend transformers` runs the check in the process instead; that needs `peft` when `--lora` is given.
+- The command refuses to start when the general step is asked for and `pyarrow` is missing, before any server starts.
 
 ## Other arguments
 
 - `--steps items,lines,judge,general,score` runs only some steps. Each step skips what the run folder already holds.
 - `--workers` sets how many requests are in flight at once, and `--judge-batch-size` the transformers judge's batch. Both default to `eval_settings.json`.
 - `--gpu-memory-utilization` is passed to a server the command starts.
-- `--general-device` and `--general-batch-size` set where and how the general check runs.
+- `--general-backend vllm` (the default) or `transformers` picks how the general check runs. `--general-device` and `--general-batch-size` apply to the transformers backend.
 - `--prefetch` downloads the model, the adapter (when it is a Hub id), the judge and the general check's sets, then stops. With it, the download time can be measured apart from the eval.
 
 ## Output
