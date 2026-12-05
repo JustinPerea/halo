@@ -11,6 +11,9 @@ Steps (each skips what its output file already holds, so a stopped run starts ag
   filter   plain checks and the filter model's reading, one row per candidate               RUN/decisions.jsonl
   build    select, dedupe, overlap check, dataset rows; run_report.md   RUN/dataset/, RUN/run_report.md
 
+Estimate the wall-clock time of bank, lines and filter at given limits (no call is made):
+  python datagen/run.py --estimate [--lines 15000] [--rpm 15,120] [--tpm 100000,500000] [--items-per-request 1,5]
+
 --mock runs a local stand-in server for both models; its output is marked and the build says so. A live run
 reads its keys from HALO_<PARTNER>_API_KEY (start it through with-key) and needs --allow-paid. Every call
 goes through the budget guard and into the ledger. --teacher picks the teacher's host from settings.json
@@ -20,6 +23,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import math
 import os
 import sys
 
@@ -33,6 +37,7 @@ from eval.judge import load_prompt  # noqa: E402
 from feeling_notes import load_values  # noqa: E402
 from feeling_notes.bank import validate  # noqa: E402
 from providers import Client, Ledger  # noqa: E402
+from providers.client import TooManyCapped, load_config  # noqa: E402
 
 STEPS = ("bank", "items", "lines", "filter", "build")
 
@@ -61,6 +66,81 @@ def clients(args, settings, prompts, values):
             yield t, f
     finally:
         ledger.close()
+
+
+# Token sizes for the estimate. Our own figures, not measured on a real bank: the write_system text is 875 bytes
+# and a mock note about 600 (median of a mock run's 114 items), at about 4 bytes a token for English; three
+# lines of at most 30 words in a JSON array come to about 100 tokens. Generation speed is an assumption.
+EST = {"system_tokens": 230, "note_tokens": 150, "out_tokens_per_item": 100, "reasoning_tokens_per_request": 0,
+       "output_tokens_per_second": 100.0, "seconds_per_request": 1.0, "workers": 4,
+       "bank_requests": 9, "bank_output_tokens": 25_000, "bank_input_tokens": 9 * 1_500,
+       "filter_in": 260, "filter_out": 4, "plain_pass": 0.95}
+
+
+def estimate(lines_wanted: int, rpm: float, tpm: float, items_per_request: int, k: int = 3,
+             filter_rpm: float = 60, filter_tpm: float = 400_000, **over) -> dict:
+    """Minutes for each step, as the slowest of: the request limit, the token limit, and generation time with
+    `workers` requests in flight. The bank is drafted one request at a time. Every figure but the limits comes
+    from EST (override any by keyword)."""
+    e = {**EST, **over}
+
+    def step(requests, tok_in, tok_out, r, t, workers):
+        rate = requests / r if r else 0.0
+        token = (tok_in + tok_out) / t if t else 0.0
+        gen = (requests * e["seconds_per_request"] + tok_out / e["output_tokens_per_second"]) / workers / 60
+        return {"requests": requests, "tokens": tok_in + tok_out, "minutes_by_requests": rate,
+                "minutes_by_tokens": token, "minutes_generating": gen, "minutes": max(rate, token, gen)}
+
+    items = math.ceil(lines_wanted / k)
+    n = max(1, items_per_request)
+    req = math.ceil(items / n)
+    lines_in = req * e["system_tokens"] + items * e["note_tokens"]
+    lines_out = items * e["out_tokens_per_item"] + req * e["reasoning_tokens_per_request"]
+    reads = math.ceil(lines_wanted * e["plain_pass"])
+    return {
+        "bank": step(e["bank_requests"], e["bank_input_tokens"], e["bank_output_tokens"], rpm, tpm, 1),
+        "lines": step(req, lines_in, lines_out, rpm, tpm, e["workers"]),
+        "filter": step(reads, reads * e["filter_in"], reads * e["filter_out"], filter_rpm, filter_tpm, e["workers"]),
+        "items": items}
+
+
+def estimate_table(lines_wanted: int, rpms, tpms, ns, k: int, filter_rpm: float, filter_tpm: float) -> str:
+    rows = ["| Teacher RPM | Teacher TPM | Items per request | Bank (min) | Lines requests | Lines (min) | "
+            "Lines bound by | Filter reads | Filter (min) | Total (h) |", "|---|---|---|---|---|---|---|---|---|---|"]
+    for rpm, tpm in zip(rpms, tpms):
+        for n in ns:
+            r = estimate(lines_wanted, rpm, tpm, n, k, filter_rpm, filter_tpm)
+            li = r["lines"]
+            bound = max(("requests", li["minutes_by_requests"]), ("tokens", li["minutes_by_tokens"]),
+                        ("generation", li["minutes_generating"]), key=lambda x: x[1])[0]
+            total = (r["bank"]["minutes"] + li["minutes"] + r["filter"]["minutes"]) / 60
+            rows.append(f"| {rpm:g} | {tpm:,.0f} | {n} | {r['bank']['minutes']:.1f} | {li['requests']:,} | "
+                        f"{li['minutes']:.0f} | {bound} | {r['filter']['requests']:,} | {r['filter']['minutes']:.0f} | "
+                        f"{total:.1f} |")
+    return "\n".join(rows)
+
+
+def estimate_main(argv) -> int:
+    ap = argparse.ArgumentParser(description="wall-clock estimate for bank, lines and filter; makes no call")
+    ap.add_argument("--estimate", action="store_true")
+    ap.add_argument("--lines", type=int, default=15_000)
+    ap.add_argument("--rpm", default="15,120", help="teacher requests per minute, comma-separated")
+    ap.add_argument("--tpm", default="100000,500000", help="teacher tokens per minute, one per --rpm value")
+    ap.add_argument("--items-per-request", default="1,5")
+    ap.add_argument("--teacher", help="the teacher's host (default settings.json teacher.use)")
+    args = ap.parse_args(argv)
+    settings = resolve_teacher(read_json(SETTINGS_PATH), args.teacher)
+    f = load_config()["providers"][settings["filter"]["provider"]]
+    rpms = [float(x) for x in args.rpm.split(",")]
+    tpms = [float(x) for x in args.tpm.split(",")]
+    if len(tpms) != len(rpms):
+        ap.error("give one --tpm value per --rpm value")
+    ns = [int(x) for x in args.items_per_request.split(",")]
+    print(f"{args.lines:,} lines at k={settings['lines']['k']}; filter on {settings['filter']['provider']} at "
+          f"{f.get('requests_per_minute', 0)} RPM, {f.get('tokens_per_minute', 400_000):,} TPM; assumptions in run.py EST")
+    print(estimate_table(args.lines, rpms, tpms, ns, settings["lines"]["k"], f.get("requests_per_minute", 0),
+                         f.get("tokens_per_minute", 400_000)))
+    return 0
 
 
 def step_bank(run, teacher, prompts, settings, values):
@@ -95,6 +175,17 @@ def step_bank(run, teacher, prompts, settings, values):
 
 def main(argv=None, make_clients=None) -> int:
     """make_clients(args, settings, prompts, values) replaces clients() (tests only)."""
+    argv = sys.argv[1:] if argv is None else argv
+    if "--estimate" in argv:
+        return estimate_main(argv)
+    try:
+        return _main(argv, make_clients)
+    except TooManyCapped as e:
+        log(f"stopped: {e}")
+        return 3
+
+
+def _main(argv, make_clients) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--out", required=True)
     ap.add_argument("--steps", default=",".join(STEPS))
@@ -147,7 +238,8 @@ def main(argv=None, make_clients=None) -> int:
         items = read_jsonl(items_path)
         if "lines" in steps:
             c = lines.write_lines(items, teacher, prompts, settings, lines_path, args.workers, log)
-            log(f"lines: asked {c['asked']}, unreadable {c['unreadable']}, already there {c['already']}")
+            log(f"lines: asked {c['asked']} in {c['requests']} requests, unreadable {c['unreadable']}, "
+                f"asked again alone {c['asked_again_alone']}, already there {c['already']}")
         if "filter" in steps:
             n = filt.run_filter(items, lines_path, filter_client, fsettings, values, dec_path, args.workers, log)
             log(f"filter: {n} items read")

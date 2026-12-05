@@ -12,6 +12,20 @@ logged or passed on a command line.
 A paid partner is refused unless allow_paid is True, so a test or a mock run cannot reach one by mistake. The
 mock partner needs a base_url (a local mock server) and no key.
 
+Reasoning models. A reply's answer is `message.content` only; `reasoning_content` is never read as the answer.
+Each request carries the model's `request_fields` from providers.json (for example a reasoning setting), and
+only that model's. A reply whose finish_reason is "length" is capped: with no content it is logged in the ledger
+as "length, reasoning only" (or "length, empty"), with content as "length, cut off", and Reply.capped is True.
+Reasoning tokens go into the ledger row when usage reports them (usage.completion_tokens_details.
+reasoning_tokens; Baseten counts them inside completion_tokens and bills them as output). When more than
+capped_share of the last capped_window replies on one client were capped, the client raises TooManyCapped, so
+a run stops instead of paying for answers that never arrive.
+
+Pacing follows providers/pacing.py: one RateLimiter per partner in the process, with the configured
+requests_per_minute and tokens_per_minute as ceilings, lowered to the x-ratelimit-* response headers. A 429
+blocks the partner for retry-after (else the reset, else one request's refill time) and is retried within the
+retry limit.
+
 Standard library only, so the clients run in any Python 3.10+ without installs.
 """
 from __future__ import annotations
@@ -22,20 +36,28 @@ import threading
 import time
 import urllib.error
 import urllib.request
-from dataclasses import dataclass
+from collections import deque
+from dataclasses import dataclass, field
 
 from .budget import Budget, BudgetExceeded, cost, price_of, worst_input_tokens  # noqa: F401
 from .ledger import Ledger
+from .pacing import RateLimiter, rate_headers
 
-# One pacing clock per partner in this process: a partner's rate limit is per account (Nebius: per project), so two
-# clients on one partner (a teacher and a filter) share it rather than each taking the full rate.
+# One rate limiter per partner in this process: a partner's rate limit is per account (Nebius: per project), so
+# two clients on one partner (a teacher and a filter) share it rather than each taking the full rate.
 _PACE = {}
 _PACE_GUARD = threading.Lock()
 
+CAPPED_WINDOW = 20  # replies looked back over
+CAPPED_SHARE = 0.2  # a run stops when more than this share of them came back capped (finish_reason "length")
 
-def _pace_state(provider: str, base_url: str) -> dict:
+
+def limiter_for(provider: str, base_url: str, clock=None, sleep=None) -> RateLimiter:
     with _PACE_GUARD:
-        return _PACE.setdefault((provider, base_url), {"lock": threading.Lock(), "last": 0.0})
+        key = (provider, base_url)
+        if key not in _PACE:
+            _PACE[key] = RateLimiter(**{k: v for k, v in (("clock", clock), ("sleep", sleep)) if v})
+        return _PACE[key]
 
 
 CONFIG_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "providers.json")
@@ -49,24 +71,48 @@ def load_config(path: str | None = None) -> dict:
 
 @dataclass
 class Reply:
-    text: str
+    text: str  # message.content only, "" when null
     prompt_tokens: int
     completion_tokens: int
     usd: float
     usage_reported: bool
     finish_reason: str | None
     body: dict
+    status: str = "ok"
+    capped: bool = False  # finish_reason "length": the reply hit max_tokens
+    reasoning_tokens: int | None = None
+    has_reasoning: bool = False  # reasoning_content came back (never used as the answer)
+    headers: dict = field(default_factory=dict)  # the x-ratelimit-* and retry-after headers
 
 
 class ProviderError(RuntimeError):
     """A request that failed for good: a non-retryable status, or retries used up."""
 
 
+class TooManyCapped(ProviderError):
+    """Too many recent replies hit max_tokens: raise max_tokens or turn reasoning down before going on."""
+
+
+def reply_status(content: str, finish: str | None, has_reasoning: bool) -> str:
+    if finish == "length":
+        if content.strip():
+            return "length, cut off"
+        return "length, reasoning only" if has_reasoning else "length, empty"
+    return "ok"
+
+
+def reasoning_tokens_of(usage: dict) -> int | None:
+    d = usage.get("completion_tokens_details") or {}
+    v = d.get("reasoning_tokens") if isinstance(d, dict) else None
+    return int(v) if isinstance(v, (int, float)) else None
+
+
 class Client:
     def __init__(self, provider: str, model: str, ledger: Ledger, state_dir: str, allow_paid: bool = False,
                  base_url: str | None = None, config: dict | None = None, retries: int = 5,
                  backoff_seconds: float = 2.0, timeout: float = 180.0, extra_body: dict | None = None,
-                 requests_per_minute: float | None = None):
+                 requests_per_minute: float | None = None, tokens_per_minute: float | None = None,
+                 capped_window: int = CAPPED_WINDOW, capped_share: float = CAPPED_SHARE, limiter=None):
         self.config = config or load_config()
         self.price = price_of(self.config, provider, model)
         p = self.config["providers"][provider]
@@ -91,45 +137,66 @@ class Client:
         self.ledger = ledger
         self.retries, self.backoff, self.timeout = retries, backoff_seconds, timeout
         self.extra_body = dict(extra_body or {})
-        rpm = p.get("requests_per_minute", 0) if requests_per_minute is None else requests_per_minute
-        self.min_interval = 60.0 / rpm if rpm else 0.0
-        self._pace_shared = _pace_state(provider, self.base_url)
+        # Fields this model's requests always carry (providers.json models.<model>.request_fields), e.g. a
+        # reasoning setting. Only this model's: another model on the partner gets its own or none.
+        self.request_fields = dict(p["models"][model].get("request_fields") or {})
+        self.rpm = p.get("requests_per_minute", 0) if requests_per_minute is None else requests_per_minute
+        self.tpm = p.get("tokens_per_minute", 0) if tokens_per_minute is None else tokens_per_minute
+        self.min_interval = 60.0 / self.rpm if self.rpm else 0.0
+        self._pace_shared = limiter or limiter_for(provider, self.base_url)
+        self.capped_share = capped_share
+        self._recent = deque(maxlen=capped_window)
+        self._recent_lock = threading.Lock()
 
     def __repr__(self):  # never show the key
         return f"Client({self.provider!r}, {self.model!r})"
 
-    def _pace(self) -> None:
-        st = self._pace_shared  # shared by every client and thread on this partner in the process
-        with st["lock"]:
-            wait = st["last"] + self.min_interval - time.monotonic()
-            if wait > 0:
-                time.sleep(wait)
-            st["last"] = time.monotonic()
+    def _pace(self, worst_tokens: int) -> float:
+        # shared by every client and thread on this partner in the process
+        return self._pace_shared.acquire(self.rpm, self.tpm, worst_tokens)
+
+    def _note_capped(self, capped: bool) -> None:
+        with self._recent_lock:
+            self._recent.append(capped)
+            n, window = sum(self._recent), self._recent.maxlen
+            if n > self.capped_share * window:
+                raise TooManyCapped(
+                    f"{self.provider}/{self.model}: {n} of the last {len(self._recent)} replies hit max_tokens "
+                    f"(finish_reason length; more than {self.capped_share:.0%} of {window}). Stopped so no more "
+                    "requests are paid for nothing: raise max_tokens, or lower the model's reasoning in "
+                    "providers.json request_fields, then run again (finished work is kept).")
 
     def chat(self, messages: list, max_tokens: int, temperature: float, seed: int | None = None,
              extra: dict | None = None) -> Reply:
         payload = {"model": self.model, "messages": messages, "max_tokens": int(max_tokens),
-                   "temperature": temperature, **self.extra_body, **(extra or {})}
+                   "temperature": temperature, **self.request_fields, **self.extra_body, **(extra or {})}
         if seed is not None:
             payload["seed"] = int(seed)
         data = json.dumps(payload).encode("utf-8")
         worst = cost(self.price, worst_input_tokens(messages), int(max_tokens))
+        worst_tokens = worst_input_tokens(messages) + int(max_tokens)
         last_error = None
         for attempt in range(self.retries):
             ticket = self.budget.reserve(worst, self.model, self.model_cap)  # raises BudgetExceeded before anything is sent
-            self._pace()
+            self._pace(worst_tokens)
             req = urllib.request.Request(self.base_url + "/chat/completions", data=data, method="POST",
                                          headers={"Content-Type": "application/json",
                                                   "Authorization": "Bearer " + self._key})
             try:
                 with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+                    headers = rate_headers(resp.headers)
                     body = json.loads(resp.read().decode("utf-8"))
             except urllib.error.HTTPError as e:
                 # The server answered with an error; providers do not bill those.
                 self.budget.settle(ticket, 0.0)
                 self.ledger.call(self.provider, self.model, 0, 0, 0.0, f"http {e.code}")
                 last_error = f"HTTP {e.code}"
+                if e.code == 429 and attempt < self.retries - 1:
+                    # Wait for retry-after or the reset (the limiter holds every client on this partner back).
+                    self._pace_shared.after_429(e.headers, self.rpm, self.tpm, self.backoff * 2 ** attempt)
+                    continue
                 if e.code in RETRY_STATUS and attempt < self.retries - 1:
+                    self._pace_shared.observe(e.headers)
                     time.sleep(self.backoff * 2 ** attempt)
                     continue
                 raise ProviderError(f"{self.provider}/{self.model}: {last_error}") from None
@@ -142,6 +209,7 @@ class Client:
                     time.sleep(self.backoff * 2 ** attempt)
                     continue
                 raise ProviderError(f"{self.provider}/{self.model}: {last_error}") from None
+            self._pace_shared.observe(headers)
             usage = body.get("usage") or {}
             reported = "prompt_tokens" in usage and "completion_tokens" in usage
             pt = int(usage.get("prompt_tokens", 0)) if reported else worst_input_tokens(messages)
@@ -149,16 +217,26 @@ class Client:
             usd = cost(self.price, pt, ct)
             self.budget.settle(ticket, usd, pt, ct)
             choices = body.get("choices") or []
-            text = ((choices[0].get("message") or {}).get("content") or "") if choices else ""
+            msg = (choices[0].get("message") or {}) if choices else {}
+            text = msg.get("content") or ""
+            has_reasoning = bool(msg.get("reasoning_content") or msg.get("reasoning"))
             finish = choices[0].get("finish_reason") if choices else None
-            self.ledger.call(self.provider, self.model, pt, ct, usd,
-                             "ok" if (choices and reported) else ("no choices" if not choices else "no usage"))
+            rtok = reasoning_tokens_of(usage)
+            status = reply_status(text, finish, has_reasoning)
+            if not choices:
+                status = "no choices"
+            elif not reported:
+                status = "no usage" if status == "ok" else status + ", no usage"
+            self.ledger.call(self.provider, self.model, pt, ct, usd, status, reasoning_tokens=rtok)
             if not choices:
                 last_error = "reply held no choices"
                 if attempt < self.retries - 1:
                     time.sleep(self.backoff * 2 ** attempt)
                     continue
                 raise ProviderError(f"{self.provider}/{self.model}: {last_error}")
-            return Reply(text=text, prompt_tokens=pt, completion_tokens=ct, usd=usd, usage_reported=reported,
-                         finish_reason=finish, body=body)
+            reply = Reply(text=text, prompt_tokens=pt, completion_tokens=ct, usd=usd, usage_reported=reported,
+                          finish_reason=finish, body=body, status=status, capped=finish == "length",
+                          reasoning_tokens=rtok, has_reasoning=has_reasoning, headers=headers)
+            self._note_capped(reply.capped)
+            return reply
         raise ProviderError(f"{self.provider}/{self.model}: {last_error}")

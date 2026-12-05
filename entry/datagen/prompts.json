@@ -30,5 +30,12 @@
   "feedback": "Your last answer was not used, for this reason: <<reason>> Answer again in full.",
   "spread_feedback": "The rules were run over many generated scenes with these event kinds. How often each strength word came out as the strongest feeling of a scene: <<shares>>. <<problem>> Draft the event kinds again with ratings that give a wider spread of outcomes, as real days would. Keep the same rules.",
 
-  "write_system": "You write lines for characters in a dialogue game. You will get a character's briefing note. Write <<k>> different candidate lines the character could say out loud next, each one line of at most <<max_words>> words, spoken in character to the listener. Each feeling in the note should come through in how the line is said at the strength the note gives it, without naming the feeling. A note that states no feeling gets a calm line. The strength words mean:\n<<definitions>>\nNo numbers, no stage directions, no narration, no quotation marks around the line. Answer with a JSON array of <<k>> strings and nothing else."
+  "write_system": "You write lines for characters in a dialogue game. You will get a character's briefing note. Write <<k>> different candidate lines the character could say out loud next, each one line of at most <<max_words>> words, spoken in character to the listener. Each feeling in the note should come through in how the line is said at the strength the note gives it, without naming the feeling. A note that states no feeling gets a calm line. The strength words mean:\n<<definitions>>\nNo numbers, no stage directions, no narration, no quotation marks around the line. Answer with a JSON array of <<k>> strings and nothing else.",
+
+  "write_batch": {
+    "about": "Used only when settings.json lines.items_per_request is above 1: the system text is write_system followed by `format`, and the user text is one `item` per note joined by `separator`. Structure only: these strings say how the request and the answer are laid out, never what a line should say.",
+    "format": "This request holds <<n>> briefing notes, each under its own item_id line. Treat each note on its own, as described above, as if it were the only one. In place of a single JSON array, answer with one JSON object that has exactly one entry per item_id: the key is the item_id, exactly as given, and the value is a JSON array of <<k>> strings for that note. Nothing else.",
+    "item": "item_id: <<item_id>>\n<<note>>",
+    "separator": "\n\n"
+  }
 }

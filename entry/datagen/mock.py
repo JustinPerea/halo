@@ -60,6 +60,10 @@ class MockModel:
             rng = random.Random(int.from_bytes(hashlib.sha256(key.encode()).digest()[:8], "big"))
             return rng.choice(BAND_ORDER)
         k = int(re.search(r"Write (\d+) different", system).group(1)) if "Write" in system else 3
+        ids = re.findall(r"^item_id: (\S+)$", user, re.M)
+        if ids:  # a batch request (prompts.json write_batch): one entry per item_id
+            return json.dumps({i: json.loads(self.__call__([messages[0], {"role": "user", "content": i}], body))
+                               for i in ids})
         rng = random.Random(int.from_bytes(hashlib.sha256(key.encode()).digest()[:8], "big"))
         lines = []
         for i in range(k):

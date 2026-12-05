@@ -8,12 +8,19 @@
       "cap_usd": 150,
       "requests_per_minute": 15,
       "rpm_source": "https://docs.baseten.co/inference/model-apis/pricing-and-limits (Basic unverified: 15 RPM; verified: 120 RPM), read 2026-12-01",
+      "tokens_per_minute": 100000,
+      "tpm_source": "https://docs.baseten.co/inference/model-apis/pricing-and-limits (Basic unverified: 100,000 TPM; verified: 500,000), read 2026-12-05; the account's x-ratelimit-limit-tokens header said 100000 on 2026-12-05. The client paces to the lower of this and the header.",
       "models": {
         "zai-org/GLM-5.3-Flash": {
           "input_per_m": 0.15,
           "output_per_m": 0.5,
           "source": "https://www.baseten.co/pricing/ (Model APIs, \"Token pricing ($ per 1M tokens)\", GLM-5.3-Flash: input $0.15, cache input $0.03, output $0.50)",
-          "read": "2026-12-04"
+          "read": "2026-12-04",
+          "request_fields": {
+            "reasoning_effort": "none"
+          },
+          "request_fields_source": "https://docs.baseten.co/inference/model-apis/reasoning (read 2026-12-05): GLM 5.3 Flash reasons by default and takes reasoning_effort none, low, high (default) or max, where \"none runs at low\". Checked 2026-12-05 with one-line prompts at max_tokens 64: with no field the reply took 17 completion tokens, 14 of them reasoning; with reasoning_effort none, 3 tokens and 0 reasoning, same answer; chat_template_args.enable_thinking false was accepted but the reply reasoned for all 64 tokens and gave no content (implementation-notes.md, 2026-12-05).",
+          "request_fields_read": "2026-12-05"
         }
       }
     },

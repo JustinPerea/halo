@@ -7,9 +7,15 @@ what the eval sends: the bank's fixed system text, then the note and the ask.
 The teacher gets its own instructions (prompts.json, "write_system", with the five words' definitions from the
 eval judge's wording) and the item's note and ask, and answers with k candidate lines. The instructions never
 reach a training row. Lines are appended per item as they come back, so a stopped run starts again where it was.
+
+With settings.json lines.items_per_request n above 1, one request carries n items' notes (prompts.json
+write_batch: structure only) and the answer is a JSON object keyed by item_id, so every line still traces to its
+own item. Batches never hold both sides of a pair (batches_of). An item the reply leaves out, or answers with
+other than k lines, is not written; it is asked again alone once the batches are done.
 """
 from __future__ import annotations
 
+import json
 import os
 import re
 import sys
@@ -75,6 +81,63 @@ def training_items(bank: dict, values: dict, per_cell: int, n_pairs: int, max_sc
     return items, shortfall
 
 
+def pair_key(item: dict):
+    return item.get("pair_id")
+
+
+def batches_of(items: list, n: int) -> list:
+    """Items in groups of at most n, in order, with no two items of one pair in a group. Each item goes into the
+    first open group that holds no item of its pair."""
+    if n <= 1:
+        return [[it] for it in items]
+    groups, open_ = [], []  # open_: indices of groups with room
+    for it in items:
+        pk = pair_key(it)
+        for gi in open_:
+            if pk is None or all(pair_key(x) != pk for x in groups[gi]):
+                break
+        else:
+            groups.append([])
+            gi = len(groups) - 1
+            open_.append(gi)
+        groups[gi].append(it)
+        if len(groups[gi]) >= n:
+            open_.remove(gi)
+    return groups
+
+
+def batch_messages(batch: list, prompts: dict, settings: dict) -> list:
+    k = settings["lines"]["k"]
+    wb = prompts["write_batch"]
+    system = (fill(prompts["write_system"], k=k, max_words=settings["lines"]["max_words"], definitions=definitions())
+              + "\n\n" + fill(wb["format"], n=len(batch), k=k))
+    user = wb["separator"].join(fill(wb["item"], item_id=it["item_id"], note=it["messages"][1]["content"])
+                                for it in batch)
+    return [{"role": "system", "content": system}, {"role": "user", "content": user}]
+
+
+def parse_batch(text: str, ids: list, k: int) -> tuple:
+    """({item_id: k cleaned lines} for the items answered in full, {item_id: reason} for the rest)."""
+    try:
+        value = json_from_reply(text)
+    except ValueError as e:
+        return {}, {i: f"the batch reply is unreadable: {e}" for i in ids}
+    if not isinstance(value, dict):
+        return {}, {i: "the batch reply is not a JSON object keyed by item_id" for i in ids}
+    good, bad = {}, {}
+    for i in ids:
+        v = value.get(i)
+        if v is None:
+            bad[i] = "the batch reply has no entry for this item"
+        elif not isinstance(v, list) or not all(isinstance(x, str) for x in v):
+            bad[i] = "the entry is not a JSON array of strings"
+        elif len(v) != k:
+            bad[i] = f"the entry holds {len(v)} lines, not {k}"
+        else:
+            good[i] = [clean_line(x) for x in v]
+    return good, bad
+
+
 def teacher_messages(item: dict, prompts: dict, settings: dict) -> list:
     system = fill(prompts["write_system"], k=settings["lines"]["k"], max_words=settings["lines"]["max_words"],
                   definitions=definitions())
@@ -96,24 +159,54 @@ def write_lines(items: list, client, prompts: dict, settings: dict, out_path: st
     todo = [it for it in items if it["item_id"] not in done]
     source = source_name(client.provider, client.model)
     k = settings["lines"]["k"]
-    counts = {"asked": 0, "unreadable": 0, "already": len(done)}
+    n = max(1, int(settings["lines"].get("items_per_request", 1)))
+    per_item = settings["lines"]["max_tokens"]
+    temp = settings["teacher"]["lines_temperature"]
+    counts = {"asked": 0, "unreadable": 0, "already": len(done), "requests": 0, "asked_again_alone": 0}
 
     def one(it):
-        reply = client.chat(teacher_messages(it, prompts, settings), max_tokens=settings["lines"]["max_tokens"],
-                            temperature=settings["teacher"]["lines_temperature"])
+        reply = client.chat(teacher_messages(it, prompts, settings), max_tokens=per_item, temperature=temp)
         try:
             cands, error = parse_candidates(reply.text, k), None
         except ValueError as e:
             cands, error = [], str(e)
+        if error and reply.capped:
+            error = f"{reply.status}: {error}"
         row = {"item_id": it["item_id"], "candidates": cands, "raw": reply.text, "error": error,
                "teacher": source, "finish_reason": reply.finish_reason}
         append_jsonl(out_path, [row])
-        return error is None
+        return [error is None]
 
-    with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
-        for ok in pool.map(one, todo):
+    def batch(group):
+        ids = [it["item_id"] for it in group]
+        reply = client.chat(batch_messages(group, prompts, settings), max_tokens=per_item * len(group),
+                            temperature=temp)
+        good, bad = parse_batch(reply.text, ids, k)
+        rows = [{"item_id": i, "candidates": good[i], "raw": json.dumps(good[i], ensure_ascii=False), "error": None,
+                 "teacher": source, "finish_reason": reply.finish_reason, "batch": ids} for i in ids if i in good]
+        append_jsonl(out_path, rows)
+        return [True] * len(rows), [it for it in group if it["item_id"] in bad]
+
+    def tally(oks):
+        for ok in oks:
             counts["asked"] += 1
             counts["unreadable"] += 0 if ok else 1
             if counts["asked"] % 100 == 0:
                 log(f"  lines: {counts['asked']} of {len(todo)}")
+
+    again = []
+    with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
+        if n == 1:
+            for oks in pool.map(one, todo):
+                counts["requests"] += 1
+                tally(oks)
+        else:
+            for oks, left in pool.map(batch, batches_of(todo, n)):
+                counts["requests"] += 1
+                tally(oks)
+                again += left
+            counts["asked_again_alone"] = len(again)
+            for oks in pool.map(one, again):  # asked alone, so a pair's two sides stay apart here too
+                counts["requests"] += 1
+                tally(oks)
     return counts

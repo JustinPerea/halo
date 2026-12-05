@@ -19,7 +19,10 @@
     "dominates_above": 0.6,
     "redrafts": 2
   },
-  "lines": {"k": 3, "max_words": 30, "max_tokens": 800},
+  "lines": {
+    "about": "k candidate lines per item. max_tokens is per item: a request for n items asks for n times it. items_per_request n above 1 puts n items' notes in one request (prompts.json write_batch); the two sides of a pair never share a request, and an item the reply leaves out or answers with the wrong count of lines is asked again alone. The teacher's reasoning is set per model in providers.json request_fields (GLM-5.3-Flash on Baseten: reasoning_effort none).",
+    "k": 3, "max_words": 30, "max_tokens": 800, "items_per_request": 1
+  },
   "items_max_scan": 300000,
   "overlap_seeds": 3000
 }

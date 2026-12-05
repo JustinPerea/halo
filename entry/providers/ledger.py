@@ -161,7 +161,8 @@ def totals(records: list) -> dict:
     out = {}
 
     def row(p):
-        return out.setdefault(p, {"calls": 0, "prompt_tokens": 0, "completion_tokens": 0, "runs": 0, "apps": 0,
+        return out.setdefault(p, {"calls": 0, "prompt_tokens": 0, "completion_tokens": 0, "reasoning_tokens": 0,
+                                  "unsplit_tokens": 0, "capped": 0, "runs": 0, "apps": 0,
                                   "gpu_hours_wall": 0.0, "gpu_hours_billed": 0.0, "estimated_usd": 0.0,
                                   "billed_usd": 0.0, "code": set()})
     for r in records:
@@ -171,6 +172,9 @@ def totals(records: list) -> dict:
         t["calls"] += 1
         t["prompt_tokens"] += r.get("prompt_tokens", 0)
         t["completion_tokens"] += r.get("completion_tokens", 0)
+        t["reasoning_tokens"] += r.get("reasoning_tokens") or 0
+        t["unsplit_tokens"] += r.get("total_tokens_unsplit") or 0
+        t["capped"] += str(r.get("status", "")).startswith("length")
         t["estimated_usd"] += r.get("usd", 0.0)
         t["billed_usd"] += r.get("usd", 0.0)  # token partners bill what their replies count
         t["code"].update(CODE_PATHS.get(r["provider"], []))
@@ -200,8 +204,11 @@ def block(records: list) -> str:
                     f"{a['status']} | {a['purpose']} | `{a['code']}` |")
     tot = []
     for p, t in sorted(totals(records).items()):
-        tot.append(f"| {p} | {t['calls']} calls, {t['runs']} runs in {t['apps']} apps | {t['prompt_tokens']:,} in, "
-                   f"{t['completion_tokens']:,} out | {t['gpu_hours_wall']:.3f} h wall, {t['gpu_hours_billed']:.3f} h "
+        extra = (f" ({t['reasoning_tokens']:,} of them reasoning)" if t["reasoning_tokens"] else "") + \
+                (f", {t['unsplit_tokens']:,} not split into in and out" if t["unsplit_tokens"] else "")
+        capped = f", {t['capped']} capped at max_tokens" if t["capped"] else ""
+        tot.append(f"| {p} | {t['calls']} calls{capped}, {t['runs']} runs in {t['apps']} apps | "
+                   f"{t['prompt_tokens']:,} in, {t['completion_tokens']:,} out{extra} | {t['gpu_hours_wall']:.3f} h wall, {t['gpu_hours_billed']:.3f} h "
                    f"billed | {_usd(t['estimated_usd'])} | {_usd(t['billed_usd'])} | "
                    + ", ".join(f"`{c}`" for c in t["code"]) + " |")
     return (BLOCK_START + "\n\n## Compute runs\n\n"
@@ -247,10 +254,14 @@ class Ledger:
         self._lock = threading.Lock()
 
     def call(self, provider: str, model: str, prompt_tokens: int, completion_tokens: int, usd: float,
-             status: str) -> None:
+             status: str, reasoning_tokens: int | None = None, **extra) -> None:
+        """One request. reasoning_tokens (part of completion_tokens) is written when the reply reported it;
+        extra keys (plain JSON values) go into the row as they are."""
         row = {"time": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "provider": provider, "model": model,
                "prompt_tokens": prompt_tokens, "completion_tokens": completion_tokens, "usd": round(usd, 9),
-               "status": status, "purpose": self.purpose}
+               "status": status, "purpose": self.purpose, **extra}
+        if reasoning_tokens is not None:
+            row["reasoning_tokens"] = int(reasoning_tokens)
         _append(self.calls_path, json.dumps(row, sort_keys=True) + "\n")
         with self._lock:
             t = self.totals.setdefault((provider, model), [0, 0, 0, 0.0])
