@@ -131,5 +131,18 @@
         }
       }
     }
+  },
+  "compute": {
+    "modal": {
+      "about": "Modal bills GPU time by the second. The recorder in entry/providers/modal_runs.py estimates a run's GPU cost as wall-clock seconds x GPU count x the listed price below; CPU and memory are left out of the estimate, and entry/providers/modal_billing.py writes Modal's billed cost (every resource) next to it.",
+      "gpu_usd_per_second": {
+        "H100": 0.001192,
+        "H200": 0.001386,
+        "B200": 0.002081,
+        "B300": 0.002497
+      },
+      "source": "https://modal.com/pricing",
+      "read": "2026-12-05"
+    }
   }
 }
