@@ -51,6 +51,13 @@ class ReplyTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             json_from_reply("no json here")
 
+    def test_json_from_reply_skips_a_mark_in_prose(self):
+        text = 'Each memory names the other person with {other}, as asked.\n[{"id": "a", "memory": ["{other} came"]}]'
+        self.assertEqual(json_from_reply(text), [{"id": "a", "memory": ["{other} came"]}])
+        self.assertEqual(json_from_reply('Use {listener} here: {"k": [1, 2]}'), {"k": [1, 2]})
+        with self.assertRaisesRegex(ValueError, "no JSON array or object decodes"):
+            json_from_reply("only {other} and [listener] marks")
+
     def test_clean_line(self):
         self.assertEqual(clean_line(' "Go home." '), "Go home.")
         self.assertEqual(clean_line('"A," she said, "b."'), '"A," she said, "b."')
@@ -190,3 +197,78 @@ class MockPipelineTests(unittest.TestCase):
         self.assertEqual(p.returncode, 0, p.stderr[-1000:])
         after = len(open(os.path.join(self.run_dir, "ledger.md.calls.jsonl")).readlines())
         self.assertEqual(before, after)
+
+
+class RepairTests(unittest.TestCase):
+    """A drafted section with a few failing records gets those records repaired, not the whole section redrafted."""
+
+    class Fake:
+        provider, model = "mock", "mock/teacher"
+
+        def __init__(self, replies):
+            self.replies, self.calls = list(replies), []
+
+        def chat(self, messages, max_tokens, temperature):
+            self.calls.append(messages)
+            from types import SimpleNamespace
+            return SimpleNamespace(text=self.replies.pop(0))
+
+    def setUp(self):
+        from datagen.draft_bank import Drafter
+        self.Drafter = Drafter
+        self.kinds = make_bank("north", "train")["kinds"]
+        self.settings = json.loads(json.dumps(read_json(os.path.join(os.path.dirname(PROMPTS_PATH),
+                                                                     "settings.json"))))
+        self.settings["bank_sizes"]["kinds"] = len(self.kinds)
+        self.bank = make_bank("north", "train")
+
+    def broken(self, *idx):
+        kinds = json.loads(json.dumps(self.kinds))
+        for i in idx:
+            kinds[i]["memory"][0] = "It happened without anyone named."  # an "other" kind must name {other}
+        return kinds
+
+    def test_record_problems_finds_every_failing_record(self):
+        from datagen.draft_bank import record_problems
+        probs = record_problems("kinds", self.broken(2, 4), "train", VALUES)
+        self.assertEqual(sorted(probs), [2, 4])
+        self.assertIn("kinds[4]", probs[4])
+
+    def test_only_failing_records_are_asked_again(self):
+        fixed = [self.kinds[2], self.kinds[4]]
+        fake = self.Fake([json.dumps(self.broken(2, 4)), json.dumps(fixed)])
+        value, prov = self.Drafter(fake, PROMPTS, self.settings, VALUES, log=lambda m: None).section(
+            "kinds", "train", self.bank, None)
+        self.assertEqual(len(fake.calls), 2)
+        self.assertEqual((prov["attempt"], prov["repairs"]), (1, 1))
+        ask = fake.calls[1][-1]["content"]
+        self.assertEqual([m["role"] for m in fake.calls[1]], ["system", "user"])  # no assistant turn (Beam: 400)
+        self.assertTrue(ask.startswith(fake.calls[0][1]["content"]))  # the original ask, rules included
+        tail = ask.split("broke the rules", 1)[1]
+        self.assertIn("2 entries of it", ask)
+        self.assertIn('"id": "good_other"', tail)
+        self.assertNotIn('"id": "good_self"', tail)
+        self.assertEqual([k["memory"] for k in value], [k["memory"] for k in self.kinds])
+        self.assertEqual({k["source"] for k in value}, {"mock: mock/teacher"})
+
+    def test_section_drafted_again_when_repairs_run_out(self):
+        bad = json.dumps(self.broken(2))
+        still_bad = json.dumps([self.broken(2)[2]])
+        fake = self.Fake([bad, still_bad, still_bad, json.dumps(self.kinds)])
+        value, prov = self.Drafter(fake, PROMPTS, self.settings, VALUES, log=lambda m: None).section(
+            "kinds", "train", self.bank, None)
+        self.assertEqual((prov["attempt"], prov["repairs"]), (2, 0))
+        self.assertEqual(len(fake.calls), 4)
+        self.assertIn("Your last answer was not used", fake.calls[3][-1]["content"])
+
+    def test_wrong_count_in_a_repair_is_not_used(self):
+        fake = self.Fake([json.dumps(self.broken(2, 4)), json.dumps([self.kinds[2]]),
+                          json.dumps([self.kinds[2], self.kinds[4]])])
+        value, prov = self.Drafter(fake, PROMPTS, self.settings, VALUES, log=lambda m: None).section(
+            "kinds", "train", self.bank, None)
+        self.assertEqual((prov["attempt"], prov["repairs"]), (1, 2))
+
+    def test_repair_prompts_carry_no_content(self):
+        import re
+        text = PROMPTS["repair"] + PROMPTS["repair_entry"]
+        self.assertEqual({w for w in re.findall(r"(?<![\w<])([A-Z][a-z]+)", text)} - {"Answer", "Your"}, set())

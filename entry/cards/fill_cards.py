@@ -166,6 +166,12 @@ def dataset_values(run: str | None, ledger: str | None, purpose: str | None, tp:
                 keep.append((w, d["candidates"], d["plain_fail"], d["unreadable"], d["out_of_range"], d["pass"], rate,
                              f"{d['items_kept']} of {d['items']} items"))
         keep.append(("pairs", "", "", "", "", "", "", f"{kr['pairs']['kept']} of {kr['pairs']['items']} items"))
+        filters = sorted({r["filter"] for r in rows})
+        v["filter_note"] = (
+            f"The filter, {', '.join(filters) or 'the filter model'}, read each candidate line's strength. It ran on "
+            f"{', '.join(sorted({f.split(':')[0] for f in filters})) or 'its provider'}'s API with the provider's "
+            "default generation settings and a token cap. Only its verdicts (every published row is a kept line) and "
+            "a reason code per row are published; its replies are not.")
         v["keep_table"] = table(("Note word", "Candidates", "Plain fail", "Unreadable", "Out of range", "Pass",
                                  "Pass rate", "Kept"), keep)
         v["plain_table"] = table(("Check", "Candidates failing"), sorted(kr["per_plain_check"].items())) \

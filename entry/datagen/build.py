@@ -113,6 +113,16 @@ def overlap_check(kept: list, train_bank: dict, heldout_bank: dict, values: dict
     return report
 
 
+# Why a kept line passed the filter, as a code. Rows carry the filter's verdict and this code only, never the
+# filter model's words: its output is not published (Nebius Token Factory's terms on published output; Halo
+# Coordinator's decision of 2026-12-05, PLAN.md piece 9).
+FILTER_REASONS = {
+    "single": "within_band_of_note",       # read within settings' `within` bands of the note's word
+    "none": "calm_enough_for_empty_note",  # a note with no feeling: read at or below none_item_keep_up_to
+    "pair": "within_band_and_ordered",     # both sides within band, the high side read at least as strong
+}
+
+
 def rows_of(kept: list, teacher: str, filter_source: str) -> list:
     rows = []
     for it, line, d in kept:
@@ -121,7 +131,7 @@ def rows_of(kept: list, teacher: str, filter_source: str) -> list:
             "item_id": it["item_id"], "seed": it["seed"], "speaker": it["speaker"], "listener": it["listener"],
             "noted": it["noted"], "chosen_for": it["chosen_for"], "pair_id": it.get("pair_id"),
             "pair_side": it.get("pair_side"), "pair_feeling": it.get("pair_feeling"),
-            "filter_feeling": d["feeling"], "filter_word": d["filter_word"],
+            "filter_feeling": d["feeling"], "filter_verdict": "keep", "filter_reason": FILTER_REASONS[d["kind"]],
             "teacher": teacher, "filter": filter_source,
         })
     return rows
@@ -157,7 +167,8 @@ without naming it.
 ## Fields
 
 `messages` (system, user, assistant), `item_id`, `seed`, `speaker`, `listener`, `noted` (feeling, word,
-target), `chosen_for`, `pair_id`, `pair_side`, `pair_feeling`, `filter_feeling`, `filter_word`, `teacher`,
+target), `chosen_for`, `pair_id`, `pair_side`, `pair_feeling`, `filter_feeling` (the feeling the filter was asked
+about), `filter_verdict`, `filter_reason` (a code; the filter model's own words are not published), `teacher`,
 `filter`.
 """
 

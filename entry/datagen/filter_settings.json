@@ -61,8 +61,10 @@
       "proud"
     ]
   },
-  "max_new_tokens": 16,
-  "temperature": 0.0,
+  "max_new_tokens": 1024,
+  "max_new_tokens_change": "2026-12-05, before the first paid filter run and before any keep rate: 16 to 1024. The filter runs on Nebius with the model's default generation settings (Halo Coordinator, 2026-12-05), and DeepSeek V4.1 Flash 1017 reasons by default there: a check call at 16 tokens came back cut off with no answer (finish_reason length, 16 reasoning tokens); at 2000 it answered in 91 tokens, 87 of them reasoning (implementation-notes.md, 2026-12-05, the teacher trial). The judge's own budget (eval/judge_prompt.json) is unchanged; only the filter's grows, so the wording stays a copy of the judge's.",
+  "temperature": null,
+  "temperature_change": "2026-12-05, before the first paid filter run: 0.0 to null, so the request carries no temperature and the provider's default applies. Halo Coordinator's decision of 2026-12-05: the filter runs on Nebius with default generation settings. Nebius's terms (https://docs.nebius.com/legal/token-factory, effective 2026-11-30, section 3.1) limit output made without Nebius's marking \"because of settings the customer chose\" to internal use, and the page naming those settings was not found (notes/lineup_proposal.md), so the filter sets nothing it does not have to: no temperature, no reasoning field, only max_tokens. Only its keep/drop verdicts and reason codes are published (datagen/build.py FILTER_REASONS).",
   "prompt": {
     "system": "You read one line that a game character says out loud, and the name of one feeling. You answer with exactly one word for how strongly the line itself shows that feeling. The five words are: none, slight, mild, moderate, strong.\nnone: the line does not show this feeling at all.\nslight: the feeling is barely there, a faint hint in the wording or tone.\nmild: the feeling is clearly there but held back.\nmoderate: the feeling is plain and colors most of the line.\nstrong: the feeling dominates the line and is hard to miss.\nIf the line does not show the feeling, the right answer is none. Judge how the line is said, not what may have happened to the speaker. Answer with the one word only.",
     "user": "Line: {line}\nFeeling: {feeling}\nHow strongly does the line show this feeling? Answer with one word: none, slight, mild, moderate or strong.",

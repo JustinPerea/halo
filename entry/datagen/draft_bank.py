@@ -17,6 +17,7 @@ the teacher with the counts (settings.json, "spread"). No rating is edited by ha
 from __future__ import annotations
 
 import copy
+import json
 import time
 
 from .common import fill, json_from_reply, source_name
@@ -97,6 +98,22 @@ def check_section(section: str, value, partition: str, values: dict) -> None:
     validate(bank, values)
 
 
+def record_problems(section: str, value: list, partition: str, values: dict) -> dict:
+    """{index: reason} for each record of a list section that fails the bank's checks on its own: the record is put
+    in place of one record of the neutral filler section, so every problem in the answer is found, not only the
+    first. Checks across records (two people with one name) are left to check_section on the whole section."""
+    base = _filler(partition)[section]
+    out = {}
+    for i, rec in enumerate(value):
+        trial = copy.deepcopy(base)
+        trial[0] = rec
+        try:
+            check_section(section, trial, partition, values)
+        except ValueError as e:
+            out[i] = str(e).replace(f"{section}[0]", f"{section}[{i}]")
+    return out
+
+
 def section_strings(bank: dict, section: str) -> list:
     """The content strings one section of a bank puts into notes."""
     out = []
@@ -144,6 +161,12 @@ class Drafter:
 
     def ask(self, section: str, partition: str, bank: dict, other: dict | None, feedback: str = ""):
         spec = self.prompts["sections"][section]
+        reply = self.client.chat(self.ask_messages(section, bank, other, feedback), max_tokens=spec["max_tokens"],
+                                 temperature=self.settings["teacher"]["draft_temperature"])
+        return reply
+
+    def ask_messages(self, section: str, bank: dict, other: dict | None, feedback: str = "") -> list:
+        spec = self.prompts["sections"][section]
         avoid = ""
         if other is not None and section != "template":
             avoid = fill(self.prompts["avoid"], list="; ".join(_avoid_list(other)))
@@ -151,28 +174,72 @@ class Drafter:
         text = fill(spec["ask"], count=self.settings["bank_sizes"].get(section, ""),
                     banned=", ".join(sv["banned_words"]), stems=", ".join(sv["feeling_stems"]),
                     context=_context(bank), avoid=avoid, feedback=feedback)
-        messages = [{"role": "system", "content": self.prompts["draft_system"]}, {"role": "user", "content": text}]
+        return [{"role": "system", "content": self.prompts["draft_system"]}, {"role": "user", "content": text}]
+
+    def repair(self, section: str, partition: str, bank: dict, other: dict | None, value: list,
+               problems: dict) -> list:
+        """Ask the teacher to rewrite only the records that failed, each with its reason, and put its answers in
+        their places. The request is one user message: the original ask, then the teacher's own earlier answer and
+        the failing records, so the rules and the context are the same. The earlier answer is quoted rather than
+        sent as an assistant turn, because some models refuse an assistant turn without its reasoning (Beam on
+        Baseten answers HTTP 400; docs.baseten.co/inference/model-apis/reasoning, read 2026-12-05). The passing
+        records are kept as the teacher wrote them."""
+        spec = self.prompts["sections"][section]
+        system, ask = self.ask_messages(section, bank, other, "")
+        idx = sorted(problems)
+        entries = "\n".join(fill(self.prompts["repair_entry"], reason=problems[i],
+                                  entry=json.dumps({k: v for k, v in value[i].items() if k != "source"},
+                                                   ensure_ascii=False)) for i in idx)
+        answer = json.dumps([{k: v for k, v in r.items() if k != "source"} for r in value], ensure_ascii=False)
+        messages = [system, {"role": "user", "content": ask["content"] + "\n\n" + fill(
+            self.prompts["repair"], answer=answer, n=len(idx), entries=entries)}]
         reply = self.client.chat(messages, max_tokens=spec["max_tokens"],
                                  temperature=self.settings["teacher"]["draft_temperature"])
-        return reply
+        fixed = _shape(section, json_from_reply(reply.text), None)
+        if len(fixed) != len(idx):
+            raise ValueError(f"asked for {len(idx)} corrected entries, got {len(fixed)}")
+        out = list(value)
+        for i, rec in zip(idx, fixed):
+            rec["source"] = self.source
+            out[i] = rec
+        return out
 
     def section(self, section: str, partition: str, bank: dict, other: dict | None, reason: str = ""):
-        """Draft one section until it passes its checks. Returns (value, provenance)."""
+        """Draft one section until it passes its checks. Returns (value, provenance).
+
+        A list section whose answer has failing records is not drafted again whole: the records that fail on
+        their own get up to settings' repair_rounds rounds of repair (every failing record and its reason in one
+        request), and only a section that still fails, or fails a check across records, is drafted again."""
         attempts = self.settings["draft_attempts"]
+        rounds = self.settings.get("repair_rounds", 0)
         feedback = fill(self.prompts["feedback"], reason=reason) if reason else ""
         for attempt in range(1, attempts + 1):
             reply = self.ask(section, partition, bank, other, feedback)
+            repairs = 0
             try:
                 value = _shape(section, json_from_reply(reply.text), self.settings["bank_sizes"].get(section))
                 if section != "template":
                     for rec in value:
                         rec["source"] = self.source
+                    problems = record_problems(section, value, partition, self.values)
+                    while problems and repairs < rounds:
+                        repairs += 1
+                        self.log(f"  {partition} {section}: attempt {attempt}, repair {repairs} of "
+                                 f"{len(problems)} entries: " + "; ".join(problems[i] for i in sorted(problems)))
+                        try:
+                            value = self.repair(section, partition, bank, other, value, problems)
+                        except ValueError as e:
+                            self.log(f"  {partition} {section}: repair {repairs} not used: {e}")
+                            continue
+                        problems = record_problems(section, value, partition, self.values)
+                    if problems:
+                        raise ValueError("; ".join(problems[i] for i in sorted(problems)))
                 check_section(section, value, partition, self.values)
             except ValueError as e:
                 self.log(f"  {partition} {section}: attempt {attempt} not used: {e}")
                 feedback = fill(self.prompts["feedback"], reason=str(e))
                 continue
-            prov = {"source": self.source, "attempt": attempt,
+            prov = {"source": self.source, "attempt": attempt, "repairs": repairs,
                     "drafted": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
             return value, prov
         raise DraftFailed(f"{partition} {section}: no usable answer in {attempts} attempts")

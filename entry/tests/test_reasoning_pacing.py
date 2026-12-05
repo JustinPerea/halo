@@ -98,6 +98,39 @@ class ReasoningTests(Base):
         self.assertNotIn("reasoning_effort", b)
         self.assertEqual(c["reasoning_effort"], "low")  # a call's own extra wins
 
+    def test_temperature_none_is_left_out(self):
+        with MockServer(echo) as srv:
+            self.client(srv).chat(MSG, max_tokens=8, temperature=None)
+            self.client(srv).chat(MSG, max_tokens=8, temperature=0.5)
+        a, b = srv.requests
+        self.assertNotIn("temperature", a)
+        self.assertEqual(b["temperature"], 0.5)
+
+    def test_reasoning_reserve_is_added_to_max_tokens(self):
+        cfg = copy.deepcopy(load_config())
+        cfg["providers"]["mock"]["models"]["mock/teacher"]["reasoning_reserve_tokens"] = 100
+        with MockServer(echo) as srv:
+            self.client(srv, config=cfg).chat(MSG, max_tokens=8, temperature=None)
+            self.client(srv).chat(MSG, max_tokens=8, temperature=None)
+        a, b = srv.requests
+        self.assertEqual(a["max_tokens"], 108)
+        self.assertEqual(b["max_tokens"], 8)
+
+    def test_the_real_config_reserves_room_for_beams_reasoning(self):
+        m = load_config()["providers"]["baseten"]["models"]["reflection/Beam-1.0"]
+        self.assertGreaterEqual(m["reasoning_reserve_tokens"], 1024)
+        self.assertIn("reasoning_reserve_source", m)
+
+    def test_filter_on_nebius_sends_defaults_only(self):
+        # Halo Coordinator, 2026-12-05: the filter runs on Nebius with default generation settings.
+        import json as _json
+        from datagen.common import FILTER_PATH
+        fs = _json.load(open(FILTER_PATH))
+        self.assertIsNone(fs["temperature"])
+        cfg = load_config()
+        self.assertNotIn("request_fields", cfg["providers"]["nebius"]["models"]["deepseek-ai/DeepSeek-V4.1-Flash-1017"])
+        self.assertGreaterEqual(fs["max_new_tokens"], 512)  # room for the model's default reasoning
+
     def test_the_real_config_sets_reasoning_only_for_glm_on_baseten(self):
         cfg = load_config()
         glm = "zai-org/GLM-5.3-Flash"

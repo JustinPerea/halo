@@ -94,18 +94,33 @@ _THINK = re.compile(r"<think>.*?</think>", re.S | re.I)
 
 
 def json_from_reply(text: str):
-    """The JSON value in a reply: a reasoning block and a code fence are taken off, then the text from the
-    first [ or { to its last matching ] or } is read. Raises ValueError when there is none."""
+    """The JSON value in a reply: a reasoning block and a code fence are taken off; then the whole text is read as
+    JSON, or else the first [ or { from which a JSON array or object decodes. Prose before the value may hold a
+    bank mark such as {other} or {listener}, which is skipped (seen with Kimi K3.1 Pro in the teacher trial).
+    Raises ValueError when there is none."""
     t = _THINK.sub("", text or "").strip()
     t = _FENCE.sub("", t).strip()
-    starts = [i for i in (t.find("["), t.find("{")) if i >= 0]
-    if not starts:
+    try:
+        value = json.loads(t)
+        if isinstance(value, (list, dict)):
+            return value
+    except ValueError:
+        pass
+    decoder = json.JSONDecoder()
+    error = None
+    for i, ch in enumerate(t):
+        if ch not in "[{":
+            continue
+        try:
+            value, _ = decoder.raw_decode(t, i)
+        except ValueError as e:
+            error = error or e
+            continue
+        if isinstance(value, (list, dict)):
+            return value
+    if error is None:
         raise ValueError("the reply holds no JSON array or object")
-    start = min(starts)
-    end = t.rfind("]" if t[start] == "[" else "}")
-    if end < start:
-        raise ValueError("the reply's JSON is not closed")
-    return json.loads(t[start:end + 1])
+    raise ValueError(f"no JSON array or object decodes from the reply (first error: {error})")
 
 
 QUOTE_PAIRS = (('"', '"'), ("'", "'"), ("“", "”"), ("‘", "’"))

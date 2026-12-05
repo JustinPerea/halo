@@ -13,6 +13,8 @@
   "filter": {"provider": "nebius", "model": "deepseek-ai/DeepSeek-V4.1-Flash-1017"},
   "bank_sizes": {"people": 14, "places": 10, "topics": 12, "kinds": 20},
   "draft_attempts": 3,
+  "repair_rounds": 2,
+  "repair_about": "A drafted list section whose answer has records that fail the checks on their own gets up to repair_rounds requests that ask for those records only, each with its reason (draft_bank.py Drafter.repair), before the section is drafted again whole. Added 2026-12-05 after the teacher trial: two models failed the kinds section three times on one bad sentence among about 80.",
   "spread": {
     "about": "After a bank is drafted, the rules run over the first `seeds` seeds of a namespace that reads it, and the strongest word of each scene is counted. A word from slight to strong that never comes up is missing; one word above `dominates_above` of the scenes that state a feeling dominates. Either sends the event kinds back to the teacher with the counts, at most `redrafts` times. No rating is edited by hand.",
     "seeds": 5000,

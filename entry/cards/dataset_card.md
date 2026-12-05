@@ -29,6 +29,8 @@ table; strength words come from rules applied to seeded events.
 
 ## Filter keep rates
 
+{{filter_note}}
+
 {{keep_table}}
 
 ## Plain-check failures
@@ -46,7 +48,9 @@ table; strength words come from rules applied to seeded events.
 ## Fields
 
 `messages` (system, user, assistant), `item_id`, `seed`, `speaker`, `listener`, `noted`, `chosen_for`, `pair_id`,
-`pair_side`, `pair_feeling`, `filter_feeling`, `filter_word`, `teacher`, `filter`. `halo_train.jsonl` holds
+`pair_side`, `pair_feeling`, `filter_feeling` (the feeling the filter was asked about), `filter_verdict` (always
+`keep`: only kept lines are published), `filter_reason` (`within_band_of_note`, `calm_enough_for_empty_note` or
+`within_band_and_ordered`), `teacher`, `filter`. The filter model's own replies are not published. `halo_train.jsonl` holds
 `messages` only.
 
 ## Third-party models and datasets

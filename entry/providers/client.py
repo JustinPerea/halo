@@ -140,6 +140,10 @@ class Client:
         # Fields this model's requests always carry (providers.json models.<model>.request_fields), e.g. a
         # reasoning setting. Only this model's: another model on the partner gets its own or none.
         self.request_fields = dict(p["models"][model].get("request_fields") or {})
+        # Tokens added to every request's max_tokens for a model that always reasons (providers.json
+        # models.<model>.reasoning_reserve_tokens): reasoning counts against max_tokens, so without room for it the
+        # answer is cut off. 0 for a model whose reasoning is off.
+        self.reasoning_reserve = int(p["models"][model].get("reasoning_reserve_tokens") or 0)
         self.rpm = p.get("requests_per_minute", 0) if requests_per_minute is None else requests_per_minute
         self.tpm = p.get("tokens_per_minute", 0) if tokens_per_minute is None else tokens_per_minute
         self.min_interval = 60.0 / self.rpm if self.rpm else 0.0
@@ -166,10 +170,14 @@ class Client:
                     "requests are paid for nothing: raise max_tokens, or lower the model's reasoning in "
                     "providers.json request_fields, then run again (finished work is kept).")
 
-    def chat(self, messages: list, max_tokens: int, temperature: float, seed: int | None = None,
+    def chat(self, messages: list, max_tokens: int, temperature: float | None, seed: int | None = None,
              extra: dict | None = None) -> Reply:
+        """temperature None leaves it out of the request, so the provider's default applies. max_tokens is the room
+        for the answer; the model's reasoning_reserve_tokens is added to it."""
+        max_tokens = int(max_tokens) + self.reasoning_reserve
         payload = {"model": self.model, "messages": messages, "max_tokens": int(max_tokens),
-                   "temperature": temperature, **self.request_fields, **self.extra_body, **(extra or {})}
+                   **({} if temperature is None else {"temperature": temperature}),
+                   **self.request_fields, **self.extra_body, **(extra or {})}
         if seed is not None:
             payload["seed"] = int(seed)
         data = json.dumps(payload).encode("utf-8")
