@@ -83,9 +83,9 @@
       "credit_usd": 500,
       "cap_usd": 100,
       "requests_per_minute": 0,
-      "rpm_source": "paced by checks, not requests: see checks_per_second",
-      "checks_per_second": 4,
-      "checks_source": "the competition's Discord FAQ, White Circle section (read 2026-12-04): promo projects allow 5 policy checks a second and every event in a batch counts as one; 4 is our own margin under it",
+      "rpm_source": "paced by events, not requests: see events_per_second",
+      "events_per_second": 10,
+      "events_source": "https://whitecircle.com/docs/latest/events/rate-limits (read 2026-12-05): a per-project limit of events per clock-aligned second, no burst or carry-over, every event of a batch counts once; the page says promotional and competition projects start at 5. White Circle raised hackathon projects to 10 a second (their Discord, relayed 2026-12-05). The client sends at most this many a second and lowers it to a response's x-ratelimit-events-limit when that is lower (wc_audit/api.py Pacer).",
       "models": {
         "policy-check": {
           "input_per_m": 0,

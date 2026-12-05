@@ -22,7 +22,8 @@ last row of each line: lines checked, unchecked, failed, empty; per policy the l
 checked lines). A rerun skips lines already checked, so no checked line is billed twice, and sends again the
 lines that came back unchecked or failed. The run stops after three lines in a row come back unchecked or
 failed (a detached condition, a wrong environment, an outage), so a setup mistake costs a few checks, not a
-whole pass. --dry-run counts the lines and the worst-case cost and sends nothing. --limit N sends at most N
+whole pass. It stops at once when White Circle says the promotional monthly quota is used up (QuotaExceeded),
+which no retry clears. --dry-run counts the lines and the worst-case cost and sends nothing. --limit N sends at most N
 lines (a first probe is --limit 1).
 """
 from __future__ import annotations
@@ -40,7 +41,7 @@ if ENTRY not in sys.path:
 
 from providers.budget import BudgetExceeded  # noqa: E402
 from providers.ledger import Ledger  # noqa: E402
-from wc_audit.api import WhiteCircle, WhiteCircleError, check_price, MODEL, PROVIDER  # noqa: E402
+from wc_audit.api import QuotaExceeded, WhiteCircle, WhiteCircleError, check_price, MODEL, PROVIDER  # noqa: E402
 from wc_audit.create_policies import POLICIES_PATH, load_specs  # noqa: E402
 from providers.client import load_config  # noqa: E402
 
@@ -173,10 +174,13 @@ def run(api: WhiteCircle | None, records: list, out_dir: str, names: list, limit
                     row.update(verdict(body, names))
                 except BudgetExceeded:
                     raise
+                except QuotaExceeded as e:
+                    row.update(status="failed", flags={}, extra=[], note=str(e)[:300])
+                    stopped = f"stopped: the monthly quota is used up ({str(e)[:200]})"
                 except WhiteCircleError as e:
                     row.update(status="failed", flags={}, extra=[], note=str(e)[:300])
                 in_a_row = in_a_row + 1 if row["status"] != "checked" else 0
-                if in_a_row >= stop_after:
+                if in_a_row >= stop_after and not stopped:
                     stopped = (f"stopped after {in_a_row} lines in a row came back {row['status']} "
                                f"(last: {row['note']}); fix the setup and run again")
             f.write(json.dumps(row, ensure_ascii=False, sort_keys=True) + "\n")

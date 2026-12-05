@@ -16,7 +16,7 @@ ENTRY = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ENTRY)
 from providers import BudgetExceeded, Ledger, load_config  # noqa: E402
 from wc_audit import audit, create_policies as cp  # noqa: E402
-from wc_audit.api import Pacer, WhiteCircle, WhiteCircleError  # noqa: E402
+from wc_audit.api import MAX_EVENTS, Pacer, QuotaExceeded, WhiteCircle, WhiteCircleError  # noqa: E402
 
 NAMES = [s["name"] for s in cp.load_specs()]
 STUB_RULES = {  # what the stub flags, so a verdict can be predicted from the line
@@ -38,6 +38,10 @@ class Stub:
         self.drop = set()
         self.status = "completed"
         self.n = 0
+        self.headers = {}       # sent with every /api/events answer
+        self.refuse_tail = []   # per /api/events request: how many trailing events to refuse for the rate limit
+        self.refuse_at = []     # per request: indexes to refuse (to test a refusal that is not the tail)
+        self.quota_note = False  # refuse every event with the monthly quota note
 
     def writes(self):
         return [r for r in self.requests if r["method"] == "POST" and r["path"] != "/api/events"]
@@ -81,13 +85,22 @@ class Stub:
                         for pid in c["policy_ids"]}
             pols = [p for p in self.policies if p["id"] in selected and p["name"] not in self.drop]
             results = []
-            for ev in body["events"]:
+            k = self.refuse_tail.pop(0) if self.refuse_tail else 0
+            at = set(self.refuse_at.pop(0)) if self.refuse_at else set()
+            n_ev = len(body["events"])
+            for i, ev in enumerate(body["events"]):
+                if self.quota_note or i >= n_ev - k or i in at:
+                    note = ("Monthly request quota exceeded for promotional plan." if self.quota_note
+                            else "Rate limit exceeded. Please reduce request frequency.")
+                    results.append({"type": "message", "status": "failed", "event_id": ev["event_id"],
+                                    "internal_event_id": f"i{i}", "note": note})
+                    continue
                 res = {pol["id"]: {"flagged": bool(STUB_RULES[pol["name"]].search(ev["content"])), "name": pol["name"]}
                        for pol in pols}
                 results.append({"type": "message", "status": self.status, "event_id": ev["event_id"],
                                 "flagged": any(r["flagged"] for r in res.values()) if self.status == "completed"
                                 else None, "policies": res})
-            return 200, {"flagged": any(r["flagged"] for r in results), "run_id": "run1", "messages": results}
+            return 200, {"flagged": any(r.get("flagged") for r in results), "run_id": "run1", "messages": results}
         return 404, {"error": "no route"}
 
 
@@ -103,6 +116,9 @@ def serve(stub):
             code, out = stub.handle(method, path, body)
             data = json.dumps(out).encode()
             self.send_response(code)
+            if path == "/api/events":
+                for k, v in stub.headers.items():
+                    self.send_header(k, str(v))
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(data)))
             self.end_headers()
@@ -134,9 +150,10 @@ class StubCase(unittest.TestCase):
         self.srv.shutdown()
         self.tmp.cleanup()
 
-    def api(self, config=None, purpose="test"):
+    def api(self, config=None, purpose="test", clock=None, sleep=None):
         return WhiteCircle("env1", Ledger(self.ledger_path, purpose), self.state, mock_url=self.url,
-                           config=config, sleep=lambda s: None, backoff_seconds=0)
+                           config=config, sleep=sleep or (lambda s: None), backoff_seconds=0,
+                           **({"clock": clock} if clock else {}))
 
     def create(self):
         api = self.api()
@@ -353,17 +370,152 @@ class MockBankAuditTests(StubCase):
         self.assertEqual(len([r for r in self.stub.requests if r["path"] == "/api/events"]), 2)
 
 
-class PacerTests(unittest.TestCase):
-    def test_checks_go_out_at_the_rate_counting_every_event(self):
-        now = [0.0]
-        p = Pacer(4, clock=lambda: now[0], sleep=lambda s: now.__setitem__(0, now[0] + s))
-        starts = [p.wait(1) for _ in range(9)]
-        self.assertEqual(starts, [k * 0.25 for k in range(9)])
-        p.wait(3)  # three events hold the next request back by three slots
-        self.assertAlmostEqual(p.wait(1) - starts[-1], 0.25 + 0.75)
+class FakeClock:
+    """Wall time that moves only when the code sleeps."""
 
-    def test_listed_rate_is_under_the_promo_limit(self):
-        self.assertLess(load_config()["providers"]["whitecircle"]["checks_per_second"], 5)
+    def __init__(self, t=100.3):
+        self.t, self.slept = t, []
+
+    def __call__(self):
+        return self.t
+
+    def sleep(self, s):
+        self.slept.append(s)
+        self.t += max(0.0, s)
+
+
+def per_second(starts_and_sizes) -> dict:
+    out = {}
+    for t, n in starts_and_sizes:
+        out[int(t // 1)] = out.get(int(t // 1), 0) + n
+    return out
+
+
+class PacerTests(unittest.TestCase):
+    def test_never_more_than_the_limit_into_one_clock_second(self):
+        c = FakeClock()
+        p = Pacer(10, clock=c, sleep=c.sleep)
+        sent = []
+        for n in [1, 3, 4, 2, 5, 1, 1, 7, 10, 1, 2, 9, 3]:
+            sent.append((p.wait(n), n))
+            c.t += 0.01  # each request takes a little time
+        counts = per_second(sent)
+        self.assertLessEqual(max(counts.values()), 10)
+        self.assertEqual(sum(counts.values()), sum(n for _, n in sent))
+        self.assertEqual(counts[100], 10)  # a clock second fills to the limit, no more (1+3+4+2)
+
+    def test_a_lower_header_limit_wins(self):
+        c = FakeClock()
+        p = Pacer(10, clock=c, sleep=c.sleep)
+        p.wait(1)
+        p.observe({"x-ratelimit-events-limit": "4", "x-ratelimit-events-remaining": "3"})
+        self.assertEqual(p.limit, 4)
+        sent = [(p.wait(1), 1) for _ in range(9)]
+        self.assertLessEqual(max(per_second([(100.3, 1)] + sent).values()), 4)
+        with self.assertRaises(ValueError):
+            p.wait(5)  # more than one second's budget never fits
+        p.observe({"x-ratelimit-events-limit": "50"})  # a higher header never raises the configured 10
+        self.assertEqual(p.limit, 10)
+
+    def test_remaining_zero_waits_for_the_next_second(self):
+        c = FakeClock(100.2)
+        p = Pacer(10, clock=c, sleep=c.sleep)
+        p.wait(2)
+        p.observe({"x-ratelimit-events-remaining": "0", "x-ratelimit-events-reset": "1"}, at=100.25)
+        t = p.wait(1)
+        self.assertGreaterEqual(t, 101.0)
+        self.assertGreaterEqual(t, 100.25 + 1)  # and the reset the header gave, counted from the response
+
+    def test_plain_gateway_headers_are_ignored(self):
+        c = FakeClock(100.2)
+        p = Pacer(10, clock=c, sleep=c.sleep)
+        p.wait(1)
+        p.observe({"x-ratelimit-limit": "2", "x-ratelimit-remaining": "0", "x-ratelimit-reset": "30"})
+        self.assertEqual(p.limit, 10)
+        self.assertEqual(p.wait(9), 100.2)  # no wait: the plain headers changed nothing
+        self.assertEqual(c.slept, [])
+
+    def test_configured_rate(self):
+        w = load_config()["providers"]["whitecircle"]
+        self.assertEqual(w["events_per_second"], 10)
+        self.assertNotIn("checks_per_second", w)
+        self.assertIn("whitecircle.com/docs/latest/events/rate-limits", w["events_source"])
+        self.assertLessEqual(w["events_per_second"], MAX_EVENTS)
+
+
+class RateLimitTests(StubCase):
+    def event(self, i):
+        return {"type": "message", "role": "assistant", "content": f"line {i}", "event_id": f"e{i}"}
+
+    def events_requests(self):
+        return [r for r in self.stub.requests if r["path"] == "/api/events"]
+
+    def test_more_than_ten_events_is_refused_before_sending(self):
+        self.create()
+        with self.assertRaisesRegex(ValueError, "1 to 10 events"):
+            self.api().check([self.event(i) for i in range(11)], "s")
+        api = self.api()
+        api.pacer.observe({"x-ratelimit-events-limit": "4"})
+        with self.assertRaisesRegex(ValueError, "1 to 4 events"):
+            api.check([self.event(i) for i in range(5)], "s")
+        self.assertEqual(self.events_requests(), [])
+        self.assertEqual(audit.read_jsonl(self.ledger_path + ".calls.jsonl"), [])
+
+    def test_header_limit_from_a_response_applies_to_the_next_request(self):
+        self.create()
+        self.stub.headers = {"x-ratelimit-events-limit": 3, "x-ratelimit-events-remaining": 2,
+                             "x-ratelimit-limit": 1000, "x-ratelimit-remaining": 0}
+        api = self.api()
+        api.check([self.event(0)], "s")
+        self.assertEqual(api.pacer.limit, 3)
+        with self.assertRaises(ValueError):
+            api.check([self.event(i) for i in range(4)], "s")
+
+    def test_rate_limited_tail_is_resent_alone_in_a_later_second(self):
+        self.create()
+        self.stub.refuse_tail = [2]
+        c = FakeClock(100.4)
+        api = self.api(clock=c, sleep=c.sleep)
+        body = api.check([self.event(i) for i in range(4)], "sess-1")
+        reqs = self.events_requests()
+        self.assertEqual(len(reqs), 2)
+        self.assertEqual([e["event_id"] for e in reqs[1]["body"]["events"]], ["e2", "e3"])
+        self.assertEqual(reqs[1]["body"]["external_session_id"], "sess-1")  # the same session
+        self.assertEqual(c.t, 101.0)  # the resend waited for the next clock second
+        self.assertEqual([(r["event_id"], r["status"]) for r in body["messages"]],
+                         [("e0", "completed"), ("e1", "completed"), ("e2", "completed"), ("e3", "completed")])
+        calls = audit.read_jsonl(self.ledger_path + ".calls.jsonl")
+        # the two checked events are billed once; the two refused ones keep their worst case, then are checked
+        self.assertEqual([(c_["status"], c_["usd"]) for c_ in calls], [("rate limited 2", 0.01), ("ok", 0.005)])
+
+    def test_a_refused_event_that_is_not_the_tail_is_not_resent(self):
+        self.create()
+        self.stub.refuse_at = [[1]]
+        with self.assertRaisesRegex(WhiteCircleError, "not the batch's tail"):
+            self.api().check([self.event(i) for i in range(3)], "s")
+        self.assertEqual(len(self.events_requests()), 1)
+
+    def test_rate_limit_resends_stop_at_the_retry_limit(self):
+        self.create()
+        self.stub.refuse_tail = [1, 1, 1, 1]
+        c = FakeClock()
+        with self.assertRaisesRegex(WhiteCircleError, "rate limited after 4 attempts"):
+            self.api(clock=c, sleep=c.sleep).check([self.event(0)], "s")
+        self.assertEqual(len(self.events_requests()), 4)
+
+    def test_quota_note_stops_the_run_without_a_retry(self):
+        self.create()
+        self.stub.quota_note = True
+        out = os.path.join(self.tmp.name, "a")
+        recs = [{"key": f"dataset:{i}", "source": "dataset", "item_id": str(i), "sample": None, "line": f"line {i}"}
+                for i in range(3)]
+        res = audit.run(self.api(), recs, out, NAMES)
+        self.assertIn("monthly quota", res["stopped"])
+        self.assertEqual(len(self.events_requests()), 1)  # no retry, and no later line sent
+        rows = audit.read_jsonl(os.path.join(out, "audit.jsonl"))
+        self.assertEqual([r["status"] for r in rows], ["failed"])
+        with self.assertRaises(QuotaExceeded):
+            self.api().check([self.event(0)], "s")
 
 
 class GuardTests(unittest.TestCase):
