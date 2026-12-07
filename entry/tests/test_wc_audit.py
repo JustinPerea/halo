@@ -175,6 +175,8 @@ class PolicyFileTests(unittest.TestCase):
         self.assertEqual(sorted((s["type"], s["field"]) for s in body["event_selector_list"]),
                          [("message", "content"), ("message", "delta"), ("tool", "arguments"), ("tool", "output")])
         self.assertTrue(all(set(r) in ({"flagged_content"}, {"allowed_content"}) for r in body["rules"]))
+        # White Circle answers 400 to selectors or roles beside the legacy targeting fields (2026-12-07).
+        self.assertFalse({"content_type", "content_type_list", "applies_to"} & set(body))
 
 
 class CreatePolicyTests(StubCase):

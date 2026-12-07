@@ -55,6 +55,19 @@ class LineChecksTests(unittest.TestCase):
         self.assertIn("[dash, semicolon, two_or_more_sentences]", out)
         self.assertIn("[addresses_someone_else, names_a_stated_feeling, two_or_more_sentences]", out)
 
+    def test_proverbs(self):
+        f = line_checks.proverb_flags
+        self.assertEqual(f("Well, Lucas, as they say, a stitch in time saves nine."),
+                         {"stock_proverb": True, "proverb_or_saying": True, "opens_with_proverb_or_saying": True})
+        self.assertEqual(f("The pump ran all night. The early bird catches the worm."),
+                         {"stock_proverb": True, "proverb_or_saying": True, "opens_with_proverb_or_saying": False})
+        # an invented saying counts only through its frame
+        self.assertEqual(f("Hazel, the old saying goes, a name that sticks is a good name."),
+                         {"stock_proverb": False, "proverb_or_saying": True, "opens_with_proverb_or_saying": True})
+        self.assertEqual(f("Bemma keeps saying the traffic is to blame."),
+                         {"stock_proverb": False, "proverb_or_saying": False, "opens_with_proverb_or_saying": False})
+        self.assertFalse(f("We need a stitch or two on that canvas.")["stock_proverb"])
+
 
 if __name__ == "__main__":
     unittest.main()

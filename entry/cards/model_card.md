@@ -44,6 +44,17 @@ Judge: {{judge_model}} at revision {{judge_revision}}. Protocol: `entry/eval/eva
 
 {{general_table}}
 
+## Reproducibility
+
+{{repro_text}}
+
+## Dev-line checks
+
+Dev lines: lines written for dev items drawn from the training bank, three samples each, checked by
+`entry/eval/line_checks.py`. Report only.
+
+{{dev_lines_table}}
+
 ## Third-party models and datasets
 
 {{third_party_table}}

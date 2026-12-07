@@ -1,6 +1,6 @@
 """Fill the model card and the dataset card from run metadata.
 
-  python cards/fill_cards.py --out DIR [--run RUN] [--ledger LEDGER.md] [--ledger-purpose TEXT]
+  python cards/fill_cards.py --out DIR [--run RUN] [--ledger LEDGER.md] [--ledger-purpose TEXT ...]
                              [--base-score SCORE.json] [--tuned-score SCORE.json] [--base-revision REV]
                              [--train-config YAML] [--allow-mock]
 
@@ -10,9 +10,12 @@ Writes DIR/model/README.md and DIR/dataset/README.md from model_card.md and data
                  section, build_report.json for keep rates, duplicates and overlap, dataset/data/train.jsonl
                  for counts and the line and filter models, dataset/halo_train.jsonl for its sha256.
   LEDGER.md      the platform ledger (providers/ledger.py); its rows give calls and tokens per model, limited to
-                 rows whose purpose is --ledger-purpose when given.
+                 rows whose purpose is one of the --ledger-purpose values when given (repeat the flag).
   SCORE.json     the eval command's score.json for the base model and for the fine-tuned one; the general check
-                 comes from the fine-tuned run's report (base and adapter sides).
+                 comes from the fine-tuned run's report (base and adapter sides) unless --general names reports.
+  --general      general_check/run_general.py report.json files, one per run, for the general check's table.
+  --dev-lines    eval/line_checks.py --json output (dev items only), shown as a table; --dev-columns picks runs.
+  --repro        the run records of two runs of the training config (notes/training), compared bitwise.
 
 Every value no input gives is written as PENDING and listed on stderr. A generating model that third_party.json
 does not list, or a mock source without --allow-mock, stops the fill. Nothing is uploaded.
@@ -36,7 +39,7 @@ SECTIONS = ("template", "people", "places", "topics", "kinds")
 SERVICES = {"baseten": "Baseten", "nebius": "Nebius Token Factory", "openrouter": "OpenRouter", "mock": "mock"}
 TRAINING_KEYS = ("lora_r", "lora_alpha", "lora_target_modules", "per_device_train_batch_size",
                  "gradient_accumulation_steps", "num_train_epochs", "learning_rate", "lr_scheduler_type",
-                 "warmup_steps", "max_length", "packing", "seed", "data_seed")
+                 "warmup_steps", "max_length", "packing", "seed", "data_seed", "full_determinism")
 
 
 class FillError(Exception):
@@ -139,7 +142,8 @@ def generator_rows(run: str, rows: list | None = None) -> list:
     return out
 
 
-def dataset_values(run: str | None, ledger: str | None, purpose: str | None, tp: dict, allow_mock: bool) -> dict:
+def dataset_values(run: str | None, ledger: str | None, purpose, tp: dict, allow_mock: bool,
+                   since: str | None = None) -> dict:
     v = {}
     if run:
         rows = read_jsonl(os.path.join(run, "dataset", "data", "train.jsonl"))
@@ -186,22 +190,27 @@ def dataset_values(run: str | None, ledger: str | None, purpose: str | None, tp:
         v["files_table"] = table(("File", "sha256"), files)
         v["train_file_sha256"] = f"`{sha256(os.path.join(run, 'dataset', 'halo_train.jsonl'))}`"
     if ledger:
-        v["calls_table"] = ledger_table(ledger, purpose, tp, allow_mock)
+        v["calls_table"] = ledger_table(ledger, purpose, tp, allow_mock, since)
     return v
 
 
-def ledger_table(path: str, purpose: str | None, tp: dict | None = None, allow_mock: bool = False) -> str:
+def ledger_table(path: str, purpose, tp: dict | None = None, allow_mock: bool = False, since: str | None = None) -> str:
+    """Calls, tokens and cost per provider and model. purpose: one purpose, a list of them, or None for all rows.
+    since: "YYYY-MM-DD HH:MM" (UTC); rows stamped earlier are left out (a row's stamp is its session's end)."""
+    purposes = {purpose} if isinstance(purpose, str) else set(purpose or ())
     totals = {}
-    pat = re.compile(r"^\| [^|]+ \| (\S+) \| `([^`]+)` \| (\d+) \| (\d+) \| (\d+) \| ([0-9.]+) \| (.*) \|$")
+    pat = re.compile(r"^\| ([^|]+) \| (\S+) \| `([^`]+)` \| (\d+) \| (\d+) \| (\d+) \| ([0-9.]+) \| (.*) \|$")
     with open(path, encoding="utf-8") as f:
         for line in f:
             m = pat.match(line.rstrip("\n"))
-            if not m or (purpose and m.group(7).strip() != purpose):
+            if not m or (purposes and m.group(8).strip() not in purposes):
                 continue
-            t = totals.setdefault((m.group(1), m.group(2)), [0, 0, 0, 0.0])
-            for i, g in enumerate((3, 4, 5)):
+            if since and m.group(1).strip()[:16] < since:
+                continue
+            t = totals.setdefault((m.group(2), m.group(3)), [0, 0, 0, 0.0])
+            for i, g in enumerate((4, 5, 6)):
                 t[i] += int(m.group(g))
-            t[3] += float(m.group(6))
+            t[3] += float(m.group(7))
     if tp is not None:
         check_sources({f"{p}: {m}" if p != "mock" else f"mock: {m}" for p, m in totals}, tp, allow_mock)
     return table(("Provider", "Model", "Calls", "Input tokens", "Output tokens", "Estimated cost (USD)"),
@@ -244,6 +253,74 @@ def general_table(tuned: dict | None) -> str | None:
     return table(("Set", "Items", "Base", "Fine-tuned", "Difference", "95% interval"), rows)
 
 
+def general_table_runs(paths: list) -> str | None:
+    """The general check from several runs of general_check/run_general.py (each run scores the base and the
+    adapter): per set the means over the runs, each run's difference, and whether any run flagged a clear drop."""
+    if not paths:
+        return None
+    reports = [read_json(p) for p in paths]
+    by_set: dict = {}
+    for rep in reports:
+        for r in rep["sets"]:
+            by_set.setdefault(r["set"], []).append(r)
+    rows = []
+    for name, rs in by_set.items():
+        if len(rs) != len(reports) or len({r["n"] for r in rs}) != 1:
+            raise FillError(f"the general-check reports do not all hold set {name} with the same items")
+        mean = lambda k: round(sum(r[k] for r in rs) / len(rs), 4)  # noqa: E731
+        rows.append((name, rs[0]["n"], mean("base"), mean("adapter"), f"{mean('delta'):+.4f}",
+                     ", ".join(f"{r['delta']:+.4f}" for r in rs), "yes" if any(r.get("clear_drop") for r in rs) else "no"))
+    return f"Means of {len(reports)} runs; each run scores the base and the adapter on the same items.\n\n" + table(
+        ("Set", "Items", "Base", "Fine-tuned", "Difference", "Difference by run", "Clear drop in a run"), rows)
+
+
+DEV_CHECK_NAMES = {"dash": "Dash", "semicolon": "Semicolon", "ellipsis": "Ellipsis",
+                   "addresses_someone_else": "Calls someone else by name",
+                   "names_a_stated_feeling": "Names a feeling the note states",
+                   "opens_with_full_name": "Opens with the listener's full name",
+                   "two_or_more_sentences": "Two or more sentences", "cut_at_token_limit": "Cut at the token limit",
+                   "stock_proverb": "Quotes a stock proverb", "proverb_or_saying": "Quotes or frames a saying",
+                   "opens_with_proverb_or_saying": "Opens with a saying"}
+
+
+def dev_lines_table(path: str | None, columns: str | None) -> str | None:
+    """eval/line_checks.py --json output as a table. columns: "KEY=Label,KEY=Label" (default: every run as named)."""
+    if not path:
+        return None
+    rates = read_json(path)
+    cols = [c.split("=", 1) for c in columns.split(",")] if columns else [(k, k) for k in rates]
+    missing = [k for k, _ in cols if k not in rates]
+    if missing:
+        raise FillError(f"the dev-line checks hold no run {missing}")
+    rows = [("Lines", *(rates[k]["lines"] for k, _ in cols))]
+    for check, label in DEV_CHECK_NAMES.items():
+        if all(check in rates[k] for k, _ in cols):
+            rows.append((label, *(f"{rates[k][check]['n']} ({100 * rates[k][check]['share']:.1f}%)" for k, _ in cols)))
+    rows.append(("Median words", *(rates[k]["median_words"] for k, _ in cols)))
+    return table(("Check", *(label for _, label in cols)), rows)
+
+
+def repro_text(paths: list) -> str | None:
+    """Two run records of the training config (notes/training/*.json) compared bitwise."""
+    if not paths:
+        return None
+    recs = [read_json(p) for p in paths]
+    if len(recs) != 2:
+        raise FillError("--repro takes the records of two runs")
+    a, b = (r["result"] for r in recs)
+    cmp = a["against_the_other_det_run"]
+    if not (cmp["files_equal"] and cmp["tensors_bitwise_equal"] == cmp["tensors"] and cmp["step_losses_equal"]):
+        raise FillError("the two runs' records do not show equal adapters and step losses")
+    if a["run_config_sha256"] != b["run_config_sha256"]:
+        raise FillError("the two runs used different run configs")
+    rows = [("Runs", f"{recs[0]['run']}, {recs[1]['run']}"),
+            ("Adapter file sha256", f"`{cmp['adapter_file_sha256']}` (both)"),
+            ("Tensors bitwise equal", f"{cmp['tensors_bitwise_equal']} of {cmp['tensors']}"),
+            ("Step losses equal", f"all {cmp['steps_compared']}"),
+            ("Training time", f"{a['train_runtime_s']} s and {b['train_runtime_s']} s on {a['gpu_landed']}")]
+    return table(("Two training runs of this config", "Result"), rows)
+
+
 def model_values(args, tp: dict) -> dict:
     v = {}
     cfg, v["training_settings"] = training_settings(args.train_config)
@@ -277,7 +354,9 @@ def model_values(args, tp: dict) -> dict:
     if base_s and tuned_s and base_s.get("pairs_sha256") != tuned_s.get("pairs_sha256"):
         raise FillError("the base and tuned runs read different pairs (pairs_sha256 differs)")
     v["eval_table"] = eval_table(base_s, tuned_s)
-    v["general_table"] = general_table(tuned_s)
+    v["general_table"] = general_table_runs(args.general) or general_table(tuned_s)
+    v["dev_lines_table"] = dev_lines_table(args.dev_lines, args.dev_columns)
+    v["repro_text"] = repro_text(args.repro)
     return v
 
 
@@ -286,18 +365,23 @@ def main(argv=None) -> int:
     ap.add_argument("--out", required=True)
     ap.add_argument("--run")
     ap.add_argument("--ledger")
-    ap.add_argument("--ledger-purpose")
+    ap.add_argument("--ledger-purpose", action="append", default=[])
+    ap.add_argument("--ledger-since", help='"YYYY-MM-DD HH:MM" (UTC): leave out ledger rows stamped earlier')
     ap.add_argument("--base-score")
     ap.add_argument("--tuned-score")
     ap.add_argument("--base-revision", help="the base model revision the training run loaded (default: the config's model_revision)")
     ap.add_argument("--train-config", default=os.path.join(ENTRY, "train", "sft_feeling_lines_lora.yaml"))
     ap.add_argument("--allow-mock", action="store_true")
+    ap.add_argument("--general", nargs="*", default=[], help="general_check/run_general.py reports, one per run")
+    ap.add_argument("--dev-lines", help="eval/line_checks.py --json output for the dev lines")
+    ap.add_argument("--dev-columns", help='which runs of --dev-lines, in order: "base=Base,det1=Fine-tuned"')
+    ap.add_argument("--repro", nargs="*", default=[], help="the run records of two runs of the training config")
     args = ap.parse_args(argv)
 
     tp = read_json(os.path.join(HERE, "third_party.json"))
     cs = read_json(os.path.join(HERE, "card_settings.json"))
     try:
-        dv = dataset_values(args.run, args.ledger, args.ledger_purpose, tp, args.allow_mock)
+        dv = dataset_values(args.run, args.ledger, args.ledger_purpose, tp, args.allow_mock, args.ledger_since)
         mv = model_values(args, tp)
     except (FillError, FileNotFoundError, KeyError) as e:
         print(f"fill_cards: {e}", file=sys.stderr)

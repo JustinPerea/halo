@@ -57,8 +57,11 @@ def load_specs(path: str = POLICIES_PATH) -> list:
 def create_body(spec: dict) -> dict:
     rules = ([{"flagged_content": t} for t in spec["flagged_content"]]
              + [{"allowed_content": t} for t in spec.get("allowed_content", [])])
-    return {"name": spec["name"], "rules": rules, "content_type": "any", "event_selector_list": SELECTORS,
-            "role_list": [], "applies_to": "output", "mode": "prod"}
+    # The new targeting model only (event_selector_list and role_list). White Circle refuses either beside the
+    # legacy fields with HTTP 400 ("Conflicting event_selector_list and legacy content_type/content_type_list
+    # targeting", "Conflicting role_list and legacy applies_to targeting", 2026-12-07); the Create Policy page
+    # (whitecircle.com/docs/latest/policy/create-policy.md, read 2026-12-07) lists all four as optional.
+    return {"name": spec["name"], "rules": rules, "event_selector_list": SELECTORS, "role_list": [], "mode": "prod"}
 
 
 def _rule_texts(rules: list) -> list:

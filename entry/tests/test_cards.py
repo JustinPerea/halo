@@ -147,6 +147,8 @@ class CardsTest(unittest.TestCase):
         t = fill_cards.ledger_table(path, "training data")
         self.assertIn("| baseten | `zai-org/GLM-5.3-Flash` | 5 | 110 | 55 | 0.01 |", t)
         self.assertNotIn("nebius", t)
+        t = fill_cards.ledger_table(path, "training data", since="2026-12-04 10:30")
+        self.assertIn("| baseten | `zai-org/GLM-5.3-Flash` | 2 | 10 | 5 | 0.00 |", t)
 
     def test_third_party_covers_every_pinned_source(self):
         from general_check import sets
@@ -170,6 +172,49 @@ class CardsTest(unittest.TestCase):
             prose = [ln for ln in text.splitlines()
                      if ln and not ln.startswith(("|", "#", "-", "{{", "`", "---")) and ":" not in ln[:20]]
             self.assertLessEqual(sum(len(re.findall(r"\w+", ln)) for ln in prose), 90, prose)
+
+
+class NewSectionTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def put(self, name, obj):
+        path = os.path.join(self.tmp.name, name)
+        with open(path, "w") as f:
+            json.dump(obj, f)
+        return path
+
+    def test_general_runs_are_averaged(self):
+        one = {"sets": [{"set": "gsm8k", "n": 128, "base": 0.9, "adapter": 0.92, "delta": 0.02, "clear_drop": False}]}
+        two = {"sets": [{"set": "gsm8k", "n": 128, "base": 0.8, "adapter": 0.86, "delta": 0.06, "clear_drop": True}]}
+        t = fill_cards.general_table_runs([self.put("a.json", one), self.put("b.json", two)])
+        self.assertIn("| gsm8k | 128 | 0.85 | 0.89 | +0.0400 | +0.0200, +0.0600 | yes |", t)
+        other = {"sets": [{"set": "gsm8k", "n": 100, "base": 0.8, "adapter": 0.8, "delta": 0.0}]}
+        with self.assertRaises(fill_cards.FillError):
+            fill_cards.general_table_runs([self.put("a.json", one), self.put("c.json", other)])
+
+    def test_dev_lines_table(self):
+        rates = {"base": {"lines": 10, "dash": {"n": 5, "share": 0.5}, "median_words": 12},
+                 "det1": {"lines": 10, "dash": {"n": 0, "share": 0.0}, "median_words": 18}}
+        t = fill_cards.dev_lines_table(self.put("r.json", rates), "base=Base,det1=Fine-tuned")
+        self.assertIn("| Check | Base | Fine-tuned |", t)
+        self.assertIn("| Dash | 5 (50.0%) | 0 (0.0%) |", t)
+        with self.assertRaises(fill_cards.FillError):
+            fill_cards.dev_lines_table(self.put("r.json", rates), "nope=X")
+
+    def test_repro_needs_two_equal_runs(self):
+        res = {"against_the_other_det_run": {"files_equal": True, "tensors": 4, "tensors_bitwise_equal": 4,
+                                             "step_losses_equal": True, "steps_compared": 3,
+                                             "adapter_file_sha256": "ab"},
+               "run_config_sha256": "c", "train_runtime_s": 10, "gpu_landed": "H100"}
+        a, b = self.put("a.json", {"run": "r1", "result": res}), self.put("b.json", {"run": "r2", "result": res})
+        self.assertIn("| Tensors bitwise equal | 4 of 4 |", fill_cards.repro_text([a, b]))
+        bad = dict(res, against_the_other_det_run=dict(res["against_the_other_det_run"], tensors_bitwise_equal=3))
+        with self.assertRaises(fill_cards.FillError):
+            fill_cards.repro_text([a, self.put("c.json", {"run": "r3", "result": bad})][::-1])
 
 
 if __name__ == "__main__":
