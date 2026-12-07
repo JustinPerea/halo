@@ -104,12 +104,12 @@ class CardsTest(unittest.TestCase):
         with self.assertRaises(fill_cards.FillError):
             fill_cards.check_sources({"Baseten: some-org/unlisted-model"}, tp, False)
         # a model served by another service than third_party.json says is refused, by name or by ledger slug
-        for src in ("Nebius Token Factory: zai-org/GLM-5.3-Flash", "nebius: zai-org/GLM-5.3-Flash"):
+        for src in ("Nebius Token Factory: reflection/Beam-1.0", "nebius: reflection/Beam-1.0"):
             with self.assertRaisesRegex(fill_cards.FillError, "served by Baseten"):
                 fill_cards.check_sources({src}, tp, False)
         from datagen.common import SERVICES
         self.assertEqual(fill_cards.SERVICES, SERVICES)
-        self.assertFalse(fill_cards.check_sources({"Baseten: zai-org/GLM-5.3-Flash",
+        self.assertFalse(fill_cards.check_sources({"Baseten: reflection/Beam-1.0", "Nebius Token Factory: reflection/beam",
                                                     "Nebius Token Factory: deepseek-ai/DeepSeek-V4.1-Flash-1017"},
                                                    tp, False))
 

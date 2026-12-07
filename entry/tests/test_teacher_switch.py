@@ -23,7 +23,8 @@ from providers.budget import Budget, BudgetExceeded  # noqa: E402
 from providers.client import load_config  # noqa: E402
 
 SETTINGS = read_json(SETTINGS_PATH)
-TEACHER = "zai-org/GLM-5.3-Flash"
+TEACHER = "reflection/Beam-1.0"  # Baseten, the host on record (chosen Dec 6)
+NEBIUS_TEACHER = "reflection/beam"  # the same model as Nebius names it
 FILTER = SETTINGS["filter"]["model"]
 
 
@@ -37,7 +38,7 @@ class SwitchTests(unittest.TestCase):
 
     def test_nebius_host(self):
         s = resolve_teacher(SETTINGS, "nebius")
-        self.assertEqual((s["teacher"]["provider"], s["teacher"]["model"]), ("nebius", TEACHER))
+        self.assertEqual((s["teacher"]["provider"], s["teacher"]["model"]), ("nebius", NEBIUS_TEACHER))
 
     def test_unknown_host_and_teacher_equal_to_filter_are_refused(self):
         with self.assertRaisesRegex(ValueError, "unknown teacher host"):
@@ -53,8 +54,8 @@ class SwitchTests(unittest.TestCase):
         for host in SETTINGS["teacher"]["hosts"].values():
             price = cfg["providers"][host["provider"]]["models"][host["model"]]
             self.assertTrue(price["source"].startswith("https://"))
-        self.assertEqual((n["models"][TEACHER]["input_per_m"], n["models"][TEACHER]["output_per_m"]), (0.15, 0.5))
-        self.assertLess(n["model_caps_usd"][TEACHER], n["cap_usd"])  # a share of Nebius's cap, not on top of it
+        self.assertEqual((n["models"][NEBIUS_TEACHER]["input_per_m"], n["models"][NEBIUS_TEACHER]["output_per_m"]), (0.25, 1.0))
+        self.assertLess(n["model_caps_usd"][NEBIUS_TEACHER], n["cap_usd"])  # a share of Nebius's cap, not on top of it
         self.assertEqual(n["cap_usd"], 75)
         self.assertNotIn(FILTER, n["model_caps_usd"])  # the filter keeps the rest
         self.assertIn("rate-limits", n["rpm_source"])
@@ -64,24 +65,24 @@ class ModelCapTests(unittest.TestCase):
     def test_teacher_share_refused_while_the_filter_still_has_room(self):
         with tempfile.TemporaryDirectory() as d:
             b = Budget(d, "nebius", 75)
-            t = b.reserve(29.0, TEACHER, 30)
+            t = b.reserve(29.0, NEBIUS_TEACHER, 30)
             b.settle(t, 29.0)
             with self.assertRaisesRegex(BudgetExceeded, "model's cap of \\$30.00"):
-                b.reserve(2.0, TEACHER, 30)
+                b.reserve(2.0, NEBIUS_TEACHER, 30)
             t = b.reserve(40.0, FILTER, None)  # the filter is held only by the partner's cap
             b.settle(t, 40.0)
             with self.assertRaisesRegex(BudgetExceeded, "cap of \\$75.00"):
                 b.reserve(7.0, FILTER, None)
             st = b.state()
-            self.assertEqual(st["by_model"][TEACHER]["spent_usd"], 29.0)
+            self.assertEqual(st["by_model"][NEBIUS_TEACHER]["spent_usd"], 29.0)
             self.assertEqual(st["spent_usd"], 69.0)
 
     def test_held_reservations_count_against_the_model_cap(self):
         with tempfile.TemporaryDirectory() as d:
             b = Budget(d, "nebius", 75)
-            b.reserve(20.0, TEACHER, 30)
+            b.reserve(20.0, NEBIUS_TEACHER, 30)
             with self.assertRaises(BudgetExceeded):
-                b.reserve(11.0, TEACHER, 30)
+                b.reserve(11.0, NEBIUS_TEACHER, 30)
 
     def test_a_spend_file_from_before_the_model_caps_still_reads(self):
         with tempfile.TemporaryDirectory() as d:
@@ -89,10 +90,10 @@ class ModelCapTests(unittest.TestCase):
                 json.dump({"provider": "nebius", "spent_usd": 1.5, "reserved": {}, "calls": 3,
                            "prompt_tokens": 10, "completion_tokens": 5}, f)
             b = Budget(d, "nebius", 75)
-            b.settle(b.reserve(0.5, TEACHER, 30), 0.5)
+            b.settle(b.reserve(0.5, NEBIUS_TEACHER, 30), 0.5)
             st = b.state()
             self.assertEqual((st["spent_usd"], st["calls"]), (2.0, 4))
-            self.assertEqual(st["by_model"][TEACHER], {"spent_usd": 0.5, "calls": 1})
+            self.assertEqual(st["by_model"][NEBIUS_TEACHER], {"spent_usd": 0.5, "calls": 1})
 
 
 class NebiusTeacherPipelineTests(unittest.TestCase):
@@ -138,26 +139,26 @@ class NebiusTeacherPipelineTests(unittest.TestCase):
 
     def test_runs_with_the_nebius_teacher(self):
         self.assertEqual(self.rc, 0, self.log[-2000:])
-        self.assertIn("teacher: Nebius Token Factory: zai-org/GLM-5.3-Flash", self.log)
+        self.assertIn("teacher: Nebius Token Factory: " + NEBIUS_TEACHER, self.log)
         t, f = self.made
-        self.assertEqual((t.provider, t.model, t.model_cap), ("nebius", TEACHER, 30))
+        self.assertEqual((t.provider, t.model, t.model_cap), ("nebius", NEBIUS_TEACHER, 30))
         self.assertEqual((f.provider, f.model, f.model_cap), ("nebius", FILTER, None))
         rows = [json.loads(x) for x in open(os.path.join(self.run_dir, "dataset", "data", "train.jsonl"))]
         self.assertTrue(rows)
-        self.assertEqual({r["teacher"] for r in rows}, {"Nebius Token Factory: " + TEACHER})
+        self.assertEqual({r["teacher"] for r in rows}, {"Nebius Token Factory: " + NEBIUS_TEACHER})
         self.assertEqual({r["filter"] for r in rows}, {"Nebius Token Factory: " + FILTER})
         bank = read_json(os.path.join(self.run_dir, "banks", "train.json"))
-        self.assertEqual(bank["provenance"]["people"]["source"], "Nebius Token Factory: " + TEACHER)
+        self.assertEqual(bank["provenance"]["people"]["source"], "Nebius Token Factory: " + NEBIUS_TEACHER)
 
     def test_spend_is_split_by_model_at_nebius_prices(self):
         st = Budget(self.state, "nebius", 75).state()
-        self.assertEqual(set(st["by_model"]), {TEACHER, FILTER})
+        self.assertEqual(set(st["by_model"]), {NEBIUS_TEACHER, FILTER})
         self.assertAlmostEqual(sum(m["spent_usd"] for m in st["by_model"].values()), st["spent_usd"], places=9)
         self.assertEqual(sum(m["calls"] for m in st["by_model"].values()), st["calls"])
         self.assertFalse(os.path.exists(os.path.join(self.state, "spend-baseten.json")))
         calls = [json.loads(x) for x in open(self.ledger + ".calls.jsonl")]
-        price = load_config()["providers"]["nebius"]["models"][TEACHER]
-        teacher_calls = [c for c in calls if c.get("model") == TEACHER]
+        price = load_config()["providers"]["nebius"]["models"][NEBIUS_TEACHER]
+        teacher_calls = [c for c in calls if c.get("model") == NEBIUS_TEACHER]
         self.assertTrue(teacher_calls)
         for c in teacher_calls:
             self.assertEqual(c["provider"], "nebius")

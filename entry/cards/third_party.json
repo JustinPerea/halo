@@ -15,13 +15,25 @@
       "licence_source": "https://huggingface.co/api/models/google/gemma-4-12B-it (cardData.license; license_link https://ai.google.dev/gemma/docs/gemma_4_license)",
       "read": "2026-12-04"
     },
-    "zai-org/GLM-5.3-Flash": {
+    "reflection/Beam-1.0": {
       "role": "data generator: bank sections and candidate lines",
       "served_by": "Baseten",
-      "revision": "46a050bec13002ad29ee795c16e61cf4fa3c4a9c",
-      "licence": "mit",
-      "licence_source": "https://huggingface.co/api/models/zai-org/GLM-5.3-Flash (cardData.license)",
-      "read": "2026-12-04"
+      "weights": "reflection/Beam-1.0-501B-A23B",
+      "revision": "c44fcf32af1019a6d7761d9bf3488dfec85d0b82",
+      "revision_note": "The Hub's latest revision on 2026-12-06. Baseten serves Beam as reflection/Beam-1.0 and does not say which revision or precision it runs; its model page (baseten.co/library/beam, read 2026-12-06) gives the 501B size.",
+      "licence": "apache-2.0",
+      "licence_source": "https://huggingface.co/api/models/reflection/Beam-1.0-501B-A23B (cardData.license)",
+      "read": "2026-12-06"
+    },
+    "reflection/beam": {
+      "role": "data generator, if the teacher switch is set to Nebius (settings.json teacher.use); the same model as reflection/Beam-1.0",
+      "served_by": "Nebius Token Factory",
+      "weights": "reflection/Beam-1.0-501B-A23B",
+      "revision": "c44fcf32af1019a6d7761d9bf3488dfec85d0b82",
+      "revision_note": "The Hub's latest revision on 2026-12-06. Nebius lists reflection/beam with this repository as its huggingface_url, quantized to fp4 (tokenfactory.nebius.com/api/public/models_info, read 2026-12-06), and names no revision.",
+      "licence": "apache-2.0",
+      "licence_source": "https://huggingface.co/api/models/reflection/Beam-1.0-501B-A23B (cardData.license)",
+      "read": "2026-12-06"
     },
     "deepseek-ai/DeepSeek-V4.1-Flash-1017": {
       "role": "data filter: strength reading of candidate lines",

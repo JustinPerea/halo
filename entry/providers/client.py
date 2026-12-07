@@ -1,6 +1,6 @@
 """OpenAI-compatible chat clients for the partners the entry uses, behind the budget guard and the ledger.
 
-    client = Client("baseten", "zai-org/GLM-5.3-Flash", ledger=Ledger(path, "teacher: draft the bank"),
+    client = Client("baseten", "reflection/Beam-1.0", ledger=Ledger(path, "teacher: draft the bank"),
                     state_dir=STATE, allow_paid=True)
     reply = client.chat(messages, max_tokens=400, temperature=0.7)
 
