@@ -10,7 +10,8 @@ Run from the entry folder (`entry/` in the competition fork).
 
 Where each value comes from:
 
-  settings.json        what was decided rather than measured: track, partner tracks, commands, hardware, the
+  settings.json        what was decided rather than measured (builds_on "third_party": the list is made
+                       from cards/third_party.json): track, partner tracks, commands, hardware, the
                        Hub repositories, eval data, branch, agents, trajectories, builds_on, writeup and post
                        addresses, title, description, the description's prose sections, notes, limitations.
                        A null leaves the field as the manifest has it; nothing here is invented.
@@ -136,6 +137,17 @@ def generated_with(run: str, allow_mock: bool) -> list:
     return sources
 
 
+def builds_on_from_third_party(tp: dict) -> list:
+    """builds_on from cards/third_party.json: every model and dataset the entry uses, with its role, revision and
+    licence, so the manifest and the cards name the same versions."""
+    out = []
+    for kind in ("models", "datasets"):
+        for name, e in tp[kind].items():
+            rev = e.get("revision") or "unrevisioned"
+            out.append(f"{name} ({e['role']}), revision {rev[:12]}, licence {e['licence']}")
+    return out
+
+
 def manifest_values(settings: dict, args, template_values: dict) -> dict:
     unknown = sorted(set(settings) - set(SETTABLE) - {"about", "recipe", "branch", "what_changed"})
     if unknown:
@@ -144,6 +156,8 @@ def manifest_values(settings: dict, args, template_values: dict) -> dict:
     for sk, mk in SETTABLE.items():
         if settings.get(sk) is not None:
             v[mk] = settings[sk]
+    if settings.get("builds_on") == "third_party":
+        v["builds_on"] = builds_on_from_third_party(read_json(os.path.join(ENTRY, "cards", "third_party.json")))
     import yaml
     with open(args.train_config, encoding="utf-8") as f:
         cfg = yaml.safe_load(f)

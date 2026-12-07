@@ -220,6 +220,15 @@ class FillTests(Case):
         out = check.check(open(self.manifest).read(), md, self.t, self.repo, "ft-hf", MODEL)
         self.assertEqual(out["errors"], [])
 
+    def test_builds_on_comes_from_third_party(self):
+        self.assertEqual(fill.main(self.fill_argv({"builds_on": "third_party"})), 0)
+        got = load(open(self.manifest).read())["builds_on"]
+        tp = json.load(open(os.path.join(ENTRY, "cards", "third_party.json")))
+        self.assertEqual(len(got), len(tp["models"]) + len(tp["datasets"]))
+        self.assertTrue(any(b.startswith("Qwen/Qwen3-4B-Instruct-2507 (") and "revision cdbee75f17c0" in b
+                            for b in got), got)
+        self.assertIn("- " + got[0], open(self.md).read())
+
     def test_rounding_never_favours_the_entry(self):
         r = self.runs(base=(0.1, 0.1, 0.2000001), tuned=(0.3, 0.3, 0.3000001))
         out = fill.result_from_runs(r["base"], r["tuned"], MODEL)
