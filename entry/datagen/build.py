@@ -167,7 +167,7 @@ without naming it.
 ## How it was made
 
 - The bank (cast, places, topics, event kinds with their ratings, the note's headings and wording, the fixed
-  prompt) was drafted by {teacher}. Strength words come from rules applied to seeded events, not from a model.
+  prompt) was drafted by {drafters}. Strength words come from rules applied to seeded events, not from a model.
 - Lines: {teacher} wrote {k} candidates per note.
 - Filter: plain checks (one line, at most {max_words} words, no digits, no stage directions, no feeling noun for
   a feeling the note states), then {filter} read each candidate's strength; a candidate within {within} word of
@@ -192,9 +192,26 @@ about), `filter_verdict`, `filter_reason` (a code; the filter model's own words 
 """
 
 
-def run_report_text(rows: list, settings: dict, filt: dict, values: dict, dupes: int, mock: bool, title: str) -> str:
-    gen = sorted({r["teacher"] for r in rows}) or [source_name(settings["teacher"]["provider"],
-                                                               settings["teacher"]["model"])]
+def bank_drafters(banks: list) -> list:
+    """Every "<service>: <model>" that drafted or repaired a section of the given banks, from their provenance."""
+    out = set()
+    for b in banks:
+        prov = b.get("provenance") or {}
+        for sec, p in prov.items():
+            if isinstance(p, dict) and p.get("source"):
+                out.add(p["source"])
+        for rep in prov.get("template_repairs", []):
+            if rep.get("source"):
+                out.add(rep["source"])
+    return sorted(out)
+
+
+def run_report_text(rows: list, settings: dict, filt: dict, values: dict, dupes: int, mock: bool, title: str,
+                    drafters: list | None = None) -> str:
+    t = settings["teacher"]
+    writer = source_name(t.get("lines_provider", t["provider"]), t.get("lines_model", t["model"]))
+    gen = sorted({r["teacher"] for r in rows}) or [writer]
+    drafters = drafters or [source_name(t["provider"], t["model"])]
     per_word = Counter()
     for r in rows:
         if r["pair_id"]:
@@ -203,10 +220,10 @@ def run_report_text(rows: list, settings: dict, filt: dict, values: dict, dupes:
     singles = sum(1 for r in rows if not r["pair_id"])
     return RUN_REPORT.format(
         title=title, mock="**This is a mock run: every string comes from a local stand-in, not a model.**\n\n"
-        if mock else "", teacher=gen[0], k=settings["lines"]["k"], max_words=filt["plain"]["max_words"],
+        if mock else "", teacher=gen[0], drafters=", ".join(drafters), k=settings["lines"]["k"], max_words=filt["plain"]["max_words"],
         filter=sorted({r["filter"] for r in rows})[0] if rows else "the filter model", within=filt["within"],
         train_lo=values["splits"]["train"]["start"], train_hi=values["splits"]["train"]["end"] - 1,
-        generated_with=", ".join(gen), rows=len(rows), singles=singles, pair_rows=len(rows) - singles,
+        generated_with=", ".join(sorted(set(drafters) | set(gen))), rows=len(rows), singles=singles, pair_rows=len(rows) - singles,
         pairs=(len(rows) - singles) // 2,
         per_word=", ".join(f"{w} {per_word[w]}" for w in ("none", "slight", "mild", "moderate", "strong")),
         dupes=dupes)

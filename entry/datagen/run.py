@@ -7,7 +7,7 @@
 Steps (each skips what its output file already holds, so a stopped run starts again where it was):
   bank     draft the training and held-out banks, keep them apart, run the spread check    RUN/banks/
   items    training items from training seeds                                               RUN/items.jsonl
-  lines    the teacher's candidate lines                                                    RUN/lines.jsonl
+  lines    the writer's candidate lines                                                     RUN/lines.jsonl
   filter   plain checks and the filter model's reading, one row per candidate               RUN/decisions.jsonl
   build    select, dedupe, overlap check, dataset rows; run_report.md   RUN/dataset/, RUN/run_report.md
 
@@ -21,8 +21,9 @@ and refuses the dataset when it fails.
 
 --mock runs a local stand-in server for both models; its output is marked and the build says so. A live run
 reads its keys from HALO_<PARTNER>_API_KEY (start it through with-key) and needs --allow-paid. Every call
-goes through the budget guard and into the ledger. --teacher picks the teacher's host from settings.json
-teacher.hosts (default teacher.use, Baseten).
+goes through the budget guard and into the ledger. --teacher picks the host that drafts the banks from
+settings.json teacher.hosts (default teacher.use: Beam on Baseten), --writer the host that writes the lines
+(default teacher.lines_use: GLM-5.3 on Baseten). The build refuses lines from any model but the writer.
 """
 from __future__ import annotations
 
@@ -60,7 +61,9 @@ def log(msg: str) -> None:
 
 @contextlib.contextmanager
 def clients(args, settings, prompts, values):
-    """(teacher client, filter client), with a mock server running for the length of the block when --mock."""
+    """(teacher client, writer client, filter client), with a mock server running for the length of the block when
+    --mock. The teacher drafts the banks, the writer writes the candidate lines (settings.json teacher.use and
+    teacher.lines_use); when both are one model they are one client."""
     ledger = Ledger(args.ledger, args.purpose)
     try:
         if args.mock:
@@ -69,13 +72,16 @@ def clients(args, settings, prompts, values):
             with MockServer(MockModel(prompts, load_prompt(), values)) as srv:
                 t = Client("mock", "mock/teacher", ledger, args.state, base_url=srv.url, backoff_seconds=0)
                 f = Client("mock", "mock/filter", ledger, args.state, base_url=srv.url, backoff_seconds=0)
-                yield t, f
+                yield t, t, f
         else:
             t = Client(settings["teacher"]["provider"], settings["teacher"]["model"], ledger, args.state,
                        allow_paid=args.allow_paid)
+            tt = settings["teacher"]
+            w = t if (tt["lines_provider"], tt["lines_model"]) == (tt["provider"], tt["model"]) else Client(
+                tt["lines_provider"], tt["lines_model"], ledger, args.state, allow_paid=args.allow_paid)
             f = Client(settings["filter"]["provider"], settings["filter"]["model"], ledger, args.state,
                        allow_paid=args.allow_paid)
-            yield t, f
+            yield t, w, f
     finally:
         ledger.close()
 
@@ -294,6 +300,8 @@ def _main(argv, make_clients) -> int:
     ap.add_argument("--state", help="the budget's spend folder, shared by every run (default for --mock: RUN/state)")
     ap.add_argument("--purpose", default="training data")
     ap.add_argument("--teacher", help="the teacher's host, a key of settings.json teacher.hosts (default teacher.use)")
+    ap.add_argument("--writer", help="the writer's host for the lines, a key of settings.json teacher.hosts (default "
+                                     "teacher.lines_use)")
     ap.add_argument("--per-cell", type=int, default=4)
     ap.add_argument("--pairs", type=int, default=6)
     ap.add_argument("--workers", type=int, default=1)
@@ -319,11 +327,12 @@ def _main(argv, make_clients) -> int:
     os.makedirs(args.out, exist_ok=True)
     prompts, settings, fsettings = read_json(PROMPTS_PATH), read_json(SETTINGS_PATH), read_json(FILTER_PATH)
     try:
-        settings = resolve_teacher(settings, args.teacher)
+        settings = resolve_teacher(settings, args.teacher, args.writer)
     except ValueError as e:
         ap.error(str(e))
-    log(f"teacher: {source_name(settings['teacher']['provider'], settings['teacher']['model'])}"
-        + (" (not called: --mock)" if args.mock else ""))
+    tt = settings["teacher"]
+    log(f"teacher (banks): {source_name(tt['provider'], tt['model'])}; writer (lines): "
+        f"{source_name(tt['lines_provider'], tt['lines_model'])}" + (" (not called: --mock)" if args.mock else ""))
     values = load_values()
     if args.avoid_names:
         values["avoid_patterns"] = avoid.load(args.avoid_names)
@@ -331,7 +340,7 @@ def _main(argv, make_clients) -> int:
     run = args.out
     items_path, lines_path = os.path.join(run, "items.jsonl"), os.path.join(run, "lines.jsonl")
     dec_path = os.path.join(run, "decisions.jsonl")
-    with (make_clients or clients)(args, settings, prompts, values) as (teacher, filter_client):
+    with (make_clients or clients)(args, settings, prompts, values) as (teacher, writer, filter_client):
         if "bank" in steps:
             step_bank(run, teacher, prompts, settings, values)
         train = validate(read_json(os.path.join(run, "banks", "train.json")), values)
@@ -348,7 +357,7 @@ def _main(argv, make_clients) -> int:
         items_bank_check(run, items_path, steps)
         items = read_jsonl(items_path)
         if "lines" in steps:
-            c = lines.write_lines(items, teacher, prompts, settings, lines_path, args.workers, log)
+            c = lines.write_lines(items, writer, prompts, settings, lines_path, args.workers, log)
             log(f"lines: asked {c['asked']} in {c['requests']} requests, unreadable {c['unreadable']}, "
                 f"asked again alone {c['asked_again_alone']}, already there {c['already']}")
         if "filter" in steps:
@@ -363,8 +372,11 @@ def _main(argv, make_clients) -> int:
             kept, dupes = build.dedupe(kept)
             eval_items = read_jsonl(args.eval_items) if args.eval_items else None
             ov = build.overlap_check(kept, train, held, values, settings["overlap_seeds"], eval_items)
-            teacher_src = source_name(teacher.provider, teacher.model)
-            rows = build.rows_of(kept, teacher_src, source_name(filter_client.provider, filter_client.model))
+            writer_src = source_name(writer.provider, writer.model)
+            wrote = sorted({r.get("teacher") for r in read_jsonl(lines_path)})
+            if wrote != [writer_src]:
+                problems.append(f"the lines come from {wrote}, not the writer {writer_src}")
+            rows = build.rows_of(kept, writer_src, source_name(filter_client.provider, filter_client.model))
             if any(r["teacher"].startswith("mock:") for r in rows) and not args.mock:
                 problems.append("rows come from the mock provider")
             problems += build.avoid_problems(rows, [train, held], values)
@@ -378,7 +390,8 @@ def _main(argv, make_clients) -> int:
                 write_json(os.path.join(run, "build_refused.json"), report)
                 log(f"build: refused: {problems + ov['leaks']}")
                 return 1
-            run_report = build.run_report_text(rows, settings, fsettings, values, dupes, args.mock, args.title)
+            run_report = build.run_report_text(rows, settings, fsettings, values, dupes, args.mock, args.title,
+                                               drafters=build.bank_drafters([train, held]))
             build.write_dataset(run, rows, run_report, report)
             if args.check_cmd:
                 cmd = [part.replace("{run}", run) for part in shlex.split(args.check_cmd)]

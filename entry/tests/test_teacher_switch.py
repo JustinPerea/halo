@@ -25,6 +25,7 @@ from providers.client import load_config  # noqa: E402
 SETTINGS = read_json(SETTINGS_PATH)
 TEACHER = "reflection/Beam-1.0"  # Baseten, the host on record (chosen Dec 6)
 NEBIUS_TEACHER = "reflection/beam"  # the same model as Nebius names it
+WRITER = "zai-org/GLM-5.3"  # Baseten, the writer of the lines (chosen Dec 7)
 FILTER = SETTINGS["filter"]["model"]
 
 
@@ -35,6 +36,26 @@ class SwitchTests(unittest.TestCase):
                          ("baseten", TEACHER, "baseten"))
         self.assertEqual(s["teacher"]["lines_temperature"], SETTINGS["teacher"]["lines_temperature"])
         self.assertNotIn("provider", SETTINGS["teacher"])  # the file's settings are not changed in place
+
+    def test_writer_is_glm_on_baseten_and_banks_stay_with_beam(self):
+        s = resolve_teacher(SETTINGS)
+        self.assertEqual((s["teacher"]["lines_provider"], s["teacher"]["lines_model"], s["teacher"]["lines_use"]),
+                         ("baseten", WRITER, "baseten_glm"))
+        s = resolve_teacher(SETTINGS, "nebius")  # --teacher moves the banks only
+        self.assertEqual((s["teacher"]["model"], s["teacher"]["lines_model"]), (NEBIUS_TEACHER, WRITER))
+        s = resolve_teacher(SETTINGS, None, "baseten")  # --writer moves the lines only
+        self.assertEqual((s["teacher"]["model"], s["teacher"]["lines_model"]), (TEACHER, TEACHER))
+        no_lines_use = copy.deepcopy(SETTINGS)
+        del no_lines_use["teacher"]["lines_use"]  # without lines_use the bank's host writes the lines
+        self.assertEqual(resolve_teacher(no_lines_use)["teacher"]["lines_model"], TEACHER)
+
+    def test_a_writer_equal_to_the_filter_or_unknown_is_refused(self):
+        with self.assertRaisesRegex(ValueError, "unknown teacher host"):
+            resolve_teacher(SETTINGS, None, "openai")
+        bad = copy.deepcopy(SETTINGS)
+        bad["teacher"]["hosts"]["baseten_glm"]["model"] = FILTER
+        with self.assertRaisesRegex(ValueError, "filter's model"):
+            resolve_teacher(bad)
 
     def test_nebius_host(self):
         s = resolve_teacher(SETTINGS, "nebius")
@@ -97,7 +118,8 @@ class ModelCapTests(unittest.TestCase):
 
 
 class NebiusTeacherPipelineTests(unittest.TestCase):
-    """The mock pipeline with --teacher nebius: both clients are Nebius clients aimed at the local mock server."""
+    """The mock pipeline with --teacher nebius --writer nebius: the clients are Nebius clients aimed at the local mock
+    server."""
 
     @classmethod
     def setUpClass(cls):
@@ -125,13 +147,13 @@ class NebiusTeacherPipelineTests(unittest.TestCase):
                     f = Client(settings["filter"]["provider"], settings["filter"]["model"], ledger, args.state,
                                allow_paid=args.allow_paid, base_url=srv.url, config=cfg, backoff_seconds=0)
                     cls.made += [t, f]
-                    yield t, f
+                    yield t, t, f
             finally:
                 ledger.close()
 
         err = io.StringIO()
         with mock.patch.dict(os.environ, {"HALO_NEBIUS_API_KEY": "not-a-key"}), redirect_stderr(err):
-            cls.rc = run.main(["--out", cls.run_dir, "--teacher", "nebius", "--allow-paid", "--ledger", cls.ledger,
+            cls.rc = run.main(["--out", cls.run_dir, "--teacher", "nebius", "--writer", "nebius", "--allow-paid", "--ledger", cls.ledger,
                                "--state", cls.state, "--per-cell", "1", "--pairs", "3", "--items-max-scan", "20000",
                                "--avoid-names", cls.avoid],
                               make_clients=nebius_clients)
@@ -143,7 +165,7 @@ class NebiusTeacherPipelineTests(unittest.TestCase):
 
     def test_runs_with_the_nebius_teacher(self):
         self.assertEqual(self.rc, 0, self.log[-2000:])
-        self.assertIn("teacher: Nebius Token Factory: " + NEBIUS_TEACHER, self.log)
+        self.assertIn(f"teacher (banks): Nebius Token Factory: {NEBIUS_TEACHER}; writer (lines): Nebius Token Factory: {NEBIUS_TEACHER}", self.log)
         t, f = self.made
         self.assertEqual((t.provider, t.model, t.model_cap), ("nebius", NEBIUS_TEACHER, 30))
         self.assertEqual((f.provider, f.model, f.model_cap), ("nebius", FILTER, None))

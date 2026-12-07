@@ -106,12 +106,35 @@ def batches_of(items: list, n: int) -> list:
     return groups
 
 
+def note_guide(item: dict, prompts: dict) -> str:
+    """The writer's strength guide for one note (prompts.json strength_guide, when it has "per_note": true): one
+    sentence for each strength word the note shows, in the note's order, so a note sees only its own words. Empty
+    when the guide is absent or not per note, and for a note that states no feeling. Writer instructions only: the
+    training row's prompt is the note alone."""
+    g = prompts.get("strength_guide") or {}
+    if not g.get("per_note"):
+        return ""
+    words = []
+    for _feeling, word, *_ in item.get("noted") or []:
+        if word in g["words"] and word not in words:
+            words.append(word)
+    if not words:
+        return ""
+    return g["intro"] + "\n" + "\n".join(f"{w}: {g['words'][w]}" for w in words)
+
+
+def writer_note(item: dict, prompts: dict) -> str:
+    """What the writer is shown for one item: the note, then its strength guide if any."""
+    note, guide = item["messages"][1]["content"], note_guide(item, prompts)
+    return note + ("\n\n" + guide if guide else "")
+
+
 def batch_messages(batch: list, prompts: dict, settings: dict) -> list:
     k = settings["lines"]["k"]
     wb = prompts["write_batch"]
     system = (fill(prompts["write_system"], k=k, max_words=settings["lines"]["max_words"], definitions=definitions())
               + "\n\n" + fill(wb["format"], n=len(batch), k=k))
-    user = wb["separator"].join(fill(wb["item"], item_id=it["item_id"], note=it["messages"][1]["content"])
+    user = wb["separator"].join(fill(wb["item"], item_id=it["item_id"], note=writer_note(it, prompts))
                                 for it in batch)
     return [{"role": "system", "content": system}, {"role": "user", "content": user}]
 
@@ -141,7 +164,7 @@ def parse_batch(text: str, ids: list, k: int) -> tuple:
 def teacher_messages(item: dict, prompts: dict, settings: dict) -> list:
     system = fill(prompts["write_system"], k=settings["lines"]["k"], max_words=settings["lines"]["max_words"],
                   definitions=definitions())
-    return [{"role": "system", "content": system}, {"role": "user", "content": item["messages"][1]["content"]}]
+    return [{"role": "system", "content": system}, {"role": "user", "content": writer_note(item, prompts)}]
 
 
 def parse_candidates(text: str, k: int) -> list:
@@ -154,10 +177,15 @@ def parse_candidates(text: str, k: int) -> list:
 
 def write_lines(items: list, client, prompts: dict, settings: dict, out_path: str, workers: int = 1,
                 log=print) -> dict:
-    """Ask the teacher for each item not yet in out_path. Returns counts."""
-    done = {r["item_id"] for r in read_jsonl(out_path)}
-    todo = [it for it in items if it["item_id"] not in done]
+    """Ask the writer (client) for each item not yet in out_path. Returns counts. Refuses to add to a file that
+    another model began, so one run's lines come from one writer."""
+    existing = read_jsonl(out_path)
     source = source_name(client.provider, client.model)
+    others = sorted({r.get("teacher") for r in existing} - {source})
+    if others:
+        raise ValueError(f"{out_path} holds lines from {others}, not {source}; start the lines in a new file")
+    done = {r["item_id"] for r in existing}
+    todo = [it for it in items if it["item_id"] not in done]
     k = settings["lines"]["k"]
     n = max(1, int(settings["lines"].get("items_per_request", 1)))
     per_item = settings["lines"]["max_tokens"]

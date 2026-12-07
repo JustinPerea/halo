@@ -33,7 +33,7 @@
           },
           "request_fields_source": "https://docs.baseten.co/inference/model-apis/reasoning (read 2026-12-05): GLM 5.3 reasons by default and takes reasoning_effort none, low, high (default) or max; none runs at low. Checked 2026-12-05 with one call (implementation-notes.md, 2026-12-05, the teacher trial).",
           "request_fields_read": "2026-12-05",
-          "use": "the teacher trial only"
+          "use": "the writer of the candidate lines (settings.json teacher.lines_use), since 2026-12-07; before that the teacher trial"
         },
         "moonshotai/Kimi-K3.1-Pro": {
           "input_per_m": 2.0,

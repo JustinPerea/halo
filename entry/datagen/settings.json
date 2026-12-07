@@ -1,11 +1,13 @@
 {
   "about": "Settings of the data pipeline. Sizes and thresholds are our own choices.",
   "teacher": {
-    "about": "Where the teacher runs. `use` names one of `hosts`; run.py --teacher overrides it for one run. The teacher is Reflection Beam 1.0 (Apache-2.0, weights reflection/Beam-1.0-501B-A23B): chosen on Dec 6 by a blind comparison of five open models' lines. Baseten is the host on record; Nebius serves the same model behind this switch, as reflection/beam (implementation-notes.md, 2026-12-04 and 2026-12-06). The teacher must not be the filter's model.",
+    "about": "Where the teacher runs. `use` names the host of `hosts` that drafts the banks, `lines_use` the host that writes the candidate lines (the writer); run.py --teacher and --writer override them for one run. The bank drafter is Reflection Beam 1.0 (Apache-2.0, weights reflection/Beam-1.0-501B-A23B): chosen on Dec 6 by a blind comparison of five open models' lines; data-3's banks were drafted by it. Nebius serves the same model behind the nebius host, as reflection/beam. The writer is GLM-5.3 on Baseten (zai-org/GLM-5.3): on Dec 7 Beam's lines on note v2 mostly read as no feeling to the filter, a trial of three writers on the same 50 notes left GLM-5.3 the fewest, and it was chosen. Nebius does not serve GLM-5.3. Neither model may be the filter's model (implementation-notes.md, 2026-12-04, 2026-12-06 and 2026-12-07).",
     "use": "baseten",
+    "lines_use": "baseten_glm",
     "hosts": {
       "baseten": {"provider": "baseten", "model": "reflection/Beam-1.0"},
-      "nebius": {"provider": "nebius", "model": "reflection/beam"}
+      "nebius": {"provider": "nebius", "model": "reflection/beam"},
+      "baseten_glm": {"provider": "baseten", "model": "zai-org/GLM-5.3"}
     },
     "draft_temperature": 0.8,
     "lines_temperature": 0.9

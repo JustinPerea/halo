@@ -148,16 +148,21 @@ def source_name(provider: str, model: str) -> str:
     return f"{SERVICES.get(provider, provider)}: {model}"
 
 
-def resolve_teacher(settings: dict, use: str | None = None) -> dict:
-    """settings with teacher.provider and teacher.model set from teacher.hosts[use] (default teacher.use).
-    Refuses an unknown host and a teacher that is the filter's model, so the teacher and the filter stay apart."""
+def resolve_teacher(settings: dict, use: str | None = None, lines_use: str | None = None) -> dict:
+    """settings with teacher.provider and teacher.model set from teacher.hosts[use] (default teacher.use): the model
+    that drafts the banks; and teacher.lines_provider and teacher.lines_model from teacher.hosts[lines_use] (default
+    teacher.lines_use, else the bank's host): the model that writes the candidate lines, the writer.
+    Refuses an unknown host and a model that is the filter's, so neither model is the filter."""
     t = settings["teacher"]
     use = use or t["use"]
-    if use not in t["hosts"]:
-        raise ValueError(f"unknown teacher host {use!r}; settings.json teacher.hosts has {sorted(t['hosts'])}")
-    host = t["hosts"][use]
-    if host["model"] == settings["filter"]["model"]:
-        raise ValueError(f"the teacher {host['model']} is the filter's model; keep the two apart")
+    lines_use = lines_use or t.get("lines_use") or use
+    for name in (use, lines_use):
+        if name not in t["hosts"]:
+            raise ValueError(f"unknown teacher host {name!r}; settings.json teacher.hosts has {sorted(t['hosts'])}")
+        if t["hosts"][name]["model"] == settings["filter"]["model"]:
+            raise ValueError(f"the teacher {t['hosts'][name]['model']} is the filter's model; keep the two apart")
+    host, writer = t["hosts"][use], t["hosts"][lines_use]
     out = dict(settings)
-    out["teacher"] = {**t, "use": use, "provider": host["provider"], "model": host["model"]}
+    out["teacher"] = {**t, "use": use, "provider": host["provider"], "model": host["model"],
+                      "lines_use": lines_use, "lines_provider": writer["provider"], "lines_model": writer["model"]}
     return out
