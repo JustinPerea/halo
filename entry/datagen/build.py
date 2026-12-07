@@ -193,11 +193,19 @@ about), `filter_verdict`, `filter_reason` (a code; the filter model's own words 
 
 
 def punctuation_rows(rows: list) -> list:
-    """Problems for rows whose spoken line fails the enforced speech check (datagen/speech.py): no dash and no
-    semicolon reaches a row, whatever the filter settings say."""
+    """Problems for rows whose spoken line fails the enforced speech check (datagen/speech.py): no dash, no
+    semicolon and no ellipsis reaches a row, whatever the filter settings say."""
     from .speech import punctuation_problems
     bad = [r["item_id"] for r in rows if punctuation_problems(r["messages"][-1]["content"])]
-    return [f"{len(bad)} rows hold a dash or a semicolon (first {bad[:3]})"] if bad else []
+    return [f"{len(bad)} rows hold a dash, a semicolon or an ellipsis (first {bad[:3]})"] if bad else []
+
+
+def stated_feeling_rows(rows: list, nouns: dict) -> list:
+    """Problems for rows whose spoken line names a feeling its note states, in any form (datagen/speech.py
+    stated_feeling_words), whatever the filter settings say."""
+    from .speech import stated_feeling_words
+    bad = [r["item_id"] for r in rows if stated_feeling_words(r["messages"][-1]["content"], r, nouns)]
+    return [f"{len(bad)} rows name a feeling their note states (first {bad[:3]})"] if bad else []
 
 
 def addressee_rows(rows: list) -> list:

@@ -366,7 +366,9 @@ def _main(argv, make_clients) -> int:
         if "build" in steps:
             held = validate(read_json(os.path.join(run, "banks", "heldout.json")), values)
             problems = build.check_provenance(train, args.mock) + build.check_provenance(held, args.mock)
-            decisions = read_jsonl(dec_path)
+            decisions, rechecked = filt.recheck(read_jsonl(dec_path), items, fsettings, values)
+            if rechecked:
+                log(f"build: candidates that pass the plain checks no longer, by check: {rechecked}")
             kept = filt.select(items, decisions, fsettings)
             rates = filt.keep_rates(items, decisions, kept)
             kept, dupes = build.dedupe(kept)
@@ -382,7 +384,8 @@ def _main(argv, make_clients) -> int:
             problems += build.avoid_problems(rows, [train, held], values)
             problems += build.punctuation_rows(rows)
             problems += build.addressee_rows(rows)
-            report = {"keep_rates": rates, "dropped_as_duplicates": dupes, "overlap": ov,
+            problems += build.stated_feeling_rows(rows, fsettings["feeling_nouns"])
+            report = {"rechecked": rechecked, "keep_rates": rates, "dropped_as_duplicates": dupes, "overlap": ov,
                       "provenance_problems": problems, "rows": len(rows),
                       "full_name_openers": {
                           "candidates": full_name_openers(items, decisions),

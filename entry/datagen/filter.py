@@ -21,7 +21,7 @@ from feeling_notes.avoid import hit as avoid_hit
 from feeling_notes.feelings import FEELINGS
 from feeling_notes.rng import Draws
 from feeling_notes.words import BAND_ORDER, band_index
-from .speech import addresses_other, note_people, note_without_ask, punctuation_problems
+from .speech import addresses_other, note_people, note_without_ask, punctuation_problems, stated_feeling_words
 
 def plain_problems(line: str, item: dict, settings: dict, values: dict) -> list:
     """Names of the plain checks a candidate line fails (empty when it passes all)."""
@@ -50,13 +50,30 @@ def plain_problems(line: str, item: dict, settings: dict, values: dict) -> list:
         if re.search(r"(?<![a-z])" + re.escape(w) + r"s?(?![a-z])", low):
             out.append("banned_word")
             break
-    if p["no_feeling_noun_for_a_stated_feeling"]:
-        stated = [row[0] for row in item.get("noted", [])]
-        for f in stated:
-            if any(re.search(r"(?<![a-z])" + re.escape(n) + r"(?![a-z])", low) for n in settings["feeling_nouns"][f]):
-                out.append("names_a_stated_feeling")
-                break
+    if p["no_feeling_noun_for_a_stated_feeling"] and stated_feeling_words(line, item, settings["feeling_nouns"]):
+        out.append("names_a_stated_feeling")
     return out
+
+
+def recheck(decisions: list, items: list, settings: dict, values: dict) -> tuple:
+    """The decisions with the plain checks applied again as they stand now, so a check added after the filter ran
+    holds without reading a line again. A candidate that passed the plain checks then and fails one now no longer
+    passes (its reads are kept, and plain names the new failures); select then takes the item's next passing
+    candidate. A candidate that failed then and passes now was never read, so it stays out. Returns the new
+    decisions and counts per newly failed check."""
+    by_id = {it["item_id"]: it for it in items}
+    out, counts = [], {}
+    for d in decisions:
+        if d["plain"]:
+            out.append(d)
+            continue
+        probs = plain_problems(d["line"], by_id[d["item_id"]], settings, values)
+        if probs:
+            d = dict(d, plain=probs, passes=False, rechecked=True)
+            for p_ in probs:
+                counts[p_] = counts.get(p_, 0) + 1
+        out.append(d)
+    return out, counts
 
 
 def target(item: dict) -> tuple:

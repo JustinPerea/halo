@@ -26,6 +26,12 @@ class Punctuation(unittest.TestCase):
         self.assertEqual(speech.punctuation_problems("I tried; it broke."), ["semicolon"])
         self.assertEqual(speech.punctuation_problems("Look — I tried; it broke."), ["dash", "semicolon"])
 
+    def test_an_ellipsis_fails(self):
+        # msg_f88bd8d801bf: 15 rows of data-3 held one, though the writer prompt forbids it.
+        for line in ("Well... I tried.", "Well. . . I tried.", "Well\u2026 I tried.", "...and then it broke."):
+            self.assertEqual(speech.punctuation_problems(line), ["ellipsis"], line)
+        self.assertEqual(speech.punctuation_problems("I tried. It broke."), [])
+
     def test_a_hyphen_inside_a_word_passes(self):
         self.assertEqual(speech.punctuation_problems("It's a well-known half-hour drive."), [])
         self.assertEqual(speech.punctuation_problems("Can you take the late shift?"), [])
@@ -89,7 +95,73 @@ class FilterAndBuild(unittest.TestCase):
         good = {"item_id": "a", "messages": [{}, {}, {"content": "I'll take it."}]}
         bad = {"item_id": "b", "messages": [{}, {}, {"content": "I'll take it — fine."}]}
         self.assertEqual(build.punctuation_rows([good]), [])
-        self.assertEqual(build.punctuation_rows([good, bad]), ["1 rows hold a dash or a semicolon (first ['b'])"])
+        self.assertEqual(build.punctuation_rows([good, bad]), ["1 rows hold a dash, a semicolon or an ellipsis (first ['b'])"])
+
+
+class StatedFeeling(unittest.TestCase):
+    """msg_f88bd8d801bf: 14 rows of data-3 used a word for a feeling their note states (pressure 8, shame forms 6)."""
+    ITEM = {"item_id": "x", "listener": "Ida Moss", "noted": [["stress", "strong", "Ida Moss"], ["shame", "mild", None]],
+            "messages": [{}, {"content": "Feel\nstrong pressure aimed at Ida Moss\nmild shame aimed at no one in particular"
+                                         "\n\nSay exactly one line out loud to Ida Moss."}]}
+
+    def nouns(self):
+        return read_json(FILTER_PATH)["feeling_nouns"]
+
+    def test_each_miss_in_data_3_is_caught(self):
+        for line, word in (("There's some pressure on us to keep pace.", "pressure"),
+                           ("Now the pressure's on me to sand it out.", "pressure"),
+                           ("I feel pressured to match it again.", "pressured"),
+                           ("That shames me more than the stain does.", "shames"),
+                           ("It shames me that a wrong bottle reached a customer.", "shames"),
+                           ("I was shamed in front of everyone.", "shamed"),
+                           ("I'm ashamed of the stain.", "ashamed")):
+            self.assertEqual(speech.stated_feeling_words(line, self.ITEM, self.nouns()), [word], line)
+
+    def test_other_words_pass(self):
+        for line in ("Press the dough flat.", "It was a sham sale.", "Pass me the pressing iron."):
+            self.assertEqual(speech.stated_feeling_words(line, self.ITEM, self.nouns()), [], line)
+        # A feeling the note does not state is not checked.
+        self.assertEqual(speech.stated_feeling_words("I'm proud of it.", self.ITEM, self.nouns()), [])
+
+    def test_the_phrase_word_comes_from_the_note(self):
+        self.assertEqual(speech.note_feel_heads(self.ITEM), ["pressure", "shame"])
+        joy = {"noted": [["happiness", "mild", None]],
+               "messages": [{}, {"content": "Feel\nmild sense of joy aimed at no one in particular"}]}
+        self.assertEqual(speech.note_feel_heads(joy), ["joy"])
+        self.assertEqual(speech.note_feel_heads({"noted": [], "messages": [{}, {"content": "Feel\nThe speaker feels "
+                                                                                          "nothing in particular."}]}), [])
+
+    def test_the_filter_and_the_build_refuse_it(self):
+        settings = read_json(FILTER_PATH)
+        self.assertIn("names_a_stated_feeling",
+                      flt.plain_problems("The pressure got to me.", self.ITEM, settings, load_values()))
+        row = dict(self.ITEM, messages=self.ITEM["messages"] + [{"content": "It shames me."}])
+        self.assertEqual(build.stated_feeling_rows([row], settings["feeling_nouns"]),
+                         ["1 rows name a feeling their note states (first ['x'])"])
+        row["messages"] = self.ITEM["messages"] + [{"content": "I should have checked the bottle."}]
+        self.assertEqual(build.stated_feeling_rows([row], settings["feeling_nouns"]), [])
+
+
+class Recheck(unittest.TestCase):
+    """A check added after the filter ran: the build applies the plain checks again to the recorded decisions and
+    takes the next passing candidate, with no new read."""
+
+    def test_the_next_candidate_takes_over(self):
+        settings = read_json(FILTER_PATH)
+        item = dict(StatedFeeling.ITEM, item_id="s1")
+        base = {"item_id": "s1", "feeling": "stress", "note_word": "strong", "kind": "single", "filter_word": "strong",
+                "passes": True, "plain": []}
+        decisions = [dict(base, candidate=0, line="Well... the pressure is on."),
+                     dict(base, candidate=1, line="The cart is late again and I cannot keep up."),
+                     dict(base, candidate=2, line="x", plain=["too_long"], passes=False, filter_word=None)]
+        out, counts = flt.recheck(decisions, [item], settings, load_values())
+        self.assertEqual(counts, {"ellipsis": 1, "names_a_stated_feeling": 1})
+        self.assertFalse(out[0]["passes"])
+        self.assertTrue(out[0]["rechecked"])
+        self.assertEqual(out[0]["filter_word"], "strong")
+        self.assertEqual(out[2], decisions[2])
+        kept = flt.select([item], out, dict(settings, keep_per_item=1))
+        self.assertEqual([k[1] for k in kept], ["The cart is late again and I cannot keep up."])
 
 
 class Addressee(unittest.TestCase):
