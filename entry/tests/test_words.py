@@ -5,11 +5,11 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from feeling_notes import load_values  # noqa: E402
+from feeling_notes import load_values, v1_values  # noqa: E402
 from feeling_notes.feelings import FEELINGS, FeelingState, Person  # noqa: E402
 from feeling_notes.words import BAND_ORDER, EDGE_TOLERANCE, band_index, in_note, strength, word  # noqa: E402
 
-V = load_values()
+V = v1_values(load_values())  # these tests pin the v1 note (values.json "note" switches on v2)
 
 
 def person(home=None):

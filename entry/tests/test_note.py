@@ -8,7 +8,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from fixture_bank import ENTRY, make_bank  # noqa: E402
 
-from feeling_notes import load_values  # noqa: E402
+from feeling_notes import load_values, v1_values  # noqa: E402
 from feeling_notes.bank import load_bank  # noqa: E402
 from feeling_notes.feelings import FEELINGS, Event, Rating  # noqa: E402
 from feeling_notes.words import BAND_ORDER  # noqa: E402
@@ -17,7 +17,7 @@ from feeling_notes.rng import Draws  # noqa: E402
 from feeling_notes.scenes import noted, pair_from_seed, scene_from_seed  # noqa: E402
 from test_scenes import hand_scene  # noqa: E402
 
-V = load_values()
+V = v1_values(load_values())  # these tests pin the v1 note (values.json "note" switches on v2)
 BANK = make_bank("north", "pilot")
 HEADS = list(BANK["headings"].values())
 PILOT = os.path.join(os.path.dirname(ENTRY), "pilot", "bank_pilot.json")

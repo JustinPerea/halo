@@ -14,6 +14,11 @@ Steps (each skips what its output file already holds, so a stopped run starts ag
 Estimate the wall-clock time of bank, lines and filter at given limits (no call is made):
   python datagen/run.py --estimate [--lines 15000] [--rpm 15,120] [--tpm 100000,500000] [--items-per-request 1,5]
 
+A live run needs --avoid-names: a file of words no bank, line or dataset row may use (feeling_notes/avoid.py),
+made outside the entry. Banks are drafted and repaired against it, the filter drops a line that uses one, and the
+build refuses rows or banks that do. --check-cmd runs one more check after the build ({run} is the run folder)
+and refuses the dataset when it fails.
+
 --mock runs a local stand-in server for both models; its output is marked and the build says so. A live run
 reads its keys from HALO_<PARTNER>_API_KEY (start it through with-key) and needs --allow-paid. Every call
 goes through the budget guard and into the ledger. --teacher picks the teacher's host from settings.json
@@ -25,11 +30,14 @@ import argparse
 import contextlib
 import math
 import os
+import shlex
+import subprocess
 import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+from feeling_notes import avoid  # noqa: E402
 from datagen import build, filter as filt, lines  # noqa: E402
 from datagen.common import (FILTER_PATH, PROMPTS_PATH, SETTINGS_PATH, read_json, read_jsonl,  # noqa: E402
                             resolve_teacher, source_name, write_json, write_jsonl)
@@ -238,12 +246,18 @@ def _main(argv, make_clients) -> int:
     ap.add_argument("--items-max-scan", type=int, help="seeds scanned for cells (default: settings.json)")
     ap.add_argument("--eval-items", help="the eval's items file, to check prompts against")
     ap.add_argument("--title", default="Feeling strength in character lines")
+    ap.add_argument("--avoid-names", help="avoid file (feeling_notes/avoid.py): words no bank, line or row may use; "
+                                          "a live run needs it")
+    ap.add_argument("--check-cmd", help="command run after a build, {run} filled with the run folder; a non-zero "
+                                        "exit refuses the dataset")
     args = ap.parse_args(argv)
     if args.mock:
         args.ledger = args.ledger or os.path.join(args.out, "ledger.md")
         args.state = args.state or os.path.join(args.out, "state")
     elif not (args.ledger and args.state):
         ap.error("a live run needs --ledger and --state")
+    elif not args.avoid_names:
+        ap.error("a live run needs --avoid-names (made outside the entry; see feeling_notes/avoid.py)")
     steps = [s for s in args.steps.split(",") if s]
     bad = [s for s in steps if s not in STEPS]
     if bad:
@@ -257,6 +271,9 @@ def _main(argv, make_clients) -> int:
     log(f"teacher: {source_name(settings['teacher']['provider'], settings['teacher']['model'])}"
         + (" (not called: --mock)" if args.mock else ""))
     values = load_values()
+    if args.avoid_names:
+        values["avoid_patterns"] = avoid.load(args.avoid_names)
+        log(f"avoid file: {len(values['avoid_patterns'])} patterns")
     run = args.out
     items_path, lines_path = os.path.join(run, "items.jsonl"), os.path.join(run, "lines.jsonl")
     dec_path = os.path.join(run, "decisions.jsonl")
@@ -293,6 +310,7 @@ def _main(argv, make_clients) -> int:
             rows = build.rows_of(kept, teacher_src, source_name(filter_client.provider, filter_client.model))
             if any(r["teacher"].startswith("mock:") for r in rows) and not args.mock:
                 problems.append("rows come from the mock provider")
+            problems += build.avoid_problems(rows, [train, held], values)
             report = {"keep_rates": rates, "dropped_as_duplicates": dupes, "overlap": ov,
                       "provenance_problems": problems, "rows": len(rows),
                       "full_name_openers": {
@@ -305,6 +323,18 @@ def _main(argv, make_clients) -> int:
                 return 1
             run_report = build.run_report_text(rows, settings, fsettings, values, dupes, args.mock, args.title)
             build.write_dataset(run, rows, run_report, report)
+            if args.check_cmd:
+                cmd = [part.replace("{run}", run) for part in shlex.split(args.check_cmd)]
+                done = subprocess.run(cmd, capture_output=True, text=True)
+                if done.returncode != 0:
+                    refused = os.path.join(run, f"dataset.refused-{time.strftime('%Y%m%d-%H%M%S')}")
+                    os.replace(os.path.join(run, "dataset"), refused)
+                    write_json(os.path.join(run, "build_refused.json"),
+                               dict(report, check_cmd=args.check_cmd, check_exit=done.returncode,
+                                    check_output=done.stdout[-4000:] + done.stderr[-2000:]))
+                    log(f"build: refused by --check-cmd (exit {done.returncode}); dataset moved to {refused}")
+                    return 1
+                log("build: --check-cmd passed")
             log(f"build: {len(rows)} rows ({dupes} duplicates dropped); keep rates in build_report.json")
             fn = report["full_name_openers"]
             log(f"build: lines opening with the listener's full name: {fn['candidates']['share']:.1%} of "

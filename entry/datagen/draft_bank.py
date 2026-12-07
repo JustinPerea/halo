@@ -28,7 +28,7 @@ import json
 import time
 
 from .common import fill, json_from_reply, source_name
-from feeling_notes import load_values
+from feeling_notes import load_values, v1_values
 from feeling_notes.bank import ABOUT, HEADINGS, RATING_KEYS, _content_texts, validate
 from feeling_notes.feelings import FEELINGS
 from feeling_notes.overlap import NEAR, bank_overlap, char_grams, jaccard
@@ -48,15 +48,18 @@ class DraftFailed(RuntimeError):
 
 
 def coverage_counts(namespace: str, bank: dict, values: dict, n: int) -> tuple:
-    """({cell: scenes whose strongest noted feeling and band is the cell}, {feeling: scenes that note it}) over the
-    first n seeds of the namespace."""
+    """({cell: scenes whose strongest noted feeling and band is the cell}, {feeling: scenes where the rules put it
+    at slight or above}) over the first n seeds of the namespace. The shares count what the rules produce, as the
+    v1 note listed it (up to max_in_note feelings), not what a v2 note shows: the check asks whether the bank's
+    events can raise each feeling. The strongest feeling, and so the cell, is the same either way."""
     lo, hi = namespace_range(namespace, values)
     if lo + n > hi:
         raise ValueError(f"{n} seeds do not fit in namespace {namespace!r}")
     cells = {c: 0 for c in all_cells()}
     per_feeling = {f: 0 for f in FEELINGS}
+    rules = v1_values(values)
     for seed in range(lo, lo + n):
-        rows = noted(scene_from_seed(seed, namespace, bank, values), values)
+        rows = noted(scene_from_seed(seed, namespace, bank, rules), rules)
         cells[(rows[0][0], rows[0][1]) if rows else NONE_CELL] += 1
         for f in {r[0] for r in rows}:
             per_feeling[f] += 1

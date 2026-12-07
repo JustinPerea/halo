@@ -9,10 +9,10 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from fixture_bank import ENTRY, make_bank  # noqa: E402
 
-from feeling_notes import load_values  # noqa: E402
+from feeling_notes import load_values, v1_values  # noqa: E402
 from feeling_notes.bank import disjoint, load_bank, rating_of, texts, validate  # noqa: E402
 
-V = load_values()
+V = v1_values(load_values())  # these tests pin the v1 note (values.json "note" switches on v2)
 PILOT = os.path.join(os.path.dirname(ENTRY), "pilot", "bank_pilot.json")
 
 

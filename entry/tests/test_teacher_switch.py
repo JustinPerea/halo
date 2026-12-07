@@ -105,6 +105,9 @@ class NebiusTeacherPipelineTests(unittest.TestCase):
         cls.run_dir = os.path.join(cls.tmp.name, "run")
         cls.state = os.path.join(cls.tmp.name, "state")
         cls.ledger = os.path.join(cls.tmp.name, "ledger.md")
+        cls.avoid = os.path.join(cls.tmp.name, "avoid.json")  # a live run needs one; this word appears nowhere
+        with open(cls.avoid, "w") as fh:
+            json.dump({"about": "test", "patterns": [r"(?i:\bzzqxv\b)"]}, fh)
         cls.made = []
         cfg = load_config()
         cfg["providers"]["nebius"]["requests_per_minute"] = 0  # no pacing against a local server
@@ -129,7 +132,8 @@ class NebiusTeacherPipelineTests(unittest.TestCase):
         err = io.StringIO()
         with mock.patch.dict(os.environ, {"HALO_NEBIUS_API_KEY": "not-a-key"}), redirect_stderr(err):
             cls.rc = run.main(["--out", cls.run_dir, "--teacher", "nebius", "--allow-paid", "--ledger", cls.ledger,
-                               "--state", cls.state, "--per-cell", "1", "--pairs", "3", "--items-max-scan", "20000"],
+                               "--state", cls.state, "--per-cell", "1", "--pairs", "3", "--items-max-scan", "20000",
+                               "--avoid-names", cls.avoid],
                               make_clients=nebius_clients)
         cls.log = err.getvalue()
 

@@ -99,7 +99,9 @@ class MockModel:
             for i in range(n):
                 about = ("self", "other", "nobody")[i % 3]
                 rng = w.rng
-                good = rng.random() < 0.35
+                # Every other kind the person causes is a good one, so pride (good and their doing) is always
+                # possible; a coin for those alone left some mock banks with no strong pride, by the request's hash.
+                good = (i // 3) % 2 == 0 if about == "self" else rng.random() < 0.35
                 # Ratings a competent teacher would give: an event the person caused is mostly their doing, and a
                 # bad one they caused usually harms someone, so every feeling can come out at every strength and
                 # the mock passes the coverage check (draft_bank.py) like a real bank must.

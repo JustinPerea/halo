@@ -121,8 +121,11 @@ class MakeItemsTests(unittest.TestCase):
         self.assertTrue(any(len(it["noted"]) > 1 for it in b))
         self.assertTrue(all(len(it["noted"]) <= 1 for it in c))
 
-        def feeling_rows(item):  # the fifth block of the note is its feelings section: a heading, then rows
-            return item["messages"][1]["content"].split("\n\n")[4].split("\n")[1:]
+        feel_heading = json.load(open(self.bank))["headings"]["feel"]
+
+        def feeling_rows(item):  # the note's feelings section: its heading, then one row per feeling
+            block = next(b for b in item["messages"][1]["content"].split("\n\n") if b.startswith(feel_heading + "\n"))
+            return block.split("\n")[1:]
 
         for short, full in zip(c, b):
             self.assertEqual(len(feeling_rows(full)), max(1, len(full["noted"])))
@@ -189,8 +192,8 @@ class MakeItemsTests(unittest.TestCase):
         bank = load_bank(self.bank, values)
         scene = scene_from_seed(9000000, "pilot", bank, values)
         make_items.item_line(scene, bank, values, [None, "none"])  # fine as built
-        # Slip a banned word in after validation: the writer must still refuse the line.
-        scene.topic["stance"][:] = ["a level of trust"]
+        # Slip a banned word in after validation: the writer must still refuse the line. Every note shows a care.
+        scene.speaker["cares"][:] = ["a level of trust"]
         with self.assertRaises(ValueError) as cm:
             make_items.item_line(scene, bank, values, [None, "none"])
         self.assertIn("level", str(cm.exception))

@@ -45,4 +45,15 @@ def in_note(states: dict, person, values: dict) -> list:
         if w != "none":
             rows.append((-round(s, 9), f, w, st.target))
     rows.sort(key=lambda r: (r[0], r[1]))
+    note = values.get("note")
+    if note:
+        # Note v2 (values.json "note"): the main feeling and at most one more, shown only if its word is weaker
+        # than the main one's. A feeling at the main one's word is left out of the note, not out of the rules.
+        out = rows[:1]
+        for r in rows[1:]:
+            if len(out) >= note["max_feelings"]:
+                break
+            if not note["second_weaker_only"] or BAND_ORDER.index(r[2]) < BAND_ORDER.index(out[0][2]):
+                out.append(r)
+        return [(f, w, t) for _, f, w, t in out]
     return [(f, w, t) for _, f, w, t in rows[: values["max_in_note"]]]

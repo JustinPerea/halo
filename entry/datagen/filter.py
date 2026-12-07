@@ -17,6 +17,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 from .common import append_jsonl, read_jsonl, source_name
 from eval.judge import build_messages, parse
+from feeling_notes.avoid import hit as avoid_hit
 from feeling_notes.feelings import FEELINGS
 from feeling_notes.rng import Draws
 from feeling_notes.words import BAND_ORDER, band_index
@@ -37,6 +38,8 @@ def plain_problems(line: str, item: dict, settings: dict, values: dict) -> list:
         out.append("stage_direction")
     if p["no_speaker_label"] and re.match(r"^\s*[A-Z][\w'-]*(\s[A-Z][\w'-]*)?\s*:", line):
         out.append("speaker_label")
+    if values.get("avoid_patterns") and avoid_hit(line, values["avoid_patterns"]):
+        out.append("avoided_word")
     low = line.lower()
     for w in values["scene_spread"]["banned_words"]:
         if re.search(r"(?<![a-z])" + re.escape(w) + r"s?(?![a-z])", low):

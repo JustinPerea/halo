@@ -99,7 +99,7 @@ class OverlapTests(unittest.TestCase):
             self.assertNotIn(heading + "\n", text + "\n")
         for word in self.train["band_words"].values():
             self.assertNotIn(word, text)
-        self.assertIn(s.memories[-1], text)
+        self.assertTrue(any(m in text for m in s.memories), text)  # v2 shows the causes' memories, v1 the newest
 
     def test_parts_are_text_not_ids(self):
         p = scene_parts(self.train_scenes[0], self.values)

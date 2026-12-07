@@ -41,8 +41,24 @@ class PromptTests(unittest.TestCase):
         for k in ("system", "user", "retry_reminder", "feeling_names", "answers"):
             self.assertEqual(FS["prompt"][k], jp[k])
 
-    def test_filter_nouns_are_the_judges_list(self):
-        self.assertEqual(sorted(sum(FS["feeling_nouns"].values(), [])), sorted(load_prompt()["feeling_nouns"]))
+    def test_filter_nouns_hold_the_judges_list(self):
+        # The filter's naming check holds every word of the judge's list (fixed by the protocol's prompt sha256)
+        # and the words added on 2026-12-07 (filter_settings.json, feeling_nouns_change).
+        ours = sum(FS["feeling_nouns"].values(), [])
+        self.assertLessEqual(set(load_prompt()["feeling_nouns"]), set(ours))
+        self.assertEqual(len(ours), len(set(ours)))
+
+    def test_naming_check_catches_the_added_words(self):
+        plain_problems = filt.plain_problems
+        vals = {"scene_spread": {"banned_words": []}}
+        cases = [("irritation", "That really angered me, Theo."), ("sadness", "It saddened all of us."),
+                 ("irritation", "The delay frustrates me."), ("happiness", "I'm so glad you came."),
+                 ("shame", "I was embarrassed in front of everyone."), ("stress", "I'm on edge about the van.")]
+        for feeling, line in cases:
+            item = {"noted": [[feeling, "strong", "Theo"]]}
+            self.assertIn("names_a_stated_feeling", plain_problems(line, item, FS, vals), line)
+        self.assertNotIn("names_a_stated_feeling",
+                         plain_problems("I'm so glad you came.", {"noted": [["sadness", "strong", "Theo"]]}, FS, vals))
 
 
 class ReplyTests(unittest.TestCase):

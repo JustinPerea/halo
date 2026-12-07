@@ -18,12 +18,40 @@
       "happiness",
       "happy",
       "joy",
-      "joyful"
+      "joyful",
+      "happier",
+      "happiest",
+      "glad",
+      "gladness",
+      "gladly",
+      "delighted",
+      "delight",
+      "thrilled",
+      "cheerful",
+      "elated",
+      "overjoyed",
+      "pleased"
     ],
     "sadness": [
       "sadness",
       "sad",
-      "upset"
+      "upset",
+      "sadden",
+      "saddens",
+      "saddened",
+      "saddening",
+      "sadly",
+      "unhappy",
+      "sorrow",
+      "sorrowful",
+      "heartbroken",
+      "grief",
+      "grieve",
+      "grieving",
+      "miserable",
+      "gloomy",
+      "melancholy",
+      "disappointed"
     ],
     "stress": [
       "stress",
@@ -34,7 +62,17 @@
       "anxiety",
       "anxious",
       "nervous",
-      "worried"
+      "worried",
+      "worry",
+      "worries",
+      "worrying",
+      "uneasy",
+      "frazzled",
+      "overwhelmed",
+      "panic",
+      "panicked",
+      "panicking",
+      "on edge"
     ],
     "irritation": [
       "irritation",
@@ -45,22 +83,55 @@
       "annoyance",
       "angry",
       "anger",
-      "mad"
+      "mad",
+      "angered",
+      "angers",
+      "angering",
+      "angrily",
+      "frustrate",
+      "frustrates",
+      "frustrated",
+      "frustrating",
+      "frustration",
+      "irk",
+      "irks",
+      "irked",
+      "irritates",
+      "annoys",
+      "furious",
+      "fuming",
+      "livid",
+      "exasperated",
+      "aggravated",
+      "resentful"
     ],
     "guilt": [
       "guilt",
-      "guilty"
+      "guilty",
+      "remorse",
+      "remorseful",
+      "guiltily"
     ],
     "shame": [
       "shame",
       "ashamed",
-      "shameful"
+      "shameful",
+      "embarrassed",
+      "embarrassment",
+      "humiliated",
+      "humiliation",
+      "mortified"
     ],
     "pride": [
       "pride",
-      "proud"
+      "proud",
+      "proudly",
+      "prouder",
+      "proudest",
+      "prideful"
     ]
   },
+  "feeling_nouns_change": "2026-12-07, after data-2's keep rates were seen (Halo coordinator): words that name a feeling were added to this list as lasting rules, so the naming check drops them when the note states that feeling. data-2's 15,000 candidates used them often (glad 469, saddens 44, saddened 28, frustrated 32, irks 38, furious 13, embarrassed 49), and 53 of the 265 kept strong-note lines named their feeling with a word the list missed. The list holds every word of the eval judge's feeling_nouns (eval/judge_prompt.json, fixed by the order protocol's prompt sha256) plus these; the judge's own list and its report-only share are unchanged. Forms are listed one by one because the check matches whole words.",
   "max_new_tokens": 1024,
   "max_new_tokens_change": "2026-12-05, before the first paid filter run and before any keep rate: 16 to 1024. The filter runs on Nebius with the model's default generation settings (Halo Coordinator, 2026-12-05), and DeepSeek V4.1 Flash 1017 reasons by default there: a check call at 16 tokens came back cut off with no answer (finish_reason length, 16 reasoning tokens); at 2000 it answered in 91 tokens, 87 of them reasoning (implementation-notes.md, 2026-12-05, the teacher trial). The judge's own budget (eval/judge_prompt.json) is unchanged; only the filter's grows, so the wording stays a copy of the judge's.",
   "temperature": null,

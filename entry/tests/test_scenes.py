@@ -6,13 +6,13 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from fixture_bank import make_bank  # noqa: E402
 
-from feeling_notes import load_values  # noqa: E402
+from feeling_notes import load_values, v1_values  # noqa: E402
 from feeling_notes.feelings import FEELINGS, Event, Person, Rating, person_from_seed  # noqa: E402
 from feeling_notes.rng import Draws  # noqa: E402
 from feeling_notes.scenes import (Scene, levels, namespace_range, noted, pair_from_seed,  # noqa: E402
                                   scene_from_seed, words)
 
-V = load_values()
+V = v1_values(load_values())  # these tests pin the v1 note (values.json "note" switches on v2)
 BANK = make_bank("north", "pilot")
 SEED = 9000002
 

@@ -161,12 +161,28 @@ def validate(bank: dict, values: dict | None = None) -> dict:
     _string(bank["fixed_prompt"]["system"], "fixed_prompt.system")
     _string(bank["fixed_prompt"]["ask"], "fixed_prompt.ask", ("listener",))
 
+    note = values.get("note")
+    if note and note.get("want_max_words"):
+        for i, t in enumerate(_records(bank, "topics")):
+            for w in t.get("want", []):
+                if isinstance(w, str) and len(w.split()) > note["want_max_words"]:
+                    _fail(f"topics[{i}].want", f"must be at most {note['want_max_words']} words: {w!r}")
     spread = values.get("scene_spread", {})
     banned = spread.get("banned_words", [])
     for s in texts(bank):
         hit = banned_word_in(s, banned)
         if hit:
             _fail("text", f"uses the word {hit!r} that a note must never contain: {s!r}")
+    # Words the run's avoid file names (feeling_notes/avoid.py): people and places the entry may not reuse. Every
+    # string of the bank is checked, ids and keys included: they never reach a note but the bank file ships.
+    avoided = values.get("avoid_patterns")
+    if avoided:
+        from .avoid import hit as avoid_hit
+        for s in all_strings(bank):
+            hit = avoid_hit(s, avoided)
+            if hit:
+                _fail("text", f"uses {hit!r}, a word this bank may not use (as a name or anywhere else); "
+                              f"choose a different word: {s!r}")
     # Only the feeling section may state a feeling, so no content string (a person's lines, a topic, a
     # memory) may carry a feeling word. The template (feel phrases, band words) is exempt.
     stems = spread.get("feeling_stems", [])
@@ -175,6 +191,17 @@ def validate(bank: dict, values: dict | None = None) -> dict:
         if hit:
             _fail("text", f"uses a feeling word (stem {hit!r}); only the feel section may state a feeling: {s!r}")
     return bank
+
+
+def all_strings(obj) -> list:
+    """Every string in a JSON value, keys included, in document order."""
+    if isinstance(obj, str):
+        return [obj]
+    if isinstance(obj, dict):
+        return [s for k, v in obj.items() for s in [k, *all_strings(v)]]
+    if isinstance(obj, list):
+        return [s for v in obj for s in all_strings(v)]
+    return []
 
 
 def banned_word_in(text: str, banned) -> str | None:

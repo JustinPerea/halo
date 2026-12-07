@@ -6,7 +6,7 @@ band words and the sentences all come from the bank.
 from __future__ import annotations
 
 from .rng import Draws
-from .scenes import Scene, noted, target_name
+from .scenes import Scene, causes, noted, target_name
 
 
 def _fill(text: str, scene: Scene) -> str:
@@ -49,10 +49,33 @@ def mind_lines(scene: Scene, spread: dict) -> list:
     return out
 
 
+def cause_lines(scene: Scene, values: dict, rows: list) -> list:
+    """Note v2's mind section: the memory of each shown feeling's cause, newest first (as v1 orders memories, so
+    the order does not tell which feeling is the main one), each sentence once. A note that shows no feeling gets
+    the newest memory, so the speaker still has something on their mind."""
+    why = causes(scene, values)
+    idx = sorted({why[f] for f, _b, _t in rows if why[f] is not None}, reverse=True)
+    out = []
+    for i in idx:
+        if scene.memories[i] not in out:
+            out.append(scene.memories[i])
+    if not rows and scene.memories:
+        out.append(scene.memories[-1])
+    return out
+
+
 def note_text(scene: Scene, bank: dict, values: dict, rows: list | None = None) -> str:
-    """The note: seven headings in the bank's order, each followed by its lines."""
+    """The note: the bank's headings in the bank's order, each followed by its lines.
+
+    v1 (no "note" block in values): all seven headings, every feeling at slight or above, the newest memories.
+    v2 (values "note"): only the headings in note.sections; the main feeling and at most one weaker one, each
+    with the memory of its cause; the request only in a seeded share (note.want_share) of notes."""
     draws = Draws(scene.seed)
     spread = values["scene_spread"]
+    v2 = values.get("note")
+    if v2:
+        rows = noted(scene, values) if rows is None else rows
+        spread = dict(spread, lines_per_speaker=v2["lines_per_speaker"])
     topic, speaker = scene.topic, scene.speaker
     lines = {
         "believe": [_fill(draws.choice(topic["belief"], "note", "believe"), scene)],
@@ -61,10 +84,15 @@ def note_text(scene: Scene, bank: dict, values: dict, rows: list | None = None) 
         "stand": [_fill(draws.choice(topic["stance"], "note", "stand"), scene)],
         "feel": feel_lines(scene, bank, values, rows),
         "talk": _several(draws, speaker["talk"], spread, "note", "talk"),
-        "mind": mind_lines(scene, spread) or [bank["mind_none"]],
+        "mind": (cause_lines(scene, values, rows) if v2 else mind_lines(scene, spread)) or [bank["mind_none"]],
     }
+    show = list(bank["headings"])
+    if v2:
+        show = [k for k in show if k in v2["sections"]]
+        if "want" in show and draws.rng("note", "want", "shown").random() >= v2["want_share"]:
+            show.remove("want")
     blocks = []
-    for key in bank["headings"]:  # the bank's own order
+    for key in show:  # the bank's own order
         blocks.append("\n".join([bank["headings"][key], *lines[key]]))
     return "\n\n".join(blocks)
 

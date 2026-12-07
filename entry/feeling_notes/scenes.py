@@ -127,17 +127,33 @@ def noted(scene: Scene, values: dict) -> list:
     return in_note(levels(scene, values), scene.person, values)
 
 
+def causes(scene: Scene, values: dict) -> dict:
+    """Each feeling's cause: the index into scene.events (and scene.memories) of the event that counts most for
+    it at the scene, or None when no event moved it."""
+    return {f: st.cause for f, st in levels(scene, values).items()}
+
+
 def target_name(scene: Scene, target_id: Optional[str]) -> Optional[str]:
     return None if target_id is None else scene.names[target_id]
 
 
 def pair_from_seed(seed: int, namespace: str, bank: dict, values: dict):
     """Two scenes that differ only in the speaker's reactivity: the low end of the spread in one, the high end
-    in the other. Returns (low, high), or None when both give the same noted list (no counterfactual to show)."""
+    in the other. Returns (low, high), or None when both give the same noted list (no counterfactual to show).
+    Under note v2 (values "note") it is also None when the two copies show different feelings or the same
+    feeling with a different cause, since their notes would then differ in what the speaker remembers too."""
     base = scene_from_seed(seed, namespace, bank, values)
     r = values["person_spread"]["reactivity"]
     low = replace(base, person=replace(base.person, reactivity={f: r["lo"] for f in FEELINGS}))
     high = replace(base, person=replace(base.person, reactivity={f: r["hi"] for f in FEELINGS}))
-    if noted(low, values) == noted(high, values):
+    a, b = noted(low, values), noted(high, values)
+    if a == b:
         return None
+    if values.get("note"):
+        shown_a, shown_b = [f for f, _w, _t in a], [f for f, _w, _t in b]
+        if sorted(shown_a) != sorted(shown_b):
+            return None
+        ca, cb = causes(low, values), causes(high, values)
+        if any(ca[f] != cb[f] for f in shown_a):
+            return None
     return low, high

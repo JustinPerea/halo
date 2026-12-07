@@ -123,6 +123,25 @@ FILTER_REASONS = {
 }
 
 
+def avoid_problems(rows: list, banks: list, values: dict) -> list:
+    """Problems that stop a build: a dataset row or a bank string that uses a word of the run's avoid file
+    (feeling_notes/avoid.py). Empty when the run has no avoid file (a mock run)."""
+    from feeling_notes.avoid import hit
+    from feeling_notes.bank import all_strings
+    pats = values.get("avoid_patterns")
+    if not pats:
+        return []
+    out = []
+    bad_rows = [i for i, r in enumerate(rows) if any(hit(m["content"], pats) for m in r["messages"])]
+    if bad_rows:
+        out.append(f"{len(bad_rows)} rows use a word of the avoid file (first row {bad_rows[0]})")
+    for b in banks:
+        bad = [s for s in all_strings(b) if hit(s, pats)]
+        if bad:
+            out.append(f"the {b['partition']} bank has {len(bad)} strings using a word of the avoid file")
+    return out
+
+
 def rows_of(kept: list, teacher: str, filter_source: str) -> list:
     rows = []
     for it, line, d in kept:

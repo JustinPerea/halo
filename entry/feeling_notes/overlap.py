@@ -106,13 +106,13 @@ def note_content(scene, bank: dict, values: dict) -> str:
     """The note without its headings and without its feeling section: only the text drawn from the bank's
     content (topic lines, cares, talk, memories)."""
     blocks = note_text(scene, bank, values).split("\n\n")
-    headings = list(bank["headings"].values())
+    key_of = {v: k for k, v in bank["headings"].items()}
     keep = []
-    for key, block in zip(bank["headings"], blocks):
-        if key == "feel":
-            continue
+    for block in blocks:  # a v2 note leaves some headings out, so each block is known by its heading line
         lines = block.split("\n")
-        if lines and lines[0] in headings:
+        if key_of.get(lines[0]) == "feel":
+            continue
+        if lines and lines[0] in key_of:
             lines = lines[1:]
         keep += [ln for ln in lines if ln not in (bank["mind_none"], bank["feel_none"])]
     return "\n".join(keep)

@@ -18,6 +18,15 @@
     "strong": 0.75
   },
   "max_in_note": 5,
+  "note": {
+    "about": "Note v2 (Halo coordinator, 7 December 2026, after data-2's lines read flat): the note shows the main feeling and at most one weaker feeling, each with the memory of the event the rules name as its cause, one line each of how the speaker talks and what they care about, and the request to the listener in about half the notes. Beliefs and stances are not shown. The rules' levels and words do not change. Without this block the note builder writes v1 notes (every feeling at slight or above, up to max_in_note, and the newest memories).",
+    "max_feelings": 2,
+    "second_weaker_only": true,
+    "sections": ["feel", "mind", "talk", "care", "want"],
+    "want_share": 0.5,
+    "want_max_words": 8,
+    "lines_per_speaker": {"lo": 1, "hi": 1}
+  },
   "person_spread": {
     "reactivity": {"lo": 0.6, "hi": 1.4},
     "half_life_hours": {"lo": 1.0, "hi": 4.0},

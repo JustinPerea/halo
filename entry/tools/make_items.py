@@ -11,7 +11,7 @@ only in reactivity, so their feeling words differ.
 
 --start SEED begins the scan for cells at that seed instead of the start of the namespace, so a second set can
 be drawn from seeds an earlier set did not look at. --max-in-note N changes how many feelings a note states (the
-strongest N; the shipped value is in values.json). Both are for extra sets; the main sets use neither.
+strongest N; the shipped value is in values.json: note.max_feelings, or max_in_note for a v1 note). Both are for extra sets; the main sets use neither.
 
 No level or number other than the seed is written. The same arguments give the same bytes.
 """
@@ -139,6 +139,8 @@ def main(argv=None) -> int:
             if args.max_in_note < 1:
                 raise ValueError("--max-in-note must be at least 1")
             values["max_in_note"] = args.max_in_note
+            if values.get("note"):  # note v2 caps the feelings it shows with its own setting
+                values["note"] = dict(values["note"], max_feelings=args.max_in_note)
         bank = load_bank(args.bank, values)
         quotas = quotas_from_args(args.per_cell, args.quota_file, values)
         if args.per_cell is not None:

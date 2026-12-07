@@ -106,8 +106,11 @@ class Event:
 
 @dataclass(frozen=True)
 class FeelingState:
+    """A feeling's level at the scene, its target, and its cause: the index (in the events as given) of the event
+    whose kick still counts most at scene time, the same event that names the target; None with no kick."""
     level: float
     target: Optional[str]
+    cause: Optional[int] = field(default=None, compare=False)  # an index into the events as given, so not compared
 
 
 def person_from_seed(draws: Draws, name: str, values: dict, kinds=()) -> Person:
@@ -169,14 +172,15 @@ def levels_at_scene(person: Person, events, values: dict) -> dict:
     the hours since the previous step, then kick by min(1, reactivity * K). After the last event the levels fade
     to the scene. A feeling's target is the target of the event whose kick still contributes most at scene time
     (the jump it made times 0.5 ** (hours_before_scene / half_life_hours)); on a tie the more recent event wins,
-    and with no kick the target is None. Events with equal times are applied in the order given.
+    and with no kick the target is None. That event is also the feeling's cause (its index in `events`). Events with equal times are applied in the order given.
     """
-    ordered = sorted(events, key=lambda e: -e.hours_before_scene)
-    clock = ordered[0].hours_before_scene if ordered else 0.0
+    ordered = sorted(enumerate(events), key=lambda ie: -ie[1].hours_before_scene)
+    clock = ordered[0][1].hours_before_scene if ordered else 0.0
     level = {f: person.home[f] for f in FEELINGS}
     best_amount = {f: None for f in FEELINGS}  # largest remaining amount seen so far
     target = {f: None for f in FEELINGS}
-    for ev in ordered:
+    cause = {f: None for f in FEELINGS}
+    for index, ev in ordered:
         dt = clock - ev.hours_before_scene
         for f in FEELINGS:
             level[f] = fade(level[f], person.home[f], person.half_life_hours[f], dt)
@@ -188,9 +192,10 @@ def levels_at_scene(person: Person, events, values: dict) -> dict:
             amount = jump * 0.5 ** (ev.hours_before_scene / person.half_life_hours[f])
             if best_amount[f] is None or amount >= best_amount[f] - TIE_TOLERANCE:
                 target[f] = ev.target
+                cause[f] = index
             best_amount[f] = amount if best_amount[f] is None else max(best_amount[f], amount)
     out = {}
     for f in FEELINGS:
         final = fade(level[f], person.home[f], person.half_life_hours[f], clock)
-        out[f] = FeelingState(final, target[f])
+        out[f] = FeelingState(final, target[f], cause[f])
     return out
