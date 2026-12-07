@@ -192,6 +192,22 @@ about), `filter_verdict`, `filter_reason` (a code; the filter model's own words 
 """
 
 
+def punctuation_rows(rows: list) -> list:
+    """Problems for rows whose spoken line fails the enforced speech check (datagen/speech.py): no dash and no
+    semicolon reaches a row, whatever the filter settings say."""
+    from .speech import punctuation_problems
+    bad = [r["item_id"] for r in rows if punctuation_problems(r["messages"][-1]["content"])]
+    return [f"{len(bad)} rows hold a dash or a semicolon (first {bad[:3]})"] if bad else []
+
+
+def addressee_rows(rows: list) -> list:
+    """Problems for rows whose line calls someone in the note other than the row's listener by name
+    (datagen/speech.py addresses_other), whatever the filter settings say."""
+    from .speech import addresses_other
+    bad = [r["item_id"] for r in rows if addresses_other(r["messages"][-1]["content"], r)]
+    return [f"{len(bad)} rows call someone other than the listener by name (first {bad[:3]})"] if bad else []
+
+
 def bank_drafters(banks: list) -> list:
     """Every "<service>: <model>" that drafted or repaired a section of the given banks, from their provenance."""
     out = set()

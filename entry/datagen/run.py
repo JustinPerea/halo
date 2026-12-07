@@ -380,6 +380,8 @@ def _main(argv, make_clients) -> int:
             if any(r["teacher"].startswith("mock:") for r in rows) and not args.mock:
                 problems.append("rows come from the mock provider")
             problems += build.avoid_problems(rows, [train, held], values)
+            problems += build.punctuation_rows(rows)
+            problems += build.addressee_rows(rows)
             report = {"keep_rates": rates, "dropped_as_duplicates": dupes, "overlap": ov,
                       "provenance_problems": problems, "rows": len(rows),
                       "full_name_openers": {

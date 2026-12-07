@@ -21,6 +21,7 @@ from feeling_notes.avoid import hit as avoid_hit
 from feeling_notes.feelings import FEELINGS
 from feeling_notes.rng import Draws
 from feeling_notes.words import BAND_ORDER, band_index
+from .speech import addresses_other, note_people, note_without_ask, punctuation_problems
 
 def plain_problems(line: str, item: dict, settings: dict, values: dict) -> list:
     """Names of the plain checks a candidate line fails (empty when it passes all)."""
@@ -38,6 +39,10 @@ def plain_problems(line: str, item: dict, settings: dict, values: dict) -> list:
         out.append("stage_direction")
     if p["no_speaker_label"] and re.match(r"^\s*[A-Z][\w'-]*(\s[A-Z][\w'-]*)?\s*:", line):
         out.append("speaker_label")
+    if p.get("no_dash_or_semicolon"):
+        out += punctuation_problems(line)
+    if p.get("no_other_addressee") and addresses_other(line, item):
+        out.append("addresses_someone_else")
     if values.get("avoid_patterns") and avoid_hit(line, values["avoid_patterns"]):
         out.append("avoided_word")
     low = line.lower()
@@ -83,6 +88,43 @@ class FilterModel:
             band = parse(retry_raw, self.prompt)
         return {"band": band, "raw": raw, "retry_raw": retry_raw}
 
+    def read_addressee(self, line: str, item: dict) -> dict:
+        """Who the line is spoken to (settings addressee): one of the note's people, "unclear", or None when the
+        answer cannot be read after one retry."""
+        pr = self.settings["addressee"]["prompt"]
+        names = note_people(item)
+        shown = ", ".join(names)
+        msgs = [{"role": "system", "content": pr["system"]},
+                {"role": "user", "content": pr["user"].format(note=note_without_ask(item), line=line, names=shown)}]
+        n, t = self.settings["max_new_tokens"], self.settings["temperature"]
+        raw = self.client.chat(msgs, max_tokens=n, temperature=t).text
+        who, retry_raw = parse_addressee(raw, names), None
+        if who is None:
+            retry = msgs + [{"role": "assistant", "content": raw},
+                            {"role": "user", "content": pr["retry_reminder"].format(names=shown)}]
+            retry_raw = self.client.chat(retry, max_tokens=n, temperature=t).text
+            who = parse_addressee(retry_raw, names)
+        return {"addressee": who, "raw": raw, "retry_raw": retry_raw}
+
+
+def parse_addressee(raw: str | None, names: list):
+    """The name (as given) or "unclear" the reply answers with, or None. The last line of the reply counts, so a
+    model that reasons first is read by its answer; a full name or a first name that only one person has."""
+    if not raw or not raw.strip():
+        return None
+    last = raw.strip().splitlines()[-1].strip().strip(".!*\"' ").lower()
+    if last == "unclear":
+        return "unclear"
+    for n in names:
+        if last == n.lower():
+            return n
+    firsts = [n for n in names if n.split()[0].lower() == last]
+    return firsts[0] if len(firsts) == 1 else None
+
+
+def spoken_to_someone_else(who, item: dict) -> bool:
+    return who not in (None, "unclear") and who != (item.get("listener") or "").strip()
+
 
 def _ok(word: str | None, want: str, kind: str, settings: dict) -> bool:
     if word is None:
@@ -104,6 +146,11 @@ def judge_item(item: dict, cands: list, model: FilterModel, settings: dict, valu
             r = model.read(line, feeling)
             row.update(filter_word=r["band"], filter_raw=r["raw"], filter_retry_raw=r["retry_raw"],
                        passes=_ok(r["band"], want, kind, settings))
+            if settings.get("addressee", {}).get("on"):
+                a = model.read_addressee(line, item)
+                other = spoken_to_someone_else(a["addressee"], item)
+                row.update(addressee=a["addressee"], addressee_raw=a["raw"], addressee_retry_raw=a["retry_raw"],
+                           spoken_to_someone_else=other, passes=row["passes"] and not other)
         rows.append(row)
     return rows
 
@@ -166,9 +213,15 @@ def keep_rates(items: list, decisions: list, kept: list) -> dict:
     for it in items:
         word_of[it["item_id"]] = target(it)[1]
     per_check = {}
-    per_word = {b: {"candidates": 0, "plain_fail": 0, "unreadable": 0, "out_of_range": 0, "pass": 0,
+    per_word = {b: {"candidates": 0, "plain_fail": 0, "unreadable": 0, "out_of_range": 0, "spoken_to_someone_else": 0, "pass": 0,
                     "items": 0, "items_kept": 0} for b in BAND_ORDER}
+    addressee = {"read": 0, "someone_else": 0, "unclear": 0, "unreadable": 0}
     for d in decisions:
+        if "addressee" in d:
+            addressee["read"] += 1
+            addressee["someone_else"] += bool(d.get("spoken_to_someone_else"))
+            addressee["unclear"] += d["addressee"] == "unclear"
+            addressee["unreadable"] += d["addressee"] is None
         w = per_word[d["note_word"]]
         w["candidates"] += 1
         for p in d["plain"]:
@@ -177,6 +230,8 @@ def keep_rates(items: list, decisions: list, kept: list) -> dict:
             w["plain_fail"] += 1
         elif d["filter_word"] is None:
             w["unreadable"] += 1
+        elif d.get("spoken_to_someone_else"):
+            w["spoken_to_someone_else"] += 1
         elif not d["passes"]:
             w["out_of_range"] += 1
         else:
@@ -188,5 +243,5 @@ def keep_rates(items: list, decisions: list, kept: list) -> dict:
     pair_items = sum(1 for it in items if it.get("pair_id"))
     pair_kept = sum(1 for it, _, _ in kept if it.get("pair_id"))
     return {"per_plain_check": dict(sorted(per_check.items())), "per_note_word": per_word,
-            "pairs": {"items": pair_items, "kept": pair_kept},
+            "pairs": {"items": pair_items, "kept": pair_kept}, "addressee": addressee,
             "candidates": len(decisions), "kept": len(kept)}

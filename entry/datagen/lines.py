@@ -175,6 +175,13 @@ def parse_candidates(text: str, k: int) -> list:
     return [clean_line(x) for x in value[:k]]
 
 
+def writer_prompt_sha(prompts: dict) -> str:
+    """sha256 of what the writer is told beyond each note: write_system, write_batch and strength_guide."""
+    import hashlib
+    keys = {k: prompts.get(k) for k in ("write_system", "write_batch", "strength_guide")}
+    return hashlib.sha256(json.dumps(keys, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()
+
+
 def write_lines(items: list, client, prompts: dict, settings: dict, out_path: str, workers: int = 1,
                 log=print) -> dict:
     """Ask the writer (client) for each item not yet in out_path. Returns counts. Refuses to add to a file that
@@ -184,6 +191,11 @@ def write_lines(items: list, client, prompts: dict, settings: dict, out_path: st
     others = sorted({r.get("teacher") for r in existing} - {source})
     if others:
         raise ValueError(f"{out_path} holds lines from {others}, not {source}; start the lines in a new file")
+    prompt_sha = writer_prompt_sha(prompts)
+    old_prompts = sorted({r.get("prompt_sha256") for r in existing} - {prompt_sha})
+    if old_prompts:
+        raise ValueError(f"{out_path} holds lines written under another prompt ({old_prompts}); start the lines in "
+                         "a new file")
     done = {r["item_id"] for r in existing}
     todo = [it for it in items if it["item_id"] not in done]
     k = settings["lines"]["k"]
@@ -201,7 +213,7 @@ def write_lines(items: list, client, prompts: dict, settings: dict, out_path: st
         if error and reply.capped:
             error = f"{reply.status}: {error}"
         row = {"item_id": it["item_id"], "candidates": cands, "raw": reply.text, "error": error,
-               "teacher": source, "finish_reason": reply.finish_reason}
+               "teacher": source, "prompt_sha256": prompt_sha, "finish_reason": reply.finish_reason}
         append_jsonl(out_path, [row])
         return [error is None]
 
@@ -211,7 +223,8 @@ def write_lines(items: list, client, prompts: dict, settings: dict, out_path: st
                             temperature=temp)
         good, bad = parse_batch(reply.text, ids, k)
         rows = [{"item_id": i, "candidates": good[i], "raw": json.dumps(good[i], ensure_ascii=False), "error": None,
-                 "teacher": source, "finish_reason": reply.finish_reason, "batch": ids} for i in ids if i in good]
+                 "teacher": source, "prompt_sha256": prompt_sha, "finish_reason": reply.finish_reason,
+                 "batch": ids} for i in ids if i in good]
         append_jsonl(out_path, rows)
         return [True] * len(rows), [it for it in group if it["item_id"] in bad]
 
