@@ -272,3 +272,107 @@ class RepairTests(unittest.TestCase):
         import re
         text = PROMPTS["repair"] + PROMPTS["repair_entry"]
         self.assertEqual({w for w in re.findall(r"(?<![\w<])([A-Z][a-z]+)", text)} - {"Answer", "Your"}, set())
+
+
+class SeparationRepairTests(unittest.TestCase):
+    """A held-out record that shares strings with the training bank is repaired alone, naming every shared string
+    (draft_bank.Drafter.repair_clashes), before a section is drafted again whole."""
+
+    Fake = RepairTests.Fake
+
+    def setUp(self):
+        from datagen.draft_bank import Drafter
+        self.Drafter = Drafter
+        self.train = make_bank("north", "train")
+        self.heldout = make_bank("xylophone", "heldout")
+        self.heldout["provenance"] = {"people": {"attempt": 1, "repairs": 0}}
+        self.settings = read_json(os.path.join(os.path.dirname(PROMPTS_PATH), "settings.json"))
+        self.settings["bank_sizes"]["people"] = len(self.heldout["people"])
+        self.clean = json.loads(json.dumps(self.heldout["people"][3]))
+        self.heldout["people"][3]["talk"] = list(self.train["people"][5]["talk"])
+
+    def test_record_clashes_names_the_record_and_all_its_strings(self):
+        from datagen.draft_bank import record_clashes
+        self.assertEqual(record_clashes(self.train, self.heldout, "people"),
+                         {3: self.train["people"][5]["talk"]})
+
+    def test_only_the_clashing_record_is_repaired(self):
+        fake = self.Fake([json.dumps([self.clean])])
+        d = self.Drafter(fake, PROMPTS, self.settings, VALUES, log=lambda m: None)
+        self.assertTrue(d.repair_clashes("people", self.train, self.heldout))
+        self.assertEqual(len(fake.calls), 1)
+        tail = fake.calls[0][-1]["content"].split("broke the rules", 1)[1]
+        self.assertIn("1 entries of it", fake.calls[0][-1]["content"])
+        for s in self.train["people"][5]["talk"]:
+            self.assertIn(s, tail)
+        self.assertIn('"id": "p3x"', tail)
+        self.assertNotIn('"id": "p2x"', tail)
+        self.assertEqual(self.heldout["people"][3]["talk"], self.clean["talk"])
+        self.assertEqual(self.heldout["provenance"]["people"]["separation_repairs"], 1)
+
+    def test_a_repair_that_still_clashes_reports_false(self):
+        still = json.dumps([self.heldout["people"][3]])
+        fake = self.Fake([still] * self.settings["repair_rounds"])
+        d = self.Drafter(fake, PROMPTS, self.settings, VALUES, log=lambda m: None)
+        self.assertFalse(d.repair_clashes("people", self.train, self.heldout))
+        self.assertEqual(len(fake.calls), self.settings["repair_rounds"])
+
+    def test_a_repair_that_breaks_a_rule_is_not_used(self):
+        bad = json.loads(json.dumps(self.clean))
+        bad["name"] = self.heldout["people"][0]["name"]  # two people with one name
+        fake = self.Fake([json.dumps([bad])] * self.settings["repair_rounds"])
+        d = self.Drafter(fake, PROMPTS, self.settings, VALUES, log=lambda m: None)
+        self.assertFalse(d.repair_clashes("people", self.train, self.heldout))
+        self.assertNotEqual(self.heldout["people"][3]["name"], self.heldout["people"][0]["name"])
+
+
+class KeepApartTests(unittest.TestCase):
+    """The spread check's redraft can bring back strings the training bank holds, so keep_apart separates again
+    after it and refuses a held-out bank that still shares any (data-1, Dec 6)."""
+
+    def drafter(self, clash_rounds):
+        from datagen.draft_bank import Drafter
+
+        class Stub(Drafter):
+            def __init__(self):
+                self.settings = {"draft_attempts": 3}
+                self.log = lambda m: None
+                self.calls = []
+                self.left = clash_rounds  # how many clash checks still find a shared string
+
+            def separate(self, train, heldout):
+                self.calls.append("separate")
+                return heldout
+
+            def fix_spread(self, bank, other):
+                self.calls.append("fix_spread")
+                return bank, [{"seeds": 1}]
+
+            def spread(self, bank):
+                self.calls.append("spread")
+                return {"seeds": 1}
+
+            def clashes(self, train, heldout):
+                if self.left > 0:
+                    self.left -= 1
+                    return {"kinds": ["The bus arrived after schedule."]}
+                return {}
+
+        return Stub()
+
+    def test_separates_again_after_the_spread_check(self):
+        d = self.drafter(clash_rounds=1)
+        held, reports = d.keep_apart({}, {"kinds": []})
+        self.assertEqual(d.calls, ["separate", "fix_spread", "separate", "spread"])
+        self.assertEqual(len(reports), 2)  # the last report is of the final bank
+
+    def test_no_second_separation_when_nothing_is_shared(self):
+        d = self.drafter(clash_rounds=0)
+        d.keep_apart({}, {"kinds": []})
+        self.assertEqual(d.calls, ["separate", "fix_spread"])
+
+    def test_still_shared_is_refused(self):
+        from datagen.draft_bank import DraftFailed
+        d = self.drafter(clash_rounds=99)
+        with self.assertRaises(DraftFailed):
+            d.keep_apart(make_bank("north", "train"), make_bank("north", "heldout"))

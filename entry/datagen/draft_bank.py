@@ -141,6 +141,19 @@ def section_clashes(train: dict, heldout: dict, section: str, near: float = NEAR
     return out
 
 
+MAX_NAMED = 40  # clashing strings named in one request to draft a section again
+
+
+def record_clashes(train: dict, heldout: dict, section: str, near: float = NEAR) -> dict:
+    """{record index: [its strings that equal or are near a training string]} for one held-out section."""
+    out = {}
+    for i, rec in enumerate(heldout.get(section, [])):
+        hits = section_clashes(train, {section: [rec]}, section, near)
+        if hits:
+            out[i] = hits
+    return out
+
+
 def _context(bank: dict) -> str:
     people = "; ".join(f"{p['name']} ({p['role']})" for p in bank.get("people", []))
     return people or "not drafted yet"
@@ -260,21 +273,81 @@ class Drafter:
         return bank
 
     def separate(self, train: dict, heldout: dict) -> dict:
-        """Redraft each held-out section that holds a string equal or near (feeling_notes.overlap) to one of the
-        training bank's, up to draft_attempts rounds. Raises DraftFailed if any remain."""
-        for _ in range(self.settings["draft_attempts"]):
+        """Make the held-out bank share no string, equal or near (feeling_notes.overlap), with the training bank.
+
+        Each round, a section's records that hold such strings are repaired first: every clashing record in one
+        request, each with all of its clashing strings named (Drafter.repair), up to settings' repair_rounds. Only
+        a section that still clashes, or whose repair breaks a rule, is drafted again whole, with every clashing
+        string named. Up to draft_attempts rounds; raises DraftFailed if any remain. Before Dec 6 a clashing
+        section was always drafted again whole, naming ten strings: a new cast brought new clashes (data-1's first
+        held-out bank still shared 28 exact and 16 near strings after three rounds, most of them short words for
+        how people talk, such as "warm" and "blunt")."""
+        for _ in range(self.settings.get("separate_rounds", self.settings["draft_attempts"])):
             clashes = {sec: section_clashes(train, heldout, sec) for sec in SECTIONS}
             if not any(clashes.values()):
                 return heldout
             for sec, hits in clashes.items():
-                if hits:
-                    reason = f"these strings repeat or closely copy the first group: {hits[:10]}"
-                    heldout[sec], heldout["provenance"][sec] = self.section(sec, "heldout", heldout, train, reason)
+                if not hits or self.repair_clashes(sec, train, heldout):
+                    continue
+                left = section_clashes(train, heldout, sec)
+                reason = f"these strings repeat or closely copy the first group: {left[:MAX_NAMED]}"
+                heldout[sec], heldout["provenance"][sec] = self.section(sec, "heldout", heldout, train, reason)
             validate(heldout, self.values)
         if any(section_clashes(train, heldout, sec) for sec in SECTIONS):
             r = bank_overlap(train, heldout)
-            raise DraftFailed(f"the held-out bank still shares {r['exact']} exact and {r['near']} near strings")
+            raise DraftFailed(f"the held-out bank still shares {r['exact']} exact and {r['near']} near strings: "
+                              f"{r['exact_examples']} {r['near_examples']}")
         return heldout
+
+    def repair_clashes(self, section: str, train: dict, heldout: dict) -> bool:
+        """Repair the held-out records of one section that share strings with the training bank. True when none
+        is left. A repair that breaks a record's or the section's rules is not used."""
+        for _ in range(self.settings.get("repair_rounds", 0)):
+            hits = record_clashes(train, heldout, section)
+            if not hits:
+                return True
+            problems = {i: "these strings repeat or closely copy the first group, which this group must not share; "
+                           "write something different, not a rewording: " + "; ".join(strings)
+                        for i, strings in hits.items()}
+            self.log(f"  heldout {section}: separation repair of {len(problems)} entries")
+            try:
+                value = self.repair(section, "heldout", heldout, train, heldout[section], problems)
+                bad = record_problems(section, value, "heldout", self.values)
+                if bad:
+                    raise ValueError("; ".join(bad[i] for i in sorted(bad)))
+                check_section(section, value, "heldout", self.values)
+            except ValueError as e:
+                self.log(f"  heldout {section}: separation repair not used: {e}")
+                continue
+            heldout[section] = value
+            prov = heldout["provenance"].setdefault(section, {})
+            prov["separation_repairs"] = prov.get("separation_repairs", 0) + 1
+        return not record_clashes(train, heldout, section)
+
+    def clashes(self, train: dict, heldout: dict) -> dict:
+        """{section: held-out strings equal or near a training string}, for the sections that have any."""
+        return {sec: hits for sec in SECTIONS if (hits := section_clashes(train, heldout, sec))}
+
+    def keep_apart(self, train: dict, heldout: dict) -> tuple:
+        """The held-out bank separated from the training bank and spread-checked, with nothing shared at the end.
+
+        The spread check redrafts the event kinds, and a redraft can bring back strings the training bank holds
+        (data-1, Dec 6: the held-out bank was written sharing 57 event lines after two spread redrafts that came
+        after separation). So separation runs again after the spread check, and the spread is read again on the
+        final bank, until no string is shared, up to draft_attempts rounds. Returns (bank, spread reports, oldest
+        first); raises DraftFailed if strings are still shared."""
+        heldout = self.separate(train, heldout)
+        heldout, reports = self.fix_spread(heldout, train)
+        for _ in range(self.settings["draft_attempts"]):
+            if not self.clashes(train, heldout):
+                return heldout, reports
+            self.log("  heldout: the spread check's redraft shares strings with the training bank; separating again")
+            heldout = self.separate(train, heldout)
+            reports.append(self.spread(heldout))
+        if self.clashes(train, heldout):
+            r = bank_overlap(train, heldout)
+            raise DraftFailed(f"the held-out bank still shares {r['exact']} exact and {r['near']} near strings")
+        return heldout, reports
 
     def spread(self, bank: dict) -> dict:
         """Share of scenes whose strongest word is each band, over the first seeds of the bank's namespace."""

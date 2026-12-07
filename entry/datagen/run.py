@@ -146,22 +146,31 @@ def estimate_main(argv) -> int:
 def step_bank(run, teacher, prompts, settings, values):
     bdir = os.path.join(run, "banks")
     paths = {p: os.path.join(bdir, f"{p}.json") for p in ("train", "heldout")}
-    if all(os.path.exists(p) for p in paths.values()):
-        log("bank: both banks are there")
-        return
     d = Drafter(teacher, prompts, settings, values, log=log)
+    if all(os.path.exists(p) for p in paths.values()):
+        train, held = (validate(read_json(paths[p]), values) for p in ("train", "heldout"))
+        shared = d.clashes(train, held)
+        if not shared:
+            log("bank: both banks are there")
+            return
+        # A held-out bank written before keep_apart existed can share strings; it is repaired, not kept.
+        log(f"bank: the held-out bank shares strings with the training bank ({sum(map(len, shared.values()))} in "
+            f"{', '.join(shared)}); separating it")
     reports = {}
     if os.path.exists(paths["train"]):
         train = validate(read_json(paths["train"]), values)
+        reports["train"] = [d.spread(train)]
     else:
         log("bank: drafting the training bank")
         train = d.bank("train", None)
         train, reports["train"] = d.fix_spread(train, None)
         write_json(paths["train"], train)
-    log("bank: drafting the held-out bank")
-    held = d.bank("heldout", train, other=train)
-    held = d.separate(train, held)
-    held, reports["heldout"] = d.fix_spread(held, train)
+    if os.path.exists(paths["heldout"]):
+        held = validate(read_json(paths["heldout"]), values)
+    else:
+        log("bank: drafting the held-out bank")
+        held = d.bank("heldout", train, other=train)
+    held, reports["heldout"] = d.keep_apart(train, held)
     write_json(paths["heldout"], held)
     write_json(os.path.join(bdir, "spread.json"), reports)
     for part, reps in reports.items():
