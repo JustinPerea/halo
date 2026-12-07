@@ -17,6 +17,8 @@ Two options, both off by default (the frozen unit and the eval as drawn so far u
 - shown_only: a pair is taken only when both copies' notes show its feeling. A v2 note shows at most two
   feelings, so the feeling whose word rises most can be left out of both notes; the writer then has nothing to
   show it from.
+- feeling_cap (with quotas): no feeling takes more than this share of a word's quota (rounded down), so one
+  feeling cannot fill a word on its own. On data-3's held-out bank about 70% of strong pairs are about pride.
 """
 from __future__ import annotations
 
@@ -60,24 +62,47 @@ def choose_feeling(seed: int, low_words: dict, high_words: dict) -> str | None:
     return tied[0] if len(tied) == 1 else Draws(seed).choice(tied, "order", "feeling")
 
 
+def feeling_caps(quotas: dict, share: float) -> dict:
+    """{word: the most pairs one feeling may take in that word}: share of its quota, rounded down, at least 1."""
+    if not 0 < share <= 1:
+        raise ValueError(f"a feeling cap is a share above 0 and at most 1, got {share}")
+    return {w: max(1, int(q * share)) for w, q in quotas.items()}
+
+
+def takes(feeling: str, word: str, taken: dict, quotas: dict | None, caps: dict | None) -> bool:
+    """Whether a pair asked about `feeling` at `word` in the high copy still fits the quotas and caps."""
+    if quotas is None:
+        return True
+    if taken.get(word, 0) >= quotas.get(word, 0):
+        return False
+    return caps is None or taken.get((feeling, word), 0) < caps[word]
+
+
 def draw_pairs(namespace: str, n: int, bank: dict, values: dict, start: int | None = None,
-               skip=frozenset(), quotas: dict | None = None, shown_only: bool = False) -> list:
+               skip=frozenset(), quotas: dict | None = None, shown_only: bool = False,
+               feeling_cap: float | None = None) -> list:
     """The first n pairs from `start` (default: the namespace's first seed) upward, skipping seeds in `skip`.
 
     With quotas ({high word: count}, summing to n) a pair is taken only while its word's quota is short; with
-    shown_only only when both notes show its feeling (see the module's docstring).
+    feeling_cap only while its feeling's share of that word is under the cap; with shown_only only when both notes
+    show its feeling (see the module's docstring).
     Returns a list of dicts: seed, feeling, low and high scenes, and the low and high words of the feeling.
     Raises ValueError when the namespace runs out first.
     """
     if quotas is not None and sum(quotas.values()) != n:
         raise ValueError(f"the quotas sum to {sum(quotas.values())}, not {n}")
+    if feeling_cap is not None and quotas is None:
+        raise ValueError("a feeling cap needs quotas")
+    caps = None if feeling_cap is None else feeling_caps(quotas, feeling_cap)
     lo, hi = namespace_range(namespace, values)
     seed = lo if start is None else start
     out, taken = [], {}
     while len(out) < n:
         if seed >= hi:
-            short = "" if quotas is None else " (short: " + ", ".join(
-                f"{w} {quotas[w] - taken.get(w, 0)}" for w in quotas if taken.get(w, 0) < quotas[w]) + ")"
+            short = ""
+            if quotas is not None:
+                left = ", ".join(f"{w} {quotas[w] - taken.get(w, 0)}" for w in quotas if taken.get(w, 0) < quotas[w])
+                short = f" (short: {left}" + ("" if caps is None else f"; caps per feeling {caps}") + ")"
             raise ValueError(f"found {len(out)} of {n} pairs before the end of namespace {namespace!r}{short}")
         if seed not in skip:
             pair = pair_from_seed(seed, namespace, bank, values)
@@ -86,9 +111,10 @@ def draw_pairs(namespace: str, n: int, bank: dict, values: dict, start: int | No
                 lw, hw = words(low, values), words(high, values)
                 feeling = choose_feeling(seed, lw, hw)
                 if (feeling is not None
-                        and (quotas is None or taken.get(hw[feeling], 0) < quotas.get(hw[feeling], 0))
+                        and takes(feeling, hw[feeling], taken, quotas, caps)
                         and (not shown_only or shown_in_both(feeling, low, high, values))):
-                    taken[hw[feeling]] = taken.get(hw[feeling], 0) + 1
+                    for k in (hw[feeling], (feeling, hw[feeling])):
+                        taken[k] = taken.get(k, 0) + 1
                     out.append({"seed": seed, "feeling": feeling, "low": low, "high": high,
                                 "low_word": lw[feeling], "high_word": hw[feeling]})
         seed += 1

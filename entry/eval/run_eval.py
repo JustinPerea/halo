@@ -46,7 +46,7 @@ for _p in (_ENTRY, os.path.join(_ENTRY, "tools")):
 
 from eval import judge, strength, vllm_io  # noqa: E402
 from eval.line_names import full_name_openers  # noqa: E402
-from eval.pairs import draw_pairs  # noqa: E402
+from eval.pairs import draw_pairs, word_quotas  # noqa: E402
 from feeling_notes import load_values  # noqa: E402
 from feeling_notes.bank import validate  # noqa: E402
 from make_items import item_line  # noqa: E402
@@ -140,12 +140,18 @@ def check_settings(settings: dict, prompt: dict, role: str) -> None:
 # ---- items -------------------------------------------------------------------------------------------------
 
 def make_items(bank: dict, values: dict, counts: dict) -> tuple:
-    """(items, pairs): two items per pair (ids <ns>-<seed>-low / -high), and {pair id: facts of the pair}."""
+    """(items, pairs): two items per pair (ids <ns>-<seed>-low / -high), and {pair id: facts of the pair}.
+
+    counts is eval_settings.json's "pairs": a count per namespace, and optionally per_word (draw per note word,
+    eval.pairs.word_quotas), shown_only and feeling_cap, as eval.pairs.draw_pairs takes them.
+    """
     items, pairs = [], {}
     for ns in NAMESPACES:
         if not counts.get(ns):
             continue
-        for p in draw_pairs(ns, counts[ns], bank, values):
+        quotas = word_quotas(counts[ns]) if counts.get("per_word") else None
+        for p in draw_pairs(ns, counts[ns], bank, values, quotas=quotas, shown_only=bool(counts.get("shown_only")),
+                            feeling_cap=counts.get("feeling_cap")):
             pid = f"{ns}-{p['seed']}"
             pairs[pid] = {"namespace": ns, "seed": p["seed"], "feeling": p["feeling"],
                           "low_word": p["low_word"], "high_word": p["high_word"]}
