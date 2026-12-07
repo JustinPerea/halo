@@ -100,11 +100,15 @@ class MockModel:
                 about = ("self", "other", "nobody")[i % 3]
                 rng = w.rng
                 good = rng.random() < 0.35
-                rating = {"I": round(rng.uniform(0.4, 1.0), 2),
+                # Ratings a competent teacher would give: an event the person caused is mostly their doing, and a
+                # bad one they caused usually harms someone, so every feeling can come out at every strength and
+                # the mock passes the coverage check (draft_bank.py) like a real bank must.
+                rating = {"I": round(rng.uniform(0.5, 1.0), 2),
                           "g": round(rng.uniform(0.3, 1.0) if good else rng.uniform(-1.0, -0.3), 2),
-                          "blame_self": round(rng.uniform(0, 1) if about == "self" else rng.uniform(0, 0.3), 2),
+                          "blame_self": round(rng.uniform(0.6, 1) if about == "self" else rng.uniform(0, 0.3), 2),
                           "blame_other": round(rng.uniform(0.4, 1) if about == "other" else 0.0, 2),
-                          "h": round(rng.uniform(0, 1) if about != "nobody" and not good else 0.0, 2),
+                          "h": round(rng.uniform(0.5, 1) if about == "self" and not good else
+                                     rng.uniform(0, 0.5) if about == "other" and not good else 0.0, 2),
                           "u": round(rng.uniform(0, 1), 2)}
                 tail = " {other}." if about == "other" else "."
                 rows.append({"id": f"k_{w.word()}", "about": about, "rating": rating,

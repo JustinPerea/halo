@@ -13,6 +13,13 @@ the held-out section that holds it back to the teacher.
 Then the spread check: the rules run over the first seeds of a namespace that reads the bank, and the strongest
 word of each scene is counted. A word that never comes up, or one that dominates, sends the event kinds back to
 the teacher with the counts (settings.json, "spread"). No rating is edited by hand.
+
+With it, the coverage check (settings.json, "coverage"): over the first seeds of the same namespace, every feeling
+must be noted in a minimum share of scenes, and in a training bank every (feeling, band) cell the rules can reach
+must come out as a scene's strongest feeling a minimum number of times, so the items step can fill it. A bank that
+fails sends the event kinds back with the counts and how each feeling arises from a kind's ratings (prompts.json
+"feeling_causes"). data-1's first banks passed the spread check with no guilt or shame at all (Dec 6): every kind
+rated harm to others low, and the spread check only counts the strongest word over all feelings.
 """
 from __future__ import annotations
 
@@ -25,7 +32,8 @@ from feeling_notes import load_values
 from feeling_notes.bank import ABOUT, HEADINGS, RATING_KEYS, _content_texts, validate
 from feeling_notes.feelings import FEELINGS
 from feeling_notes.overlap import NEAR, bank_overlap, char_grams, jaccard
-from feeling_notes.pick import quota_report
+from feeling_notes.pick import NONE_CELL, all_cells, quota_report, reachable_cells
+from feeling_notes.scenes import namespace_range, noted, scene_from_seed
 from feeling_notes.words import BAND_ORDER
 
 SECTIONS = ("people", "places", "topics", "kinds")
@@ -37,6 +45,49 @@ _WORDS = ("alpha", "bravo", "delta", "echo", "golf", "hotel", "india", "juliet",
 
 class DraftFailed(RuntimeError):
     pass
+
+
+def coverage_counts(namespace: str, bank: dict, values: dict, n: int) -> tuple:
+    """({cell: scenes whose strongest noted feeling and band is the cell}, {feeling: scenes that note it}) over the
+    first n seeds of the namespace."""
+    lo, hi = namespace_range(namespace, values)
+    if lo + n > hi:
+        raise ValueError(f"{n} seeds do not fit in namespace {namespace!r}")
+    cells = {c: 0 for c in all_cells()}
+    per_feeling = {f: 0 for f in FEELINGS}
+    for seed in range(lo, lo + n):
+        rows = noted(scene_from_seed(seed, namespace, bank, values), values)
+        cells[(rows[0][0], rows[0][1]) if rows else NONE_CELL] += 1
+        for f in {r[0] for r in rows}:
+            per_feeling[f] += 1
+    return cells, per_feeling
+
+
+def coverage_report(partition: str, cells: dict, per_feeling: dict, n: int, cov: dict, values: dict) -> dict:
+    """The coverage check's verdict from the counts. Short cells are checked for a training bank only: the
+    held-out bank is read by pairs, which need a feeling present, not a quota per cell."""
+    short = []
+    if partition == "train":
+        short = [c for c in reachable_cells(values) if c != NONE_CELL and cells[c] < cov["train_min_per_cell"]]
+    thin = [f for f in FEELINGS if per_feeling[f] < cov["min_share_per_feeling"] * n]
+    return {"seeds": n, "per_feeling": per_feeling,
+            "share_per_feeling": {f: round(per_feeling[f] / n, 4) for f in FEELINGS},
+            "cells": {f"{c[0]} {c[1]}": k for c, k in cells.items() if c != NONE_CELL},
+            "short_cells": [f"{c[0]} {c[1]}" for c in short], "thin_feelings": thin}
+
+
+def _shortfall(report: dict) -> int:
+    """How much a report fails by: thin feelings and missing words weigh more than short cells."""
+    cov = report.get("coverage") or {}
+    return (100 * (len(cov.get("thin_feelings") or []) + len(report.get("missing") or []))
+            + 10 * bool(report.get("dominates")) + len(cov.get("short_cells") or []))
+
+
+def report_fails(report: dict) -> bool:
+    """Whether a spread report (with its coverage) still asks for a redraft."""
+    cov = report.get("coverage") or {}
+    return bool(report.get("missing") or report.get("dominates") or cov.get("short_cells")
+                or cov.get("thin_feelings"))
 
 
 def _filler(partition: str) -> dict:
@@ -157,6 +208,20 @@ def record_clashes(train: dict, heldout: dict, section: str, near: float = NEAR)
 def _context(bank: dict) -> str:
     people = "; ".join(f"{p['name']} ({p['role']})" for p in bank.get("people", []))
     return people or "not drafted yet"
+
+
+def _summary(r: dict) -> str:
+    cov = r.get("coverage") or {}
+    bits = []
+    if r.get("missing"):
+        bits.append(f"words never out: {', '.join(r['missing'])}")
+    if r.get("dominates"):
+        bits.append(f"{r['dominates']} dominates")
+    if cov.get("thin_feelings"):
+        bits.append(f"thin feelings: {', '.join(cov['thin_feelings'])}")
+    if cov.get("short_cells"):
+        bits.append(f"{len(cov['short_cells'])} short cells")
+    return "; ".join(bits) or "passes"
 
 
 def _avoid_list(other: dict | None) -> list:
@@ -344,6 +409,9 @@ class Drafter:
             self.log("  heldout: the spread check's redraft shares strings with the training bank; separating again")
             heldout = self.separate(train, heldout)
             reports.append(self.spread(heldout))
+            if report_fails(reports[-1]):
+                heldout, more = self.fix_spread(heldout, train)
+                reports.extend(more[1:])
         if self.clashes(train, heldout):
             r = bank_overlap(train, heldout)
             raise DraftFailed(f"the held-out bank still shares {r['exact']} exact and {r['near']} near strings")
@@ -364,21 +432,58 @@ class Drafter:
         return {"namespace": ns, "seeds": total, "per_word": per_word,
                 "share": {b: round(per_word[b] / total, 4) for b in BAND_ORDER},
                 "share_of_stated": {b: round(per_word[b] / stated, 4) if stated else 0.0 for b in BAND_ORDER[1:]},
-                "missing": missing, "dominates": dominates}
+                "missing": missing, "dominates": dominates, "coverage": self.coverage(bank)}
+
+    def coverage(self, bank: dict) -> dict:
+        cov = self.settings["coverage"]
+        ns = SPREAD_NAMESPACE[bank["partition"]]
+        cells, per_feeling = coverage_counts(ns, bank, self.values, cov["seeds"])
+        return coverage_report(bank["partition"], cells, per_feeling, cov["seeds"], cov, self.values)
+
+    def redraft_reason(self, r: dict) -> str:
+        """The reason sent with a redraft of the event kinds, or "" when the report asks for none."""
+        parts = []
+        if r.get("missing") or r.get("dominates"):
+            problem = (f"These words never came out: {', '.join(r['missing'])}. " if r["missing"] else "") + \
+                (f"The word {r['dominates']} came out for most scenes that state a feeling." if r["dominates"]
+                 else "")
+            shares = ", ".join(f"{b} {r['share'][b]:.1%}" for b in BAND_ORDER)
+            parts.append(fill(self.prompts["spread_feedback"], shares=shares, problem=problem))
+        cov = r.get("coverage") or {}
+        if cov.get("short_cells") or cov.get("thin_feelings"):
+            shares = ", ".join(f"{f} {cov['share_per_feeling'][f]:.1%}" for f in FEELINGS)
+            short = (f"These feeling and strength pairs were never or almost never the strongest feeling of a "
+                     f"scene: {', '.join(cov['short_cells'])}." if cov.get("short_cells") else "")
+            causes = " ".join(f"{f}: {self.prompts['feeling_causes'][f]}" for f in FEELINGS)
+            parts.append(fill(self.prompts["coverage_feedback"], shares=shares,
+                              thin=", ".join(cov["thin_feelings"]) or "none", short=short, causes=causes))
+        return " ".join(parts)
 
     def fix_spread(self, bank: dict, other: dict | None) -> tuple:
-        """Run the spread check and redraft the event kinds while a word is missing or one dominates.
-        Returns (bank, list of spread reports, oldest first)."""
+        """Run the spread and coverage checks and redraft the event kinds while either fails. Each redraft is
+        sent the latest report; at the end the kinds that failed least are kept (a redraft can fail more than the
+        kinds before it). Returns (bank, list of spread reports, oldest first; the last is of the kinds kept)."""
         reports = [self.spread(bank)]
+        best = (_shortfall(reports[0]), bank["kinds"], bank["provenance"]["kinds"], reports[0])
         for _ in range(self.settings["spread"]["redrafts"]):
-            r = reports[-1]
-            if not (r["missing"] or r["dominates"]):
+            reason = self.redraft_reason(reports[-1])
+            if not reason:
                 break
-            problem = (f"These words never came out: {', '.join(r['missing'])}. " if r["missing"] else "") + \
-                (f"The word {r['dominates']} came out for most scenes that state a feeling." if r["dominates"] else "")
-            shares = ", ".join(f"{b} {r['share'][b]:.1%}" for b in BAND_ORDER)
-            reason = fill(self.prompts["spread_feedback"], shares=shares, problem=problem)
-            bank["kinds"], bank["provenance"]["kinds"] = self.section("kinds", bank["partition"], bank, other, reason)
+            self.log(f"  {bank['partition']}: redrafting the event kinds: {_summary(reports[-1])}")
+            try:
+                kinds, prov = self.section("kinds", bank["partition"], bank, other, reason)
+            except DraftFailed as e:
+                # The kinds so far stay; the bank step's final check decides, and keeps the bank as evidence.
+                self.log(f"  {bank['partition']}: redraft not used: {e}")
+                break
+            bank["kinds"], bank["provenance"]["kinds"] = kinds, prov
             validate(bank, self.values)
             reports.append(self.spread(bank))
+            if _shortfall(reports[-1]) < best[0]:
+                best = (_shortfall(reports[-1]), kinds, prov, reports[-1])
+        if bank["kinds"] is not best[1]:
+            self.log(f"  {bank['partition']}: keeping the kinds that failed least ({_summary(best[3])})")
+            bank["kinds"], bank["provenance"]["kinds"] = best[1], best[2]
+            validate(bank, self.values)
+            reports.append(best[3])
         return bank, reports

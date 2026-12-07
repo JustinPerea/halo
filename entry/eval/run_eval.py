@@ -45,6 +45,7 @@ for _p in (_ENTRY, os.path.join(_ENTRY, "tools")):
         sys.path.insert(0, _p)
 
 from eval import judge, strength, vllm_io  # noqa: E402
+from eval.line_names import full_name_openers  # noqa: E402
 from eval.pairs import draw_pairs  # noqa: E402
 from feeling_notes import load_values  # noqa: E402
 from feeling_notes.bank import validate  # noqa: E402
@@ -653,6 +654,7 @@ def main(argv=None, tokenizer=None, transformers_backend=None) -> int:
         grid = read_jsonl(grid_path)
         outcomes = pair_outcomes(items, grid, pairs, settings["order"]["tie_width"])
         summary = summarize(outcomes, pairs, grid, settings)
+        summary["full_name_openers"] = full_name_openers(items, read_jsonl(lines_path))
         pairs_sha = hashlib.sha256(json.dumps(pairs, sort_keys=True).encode()).hexdigest()
         write_json(os.path.join(args.out, "score.json"),
                    {"label": label, "role": args.role, "model": args.model, "revision": args.revision,
@@ -662,6 +664,9 @@ def main(argv=None, tokenizer=None, transformers_backend=None) -> int:
                     "general": read_json(os.path.join(general_dir, "report.json"))
                     if os.path.exists(os.path.join(general_dir, "report.json")) else None})
         print(format_summary(summary, label))
+        fn = summary["full_name_openers"]
+        print(f"lines opening with the listener's full name: {fn['opens_with_full_name']} of {fn['lines']} "
+              f"({fn['share']:.1%})")
     return 0
 
 

@@ -26,14 +26,16 @@ import contextlib
 import math
 import os
 import sys
+import time
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from datagen import build, filter as filt, lines  # noqa: E402
 from datagen.common import (FILTER_PATH, PROMPTS_PATH, SETTINGS_PATH, read_json, read_jsonl,  # noqa: E402
                             resolve_teacher, source_name, write_json, write_jsonl)
-from datagen.draft_bank import Drafter  # noqa: E402
+from datagen.draft_bank import DraftFailed, Drafter, _summary, report_fails  # noqa: E402
 from eval.judge import load_prompt  # noqa: E402
+from eval.line_names import full_name_openers  # noqa: E402
 from feeling_notes import load_values  # noqa: E402
 from feeling_notes.bank import validate  # noqa: E402
 from providers import Client, Ledger  # noqa: E402
@@ -144,42 +146,68 @@ def estimate_main(argv) -> int:
 
 
 def step_bank(run, teacher, prompts, settings, values):
+    """Draft both banks, or check the ones there. A bank that fails the spread or coverage check, or a held-out
+    bank that shares strings with the training bank, is repaired; the file it replaces is kept beside it as
+    <name>.before-<date>.json. A bank that still fails is written as <name>.failed.json and the step stops."""
     bdir = os.path.join(run, "banks")
     paths = {p: os.path.join(bdir, f"{p}.json") for p in ("train", "heldout")}
     d = Drafter(teacher, prompts, settings, values, log=log)
-    if all(os.path.exists(p) for p in paths.values()):
-        train, held = (validate(read_json(paths[p]), values) for p in ("train", "heldout"))
-        shared = d.clashes(train, held)
-        if not shared:
-            log("bank: both banks are there")
-            return
-        # A held-out bank written before keep_apart existed can share strings; it is repaired, not kept.
-        log(f"bank: the held-out bank shares strings with the training bank ({sum(map(len, shared.values()))} in "
-            f"{', '.join(shared)}); separating it")
+    there = {p: os.path.exists(paths[p]) for p in paths}
     reports = {}
-    if os.path.exists(paths["train"]):
+    if there["train"]:
         train = validate(read_json(paths["train"]), values)
         reports["train"] = [d.spread(train)]
+        if report_fails(reports["train"][-1]):
+            log(f"bank: the training bank fails its checks ({_summary(reports['train'][-1])}); redrafting its kinds")
+            train, more = d.fix_spread(train, None)
+            reports["train"].extend(more[1:])
     else:
         log("bank: drafting the training bank")
         train = d.bank("train", None)
         train, reports["train"] = d.fix_spread(train, None)
-        write_json(paths["train"], train)
-    if os.path.exists(paths["heldout"]):
+    train_changed = not there["train"] or len(reports["train"]) > 1
+    if there["heldout"]:
         held = validate(read_json(paths["heldout"]), values)
+        last = d.spread(held)
+        shared = d.clashes(train, held)
+        if not shared and not report_fails(last) and not train_changed:
+            log("bank: both banks are there and pass their checks")
+            return
+        if shared:
+            log(f"bank: the held-out bank shares strings with the training bank ({sum(map(len, shared.values()))} "
+                f"in {', '.join(shared)}); separating it")
+        if report_fails(last):
+            log(f"bank: the held-out bank fails its checks ({_summary(last)}); repairing it")
     else:
         log("bank: drafting the held-out bank")
         held = d.bank("heldout", train, other=train)
     held, reports["heldout"] = d.keep_apart(train, held)
-    write_json(paths["heldout"], held)
+    failed = [p for p, b in (("train", train), ("heldout", held)) if report_fails(reports[p][-1])]
+    if failed:
+        for p, b in (("train", train), ("heldout", held)):
+            if p in failed:
+                write_json(os.path.join(bdir, f"{p}.failed.json"), b)
+        write_json(os.path.join(bdir, "spread.failed.json"), reports)
+        raise DraftFailed("bank: " + "; ".join(f"{p} still fails ({_summary(reports[p][-1])})" for p in failed)
+                          + "; nothing written over")
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    for p, b in (("train", train), ("heldout", held)):
+        if there[p] and read_json(paths[p]) != b:
+            os.replace(paths[p], os.path.join(bdir, f"{p}.before-{stamp}.json"))
+        write_json(paths[p], b)
     write_json(os.path.join(bdir, "spread.json"), reports)
     for part, reps in reports.items():
         last = reps[-1]
+        cov = last.get("coverage") or {}
         log(f"bank: {part} spread over {last['seeds']} {last['namespace']} seeds: "
             + ", ".join(f"{b} {s:.1%}" for b, s in last["share"].items())
             + (f"; missing {last['missing']}" if last["missing"] else "")
             + (f"; {last['dominates']} dominates" if last["dominates"] else "")
             + f" ({len(reps) - 1} redraft(s))")
+        if cov:
+            log(f"bank: {part} feelings noted over {cov['seeds']} seeds: "
+                + ", ".join(f"{f} {v:.1%}" for f, v in cov["share_per_feeling"].items())
+                + (f"; short cells: {', '.join(cov['short_cells'])}" if cov["short_cells"] else ""))
 
 
 def main(argv=None, make_clients=None) -> int:
@@ -266,7 +294,11 @@ def _main(argv, make_clients) -> int:
             if any(r["teacher"].startswith("mock:") for r in rows) and not args.mock:
                 problems.append("rows come from the mock provider")
             report = {"keep_rates": rates, "dropped_as_duplicates": dupes, "overlap": ov,
-                      "provenance_problems": problems, "rows": len(rows)}
+                      "provenance_problems": problems, "rows": len(rows),
+                      "full_name_openers": {
+                          "candidates": full_name_openers(items, decisions),
+                          "rows": full_name_openers(items, [{"item_id": r["item_id"],
+                                                             "line": r["messages"][-1]["content"]} for r in rows])}}
             if problems or ov["leaks"]:
                 write_json(os.path.join(run, "build_refused.json"), report)
                 log(f"build: refused: {problems + ov['leaks']}")
@@ -274,6 +306,9 @@ def _main(argv, make_clients) -> int:
             run_report = build.run_report_text(rows, settings, fsettings, values, dupes, args.mock, args.title)
             build.write_dataset(run, rows, run_report, report)
             log(f"build: {len(rows)} rows ({dupes} duplicates dropped); keep rates in build_report.json")
+            fn = report["full_name_openers"]
+            log(f"build: lines opening with the listener's full name: {fn['candidates']['share']:.1%} of "
+                f"candidates, {fn['rows']['share']:.1%} of rows")
     return 0
 
 

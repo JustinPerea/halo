@@ -3,6 +3,7 @@ import os
 import sys
 import tempfile
 import unittest
+import unittest.mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from fixture_bank import make_bank  # noqa: E402
@@ -25,7 +26,7 @@ class PromptTests(unittest.TestCase):
         # The drafting instructions must not seed the bank with names or sentences of ours: they may hold only
         # the schema words. A capitalised word that is not a sentence start or a schema term would be a name.
         allowed = {"Draft", "Invent", "Answer", "Each", "Rules", "Sentences", "Rate", "The", "If", "A", "JSON",
-                   "You", "Your", "Keep", "Choose", "This", "These", "Write", "No", "Draft"}
+                   "You", "Your", "Keep", "Choose", "This", "These", "Write", "No", "Draft", "It"}
         text = json.dumps(PROMPTS["sections"]) + PROMPTS["draft_system"] + PROMPTS["avoid"]
         import re
         caps = {w for w in re.findall(r"(?<![\w<])([A-Z][a-z]+)", text)} - allowed
@@ -138,6 +139,126 @@ class PairRuleTests(unittest.TestCase):
                 __import__("feeling_notes.scenes", fromlist=["words"]).words(p[s], VALUES) for s in ("low", "high")]))
 
 
+class CoverageTests(unittest.TestCase):
+    """The coverage check: every feeling noted often enough, every reachable cell filled in a training bank
+    (data-1, Dec 6: banks with no kind that harmed anyone passed the spread check with no guilt or shame)."""
+
+    COV = {"seeds": 400, "min_share_per_feeling": 0.05, "train_min_per_cell": 1}
+
+    def harmless(self, partition):
+        b = make_bank("north", partition)
+        for k in b["kinds"]:
+            k["rating"]["h"] = 0.0
+        return b
+
+    def report(self, bank):
+        from datagen.draft_bank import SPREAD_NAMESPACE, coverage_counts, coverage_report
+        cells, per = coverage_counts(SPREAD_NAMESPACE[bank["partition"]], bank, VALUES, self.COV["seeds"])
+        return coverage_report(bank["partition"], cells, per, self.COV["seeds"], self.COV, VALUES)
+
+    def test_no_harm_to_others_leaves_guilt_and_shame_thin(self):
+        r = self.report(self.harmless("train"))
+        self.assertEqual(r["thin_feelings"], ["guilt", "shame"])
+        self.assertTrue(any(c.startswith("guilt ") for c in r["short_cells"]))
+        self.assertEqual(r["per_feeling"]["guilt"], 0)
+
+    def test_cells_are_checked_for_a_training_bank_only(self):
+        self.assertEqual(self.report(self.harmless("heldout"))["short_cells"], [])
+
+    def test_a_bank_with_harm_has_every_feeling(self):
+        r = self.report(make_bank("north", "heldout"))
+        self.assertEqual(r["thin_feelings"], [])
+
+    def test_redraft_reason_names_the_thin_feelings_and_every_cause(self):
+        from datagen.draft_bank import Drafter, report_fails
+        from feeling_notes.feelings import FEELINGS
+        d = Drafter.__new__(Drafter)
+        d.prompts = PROMPTS
+        cov = self.report(self.harmless("train"))
+        r = {"missing": [], "dominates": None, "coverage": cov}
+        self.assertTrue(report_fails(r))
+        reason = d.redraft_reason(r)
+        self.assertIn("too rarely: guilt, shame", reason)
+        for f in FEELINGS:
+            self.assertIn(f"{f}: {PROMPTS['feeling_causes'][f]}", reason)
+        ok = dict(r, coverage=dict(cov, thin_feelings=[], short_cells=[]))
+        self.assertFalse(report_fails(ok))
+        self.assertEqual(d.redraft_reason(ok), "")
+
+    def test_every_feeling_has_a_cause(self):
+        from feeling_notes.feelings import FEELINGS
+        self.assertEqual(set(PROMPTS["feeling_causes"]) - {"about"}, set(FEELINGS))
+
+    def test_a_redraft_that_fails_more_is_not_kept(self):
+        from datagen.draft_bank import Drafter
+        worse = {"missing": [], "dominates": None, "coverage": {"thin_feelings": ["guilt", "shame"],
+                                                                  "short_cells": [], "share_per_feeling": {}}}
+        better = {"missing": [], "dominates": None, "coverage": {"thin_feelings": ["guilt"], "short_cells": [],
+                                                                   "share_per_feeling": {}}}
+
+        class Stub(Drafter):
+            def __init__(self):
+                self.settings = {"spread": {"redrafts": 1}}  # one redraft, worse than the kinds before it
+                self.values = VALUES
+                self.log = lambda m: None
+                self.reports = [better, worse]
+
+            def spread(self, bank):
+                return self.reports.pop(0)
+
+            def redraft_reason(self, r):
+                return "thin"
+
+            def section(self, *a):
+                return [{"id": "new"}], {"attempt": 1}
+
+        bank = {"partition": "train", "kinds": [{"id": "old"}], "provenance": {"kinds": {"attempt": 0}}}
+        with unittest.mock.patch("datagen.draft_bank.validate"):
+            out, reports = Stub().fix_spread(bank, None)
+        self.assertEqual(out["kinds"], [{"id": "old"}])
+        self.assertEqual(reports[-1], better)
+
+
+class StepBankTests(unittest.TestCase):
+    """A bank that still fails its checks after the redrafts is not written over the run's bank."""
+
+    def test_a_failing_bank_is_kept_apart_and_nothing_is_written_over(self):
+        from unittest import mock
+        from datagen import run as run_mod
+        from datagen.common import write_json
+        from datagen.draft_bank import DraftFailed
+
+        failing = {"missing": [], "dominates": None, "seeds": 1, "namespace": "train",
+                   "share": {}, "coverage": {"thin_feelings": ["guilt"], "short_cells": []}}
+
+        class Stub:
+            def __init__(self, *a, **k):
+                pass
+
+            def spread(self, bank):
+                return failing
+
+            def fix_spread(self, bank, other):
+                return bank, [failing, failing]
+
+            def clashes(self, train, held):
+                return {}
+
+            def keep_apart(self, train, held):
+                return held, [failing]
+
+        with tempfile.TemporaryDirectory() as d:
+            os.makedirs(os.path.join(d, "banks"))
+            for p in ("train", "heldout"):
+                write_json(os.path.join(d, "banks", f"{p}.json"), make_bank("north" if p == "train" else "south", p))
+            before = open(os.path.join(d, "banks", "train.json")).read()
+            with mock.patch.object(run_mod, "Drafter", Stub):
+                with self.assertRaises(DraftFailed):
+                    run_mod.step_bank(d, None, PROMPTS, {}, VALUES)
+            self.assertEqual(open(os.path.join(d, "banks", "train.json")).read(), before)
+            self.assertTrue(os.path.exists(os.path.join(d, "banks", "train.failed.json")))
+
+
 if __name__ == "__main__":
     unittest.main()
 
@@ -220,6 +341,7 @@ class RepairTests(unittest.TestCase):
         self.settings = json.loads(json.dumps(read_json(os.path.join(os.path.dirname(PROMPTS_PATH),
                                                                      "settings.json"))))
         self.settings["bank_sizes"]["kinds"] = len(self.kinds)
+        self.settings["repair_rounds"] = 2  # these tests count calls for two rounds
         self.bank = make_bank("north", "train")
 
     def broken(self, *idx):

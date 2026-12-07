@@ -13,15 +13,21 @@
   "filter": {"provider": "nebius", "model": "deepseek-ai/DeepSeek-V4.1-Flash-1017"},
   "bank_sizes": {"people": 14, "places": 10, "topics": 12, "kinds": 20},
   "draft_attempts": 3,
-  "repair_rounds": 2,
+  "repair_rounds": 4,
   "separate_rounds": 6,
   "separate_about": "Rounds of keeping the held-out bank apart from the training bank (draft_bank.py Drafter.separate): each round repairs the clashing records, then drafts a section again only if they still clash. Raised from draft_attempts (3) on Dec 6: data-1's held-out event lines went from 57 shared strings to 15 in three rounds, the rest near rewordings of training lines.",
-  "repair_about": "A drafted list section whose answer has records that fail the checks on their own gets up to repair_rounds requests that ask for those records only, each with its reason (draft_bank.py Drafter.repair), before the section is drafted again whole. Added 2026-12-05 after the teacher trial: two models failed the kinds section three times on one bad sentence among about 80.",
+  "repair_about": "A drafted list section whose answer has records that fail the checks on their own gets up to repair_rounds requests that ask for those records only, each with its reason (draft_bank.py Drafter.repair), before the section is drafted again whole. Added 2026-12-05 after the teacher trial: two models failed the kinds section three times on one bad sentence among about 80. Raised from 2 to 4 on Dec 6: the checks name one failing sentence of a record at a time, and data-2's first run had Beam fixing a kind's four memory sentences one per round, so every redraft of the event kinds ran out of rounds on kinds about another person.",
   "spread": {
     "about": "After a bank is drafted, the rules run over the first `seeds` seeds of a namespace that reads it, and the strongest word of each scene is counted. A word from slight to strong that never comes up is missing; one word above `dominates_above` of the scenes that state a feeling dominates. Either sends the event kinds back to the teacher with the counts, at most `redrafts` times. No rating is edited by hand.",
     "seeds": 5000,
     "dominates_above": 0.6,
-    "redrafts": 2
+    "redrafts": 3
+  },
+  "coverage": {
+    "about": "The coverage check, run with the spread check on the first `seeds` seeds of the bank's namespace (draft_bank.py). Every feeling must be noted in at least `min_share_per_feeling` of scenes; in a training bank every (feeling, band) cell the rules can reach must be a scene's strongest feeling at least `train_min_per_cell` times. 10 in 20,000 seeds is a share of 0.0005, which fills 120 items a cell within about 240,000 seeds, inside items_max_scan. The figures are our own choice; 5% because data-1's held-out bank noted guilt in 1.3% of scenes and gave none of 100 drawn pairs a guilt or shame question, while every other feeling was noted in 24% or more. Added Dec 6, after data-1's first banks gave no guilt and almost no shame: every kind rated harm to others low, and the spread check counts only the strongest word over all feelings.",
+    "seeds": 20000,
+    "min_share_per_feeling": 0.05,
+    "train_min_per_cell": 10
   },
   "lines": {
     "about": "k candidate lines per item. max_tokens is per item: a request for n items asks for n times it. items_per_request n above 1 puts n items' notes in one request (prompts.json write_batch); the two sides of a pair never share a request, and an item the reply leaves out or answers with the wrong count of lines is asked again alone. The teacher's reasoning is set per model in providers.json request_fields (Beam on Baseten: reasoning_effort minimal, its lightest; it always reasons, and providers.json adds its reasoning reserve once per request). items_per_request is 5 since Dec 6, the batching the Dec 5 handoff asked for: at Baseten's 15 requests a minute, one item a request is a fifth the speed.",
