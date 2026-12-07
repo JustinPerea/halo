@@ -105,7 +105,7 @@ def _filler(partition: str) -> dict:
               "memory": [f"filler {w[i]}"]} for i in range(16)]
     return {"about": "filler", "partition": partition, "people": people, "places": places, "topics": topics,
             "kinds": kinds, "headings": {k: k for k in HEADINGS}, "feel_phrases": {f: "filler" for f in FEELINGS},
-            "band_words": {b: f"filler {w[i]}" for i, b in enumerate(BAND_ORDER)},
+            "band_words": {b: f"grade {w[i]}" for i, b in enumerate(BAND_ORDER)},  # no word of feel_phrases
             "aim": {"at": "filler {name}", "nobody": "filler"}, "feel_none": "filler", "mind_none": "filler",
             "fixed_prompt": {"system": "filler", "ask": "filler {listener}"}}
 
@@ -284,6 +284,39 @@ class Drafter:
             rec["source"] = self.source
             out[i] = rec
         return out
+
+    def repair_template_part(self, bank: dict, key: str, reason: str) -> dict:
+        """Ask the teacher to rewrite one part of the shared template (feel_phrases, say) that breaks a rule, keeping
+        the rest of the template. The request is the template's own ask, then the part as it stands and the reason
+        (prompts.json repair_template_part), so the rules are the same as when it was drafted. Returns the bank
+        with the new part and a provenance note; up to draft_attempts tries, each told why the last one failed."""
+        system, ask = self.ask_messages("template", bank, None, "")
+        spec = self.prompts["sections"]["template"]
+        why = reason
+        for attempt in range(1, self.settings["draft_attempts"] + 1):
+            text = ask["content"] + "\n\n" + fill(self.prompts["repair_template_part"], key=key, reason=why,
+                                                   answer=json.dumps(bank[key], ensure_ascii=False))
+            reply = self.client.chat([system, {"role": "user", "content": text}], max_tokens=spec["max_tokens"],
+                                     temperature=self.settings["teacher"]["draft_temperature"])
+            try:
+                value = json_from_reply(reply.text)
+                if isinstance(value, dict) and set(value) == {key}:
+                    value = value[key]  # the part wrapped in its own key
+                candidate = {k: bank[k] for k in TEMPLATE_KEYS}
+                candidate[key] = value
+                check_section("template", candidate, bank["partition"], self.values)
+            except ValueError as e:
+                self.log(f"  {bank['partition']} template {key}: repair {attempt} not used: {e}")
+                why = str(e)
+                continue
+            out = copy.deepcopy(bank)
+            out[key] = value
+            out.setdefault("provenance", {}).setdefault("template_repairs", []).append(
+                {"part": key, "reason": reason, "source": self.source, "attempt": attempt,
+                 "repaired": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())})
+            return out
+        raise DraftFailed(f"{bank['partition']} template {key}: no usable repair in "
+                          f"{self.settings['draft_attempts']} attempts")
 
     def section(self, section: str, partition: str, bank: dict, other: dict | None, reason: str = ""):
         """Draft one section until it passes its checks. Returns (value, provenance).

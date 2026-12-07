@@ -116,6 +116,21 @@
     "calm", "excit", "delight", "resent", "embarrass", "ashamed", "sorry", "frustrat", "tense", "relax",
     "grumpy", "gloom", "miser", "terrif", "scared", "thrill", "bitter", "smil"
   ],
+  "feel_phrase_rule": {
+      "about": "A feel line is built as band word, feeling phrase, aim. The band word alone says how strong the feeling is, so a feeling phrase may not open with an article or determiner, and may not hold a word that states or colours strength (nor any of the bank's own band words). data-3's banks (7 December) had 'a heavy guilt' and 'a burning shame', so a note read 'slight a burning shame', and the word stayed the same in both copies of a pair. The lists are our own choice.",
+      "articles": ["a", "an", "the", "some", "any", "much", "more", "less", "such"],
+      "intensity_words": [
+        "slight", "slightly", "mild", "mildly", "moderate", "moderately", "strong", "strongly", "heavy", "heavily",
+        "sharp", "sharply", "burning", "deep", "deeply", "intense", "intensely", "overwhelming", "crushing",
+        "faint", "faintly", "little", "great", "huge", "big", "small", "extreme", "extremely", "sheer", "utter",
+        "utterly", "bitter", "raw", "searing", "tight", "weight", "weighty", "touch", "hint", "twinge", "pang",
+        "wave", "surge", "flood", "rush", "very", "so", "too", "quite", "rather", "really", "fierce", "keen",
+        "acute", "severe", "profound", "light", "soft", "gentle", "dull", "nagging", "growing", "rising",
+        "simmering", "boiling", "stinging", "gnawing", "piercing", "warm", "hot", "cold", "cool", "quiet", "high",
+        "low", "full", "total", "pure", "mere", "bare", "hard", "grave", "dire", "wild", "mounting", "sinking",
+        "bursting", "glowing"
+      ]
+    },
   "banned_words": [
       "reactivity",
       "half-life",

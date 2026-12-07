@@ -32,9 +32,11 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual((c["eval_strategy"], c["report_to"]), ("no", "none"))
         self.assertNotIn("test_size", c)
         self.assertTrue(c["packing"])
-        # Halo merges a packed batch above 1 into one row; 1 x 16 keeps 16 packs of max_length a step.
+        # Halo merges a packed batch above 1 into one row; 1 x 2 keeps 2 packs of max_length a step (about 60 rows),
+        # 2 epochs (Halo coordinator, 7 December).
         self.assertEqual(c["per_device_train_batch_size"], 1)
-        self.assertEqual(c["per_device_train_batch_size"] * c["gradient_accumulation_steps"] * c["max_length"], 65536)
+        self.assertEqual(c["per_device_train_batch_size"] * c["gradient_accumulation_steps"] * c["max_length"], 8192)
+        self.assertEqual(c["num_train_epochs"], 2.0)
         tp = yaml.safe_load(open(os.path.join(ENTRY, "cards", "third_party.json")))
         self.assertEqual(c["model_revision"], tp["models"][c["model_name_or_path"]]["revision"])
 

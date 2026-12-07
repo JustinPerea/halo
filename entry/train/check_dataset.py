@@ -13,7 +13,8 @@ configs/sft.py):
   train_on_completions_only trains on) are not empty. A template that never matches would leave nothing to train;
 - the optimizer steps in one epoch, from the token count: packs of max_length (at least total tokens / max_length,
   as packing cannot do better), divided by per_device_train_batch_size x gradient_accumulation_steps on one GPU.
-  The config's warmup_steps is compared with it.
+  The config's warmup_steps is compared with it, and warmup_at_5_percent gives 5% of all steps (at least 1), the
+  warmup the Halo coordinator set on 7 December.
 
 Prints a report and writes it as JSON with --out. Exit 0 when no row is refused and the warmup is shorter than an
 epoch, 1 otherwise. The tokenizer is read with local_files_only unless --allow-download.
@@ -87,6 +88,7 @@ def check(rows: list, cfg: dict, tokenizer) -> dict:
         "packs_at_least": packs, "rows_per_step": per_step, "steps_per_epoch_at_least": steps,
         "epochs": epochs, "total_steps_at_least": math.ceil(steps * epochs), "warmup_steps": warmup,
         "warmup_shorter_than_an_epoch": warmup < steps,
+        "warmup_at_5_percent": max(1, round(0.05 * math.ceil(steps * epochs))) if steps else 0,
     }
 
 

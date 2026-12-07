@@ -28,6 +28,8 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import copy
+import hashlib
 import math
 import os
 import shlex
@@ -41,7 +43,7 @@ from feeling_notes import avoid  # noqa: E402
 from datagen import build, filter as filt, lines  # noqa: E402
 from datagen.common import (FILTER_PATH, PROMPTS_PATH, SETTINGS_PATH, read_json, read_jsonl,  # noqa: E402
                             resolve_teacher, source_name, write_json, write_jsonl)
-from datagen.draft_bank import DraftFailed, Drafter, _summary, report_fails  # noqa: E402
+from datagen.draft_bank import TEMPLATE_KEYS, DraftFailed, Drafter, _summary, report_fails  # noqa: E402
 from eval.judge import load_prompt  # noqa: E402
 from eval.line_names import full_name_openers  # noqa: E402
 from feeling_notes import load_values  # noqa: E402
@@ -153,6 +155,53 @@ def estimate_main(argv) -> int:
     return 0
 
 
+ITEMS_BANK_ABOUT = ("The training bank the items were made from (sha256 of banks/train.json). The items step "
+                   "will not use items.jsonl with a different bank: move it aside to make new items.")
+
+
+def items_bank_path(run: str) -> str:
+    return os.path.join(run, "items_bank.json")
+
+
+def file_sha(path: str) -> str:
+    with open(path, "rb") as f:
+        return hashlib.sha256(f.read()).hexdigest()
+
+
+def items_bank_check(run: str, items_path: str, steps) -> None:
+    """Stop when items.jsonl was made from another training bank than the one in banks/ (a repaired bank, say).
+    Items made before the record existed (no items_bank.json) are used with a warning."""
+    rec_path = items_bank_path(run)
+    now = file_sha(os.path.join(run, "banks", "train.json"))
+    if not os.path.exists(rec_path):
+        log("items: no items_bank.json, so the bank the items came from is not known (items made before Dec 7)")
+        return
+    made = read_json(rec_path)["train_bank_sha256"]
+    if made != now:
+        raise SystemExit(f"items: items.jsonl was made from training bank {made[:12]}, but banks/train.json is "
+                         f"{now[:12]}; move items.jsonl, items_shortfall.json and items_bank.json aside and run "
+                         "the items step again")
+
+
+def checked_template(d, bank: dict, values: dict) -> tuple:
+    """(bank, repaired): the bank validated; a bank that breaks a rule in a part of the shared template (a rule
+    added after it was drafted, such as values.json's feel_phrase_rule) gets that part repaired by the teacher
+    (Drafter.repair_template_part) instead of stopping the step. Any other problem raises as before."""
+    repaired = False
+    for _ in range(len(TEMPLATE_KEYS)):
+        try:
+            return validate(bank, values), repaired
+        except ValueError as e:
+            where = str(e).split(":")[1].strip() if str(e).startswith("bank:") else ""
+            key = where.split(".")[0]
+            if key not in TEMPLATE_KEYS:
+                raise
+            log(f"bank: {bank['partition']} bank's template part {key} breaks a rule ({e}); repairing it")
+            bank = d.repair_template_part(bank, key, str(e))
+            repaired = True
+    return validate(bank, values), repaired
+
+
 def step_bank(run, teacher, prompts, settings, values):
     """Draft both banks, or check the ones there. A bank that fails the spread or coverage check, or a held-out
     bank that shares strings with the training bank, is repaired; the file it replaces is kept beside it as
@@ -162,8 +211,9 @@ def step_bank(run, teacher, prompts, settings, values):
     d = Drafter(teacher, prompts, settings, values, log=log)
     there = {p: os.path.exists(paths[p]) for p in paths}
     reports = {}
+    template_repaired = False
     if there["train"]:
-        train = validate(read_json(paths["train"]), values)
+        train, template_repaired = checked_template(d, read_json(paths["train"]), values)
         reports["train"] = [d.spread(train)]
         if report_fails(reports["train"][-1]):
             log(f"bank: the training bank fails its checks ({_summary(reports['train'][-1])}); redrafting its kinds")
@@ -173,9 +223,13 @@ def step_bank(run, teacher, prompts, settings, values):
         log("bank: drafting the training bank")
         train = d.bank("train", None)
         train, reports["train"] = d.fix_spread(train, None)
-    train_changed = not there["train"] or len(reports["train"]) > 1
+    train_changed = not there["train"] or len(reports["train"]) > 1 or template_repaired
     if there["heldout"]:
-        held = validate(read_json(paths["heldout"]), values)
+        held = read_json(paths["heldout"])
+        if template_repaired:  # the template is drafted once and shared: the held-out bank takes the repair
+            held.update({k: copy.deepcopy(train[k]) for k in TEMPLATE_KEYS})
+            held["provenance"]["template_repairs"] = copy.deepcopy(train["provenance"]["template_repairs"])
+        held = validate(held, values)
         last = d.spread(held)
         shared = d.clashes(train, held)
         if not shared and not report_fails(last) and not train_changed:
@@ -285,10 +339,13 @@ def _main(argv, make_clients) -> int:
             max_scan = args.items_max_scan or settings["items_max_scan"]
             items, shortfall = lines.training_items(train, values, args.per_cell, args.pairs, max_scan)
             write_jsonl(items_path, items)
+            write_json(items_bank_path(run), {"about": ITEMS_BANK_ABOUT, "train_bank_sha256": file_sha(
+                os.path.join(run, "banks", "train.json"))})
             write_json(os.path.join(run, "items_shortfall.json"),
                        [[c[0], c[1], n] for c, n in sorted(shortfall.items(), key=str)])
             log(f"items: {len(items)}; cells short after {max_scan} seeds: "
                 + (", ".join(f"{c[0]} {c[1]} ({n})" for c, n in sorted(shortfall.items(), key=str)) or "none"))
+        items_bank_check(run, items_path, steps)
         items = read_jsonl(items_path)
         if "lines" in steps:
             c = lines.write_lines(items, teacher, prompts, settings, lines_path, args.workers, log)

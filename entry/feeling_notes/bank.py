@@ -27,6 +27,17 @@ TEMPLATE_PARTS = ("headings", "feel_phrases", "band_words", "aim", "feel_none", 
                   "fixed_prompt")
 
 
+def feel_phrase_problem(phrase: str, rule: dict, band_words=frozenset()) -> str | None:
+    """Why a feeling phrase breaks values.json's feel_phrase_rule, or None. Words are matched whole, any case."""
+    words = re.findall(r"[a-z]+", phrase.lower())
+    if words and words[0] in rule.get("articles", []):
+        return f"opens with {words[0]!r}"
+    hits = [w for w in words if w in rule.get("intensity_words", []) or w in band_words]
+    if hits:
+        return f"holds a word that states strength ({hits[0]!r})"
+    return None
+
+
 def rating_of(kind: dict) -> Rating:
     """The fixed Rating of an event kind, built from the short keys used in the bank file."""
     r = kind["rating"]
@@ -150,6 +161,13 @@ def validate(bank: dict, values: dict | None = None) -> dict:
     _keys(bank.get("band_words"), "band_words", BAND_ORDER)
     for key, v in bank["band_words"].items():
         _string(v, f"band_words.{key}")
+    rule = (values or {}).get("scene_spread", {}).get("feel_phrase_rule")
+    if rule:
+        band = {w for b in bank["band_words"].values() for w in re.findall(r"[a-z]+", b.lower())}
+        for key, v in bank["feel_phrases"].items():
+            why = feel_phrase_problem(v, rule, band)
+            if why:
+                _fail(f"feel_phrases.{key}", f"{why}: {v!r}; the band word alone says how strong a feeling is")
     _keys(bank.get("aim"), "aim", ("at", "nobody"))
     _string(bank["aim"]["at"], "aim.at", ("name",))
     if "{name}" not in bank["aim"]["at"]:

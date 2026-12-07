@@ -46,6 +46,7 @@ class TokenizerTests(unittest.TestCase):
         self.assertGreater(rep["completion_tokens"]["median"], 0)
         self.assertEqual(rep["steps_per_epoch_at_least"], 1)
         self.assertFalse(rep["warmup_shorter_than_an_epoch"])
+        self.assertEqual(rep["warmup_at_5_percent"], 1)
 
     def test_long_rows_and_a_template_that_never_matches_are_refused(self):
         rep = cd.check([row(user="word " * 50)], dict(CFG, max_length=40), self.tok)
