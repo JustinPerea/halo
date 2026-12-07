@@ -15,7 +15,7 @@ EXAMPLE = os.path.join(ENTRY, "..", "..", "..", "halo-private", "examples", "sft
                        "qwen3-4b-ultrachat-lora.yaml")
 NOTES = os.path.join(ENTRY, "..", "implementation-notes.md")
 # Standard trainer arguments added to the example's keys (trl's SFTConfig extends transformers' TrainingArguments).
-ADDED = {"seed", "data_seed", "model_revision"}  # model_revision: trl's ModelConfig
+ADDED = {"seed", "data_seed", "model_revision", "full_determinism"}  # model_revision: trl's ModelConfig
 
 
 class ConfigTests(unittest.TestCase):
@@ -46,6 +46,10 @@ class ConfigTests(unittest.TestCase):
             example = yaml.safe_load(f)
         self.assertEqual(set(self.cfg) - set(example), ADDED)
         self.assertEqual(self.cfg["lora_target_modules"], example["lora_target_modules"])
+
+    def test_training_is_deterministic(self):
+        # Two runs with it gave bitwise identical adapters (data3-sft-det-1 and -2); without it they differed.
+        self.assertIs(self.cfg["full_determinism"], True)
 
     def test_with_dataset_rewrites_only_the_dataset(self):
         with tempfile.TemporaryDirectory() as d:

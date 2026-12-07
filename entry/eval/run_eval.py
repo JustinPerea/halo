@@ -24,8 +24,9 @@ steps hold it one after the other (generation server, judge, general check's ser
 
 Settings come from eval/eval_settings.json (or --settings); --seed replaces the sampling seed, for the
 judges' reruns with several seeds. A run folder holds one run: a second command on it with other settings,
-seed, bank or model is refused. The fine-tuned model (--role tuned) is refused
-while that file is not frozen. A pair scores 1 when E_high - E_low >= tie_width, 0.5 for a tie and 0 for a
+seed, bank or model is refused. The fine-tuned model (--role tuned) is refused on a held-out bank
+while that file is not frozen; on the training bank (dev items, eval/dev_items.py) it runs, as those items are
+not held out. A pair scores 1 when E_high - E_low >= tie_width, 0.5 for a tie and 0 for a
 reversal; with several samples per item, sample j of the low item is paired with sample j of the high item and
 a pair's score is the mean over samples.
 """
@@ -125,28 +126,30 @@ def clean_reply(reply: str) -> str:
 
 # ---- settings ----------------------------------------------------------------------------------------------
 
-def check_settings(settings: dict, prompt: dict, role: str) -> None:
+def check_settings(settings: dict, prompt: dict, role: str, partition: str | None = None) -> None:
     """Raise ValueError when the judge prompt is not the frozen one or the fine-tuned model is asked for too
-    early. The judge model and revision in the settings are the ones the order protocol fixes (a test of the
-    private pilot checks the two agree)."""
+    early: on any bank but the training one (partition "train") before the settings are frozen. The judge model
+    and revision in the settings are the ones the order protocol fixes (a test of the private pilot checks the
+    two agree)."""
     j = settings["judge"]
     if not prompt_sha(prompt).startswith(j["prompt_sha256_start"]):
         raise ValueError("the judge prompt is not the frozen one (sha256 does not start "
                          f"{j['prompt_sha256_start']})")
-    if role == "tuned" and not settings.get("frozen"):
-        raise ValueError("the eval settings are not frozen yet (PLAN piece 8); the fine-tuned model is not run")
+    if role == "tuned" and not settings.get("frozen") and partition != "train":
+        raise ValueError("the eval settings are not frozen yet (PLAN piece 8); the fine-tuned model is not run "
+                         "on a held-out bank")
 
 
 # ---- items -------------------------------------------------------------------------------------------------
 
-def make_items(bank: dict, values: dict, counts: dict) -> tuple:
+def make_items(bank: dict, values: dict, counts: dict, namespaces: tuple = NAMESPACES) -> tuple:
     """(items, pairs): two items per pair (ids <ns>-<seed>-low / -high), and {pair id: facts of the pair}.
 
     counts is eval_settings.json's "pairs": a count per namespace, and optionally per_word (draw per note word,
     eval.pairs.word_quotas), shown_only and feeling_cap, as eval.pairs.draw_pairs takes them.
     """
     items, pairs = [], {}
-    for ns in NAMESPACES:
+    for ns in namespaces:
         if not counts.get(ns):
             continue
         quotas = word_quotas(counts[ns]) if counts.get("per_word") else None
@@ -563,7 +566,7 @@ def main(argv=None, tokenizer=None, transformers_backend=None) -> int:
         log("note: --role tuned without --lora scores --model as given")
     prompt = judge.load_prompt()
     try:
-        check_settings(settings, prompt, args.role)
+        check_settings(settings, prompt, args.role, read_json(args.bank).get("partition"))
     except ValueError as e:
         log(f"run_eval: refused: {e}")
         return 2

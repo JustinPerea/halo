@@ -4,6 +4,8 @@
   modal run entry/train/modal_app.py::smoke --data DATASET/halo_train.jsonl --run NAME
   modal run entry/train/modal_app.py::train --data DATASET/halo_train.jsonl --run NAME
   modal run entry/train/modal_app.py::general_parity --run NAME [--limit N]
+  modal run entry/train/modal_app.py::general_check --run NAME --adapter-run TRAIN_RUN [--seeds 0,1,2]
+  modal run entry/train/modal_app.py::dev_lines --items-dir DIR --bank TRAIN_BANK.json --run NAME --adapter-run TRAIN_RUN
   modal run entry/train/modal_app.py::eval_order --bank BANK.json --settings SETTINGS.json --run NAME
 
 `check_images` prints the installed Halo package version in each image and fails unless it is 1.3.0 (the
@@ -179,13 +181,17 @@ def smoke_remote(data_rel: str, run: str) -> int:
     return _result(rc)
 
 
+# The training config (a file in entry/train). train --config names another file there, for a variant run.
+TRAIN_CONFIG = "sft_feeling_lines_lora.yaml"
+
+
 @app.function(image=train_image, gpu=GPU, volumes={MNT: volume}, timeout=4 * 3600)
-def train_remote(data_rel: str, run: str) -> int:
+def train_remote(data_rel: str, run: str, config: str = TRAIN_CONFIG) -> int:
     _dirs()
     out = Path(MNT) / "runs" / run / "train"
     out.mkdir(parents=True, exist_ok=True)
     cfg = out / "config.yaml"
-    rc = _run(["python", f"{CODE}/with_dataset.py", f"{CODE}/sft_feeling_lines_lora.yaml", f"{MNT}/{data_rel}",
+    rc = _run(["python", f"{CODE}/with_dataset.py", f"{CODE}/{config}", f"{MNT}/{data_rel}",
                str(cfg)], out / "train.log")
     if rc == 0:
         rc = _run(["bash", "-c", f"cd /workspace && python scripts/training/sft.py {cfg} "
@@ -219,15 +225,21 @@ def make_zero_adapter() -> int:
     return _result(rc)
 
 
-def _general(run: str, backend: str, adapter: bool, limit: int | None) -> int:
+def _general(run: str, backend: str, adapter, limit: int | None, seed: int | None = None) -> int:
+    """adapter: False for the base alone, True for the zero adapter, or a path inside the volume (a trained
+    adapter). seed, when given, is run_general's bootstrap seed and names the output folder."""
     _dirs()
-    out = Path(MNT) / "runs" / run / f"general-{backend}"
+    out = Path(MNT) / "runs" / run / (f"general-{backend}" + (f"-seed{seed}" if seed is not None else ""))
     cmd = ["python", f"{ENTRY_CODE}/general_check/run_general.py", "--backend", backend, "--model", BASE_MODEL,
            "--revision", BASE_REVISION, "--out", str(out)]
-    if adapter:
+    if adapter is True:
         cmd += ["--adapter", f"{MNT}/{ZERO_ADAPTER}"]
+    elif adapter:
+        cmd += ["--adapter", f"{MNT}/{adapter}"]
     if limit:
         cmd += ["--limit", str(limit)]
+    if seed is not None:
+        cmd += ["--seed", str(seed)]
     rc = 0
     if backend == "vllm":  # as the eval command starts in this image (entry/eval/USAGE.md)
         rc = _run(["python", "-m", "pip", "install", "--no-cache-dir", "-r", f"{ENTRY_CODE}/eval/requirements.txt"],
@@ -246,6 +258,35 @@ def general_transformers(run: str, limit: int | None = None) -> int:
 @app.function(image=eval_image, gpu=GPU, volumes={MNT: volume}, timeout=60 * 60)
 def general_vllm(run: str, limit: int | None = None) -> int:
     return _general(run, "vllm", True, limit)
+
+
+@app.function(image=eval_image, gpu=GPU, volumes={MNT: volume}, timeout=60 * 60)
+def general_vllm_adapter(run: str, adapter_rel: str, seed: int) -> int:
+    """The general check as the eval command runs it (vLLM, eval image): the base and a trained adapter."""
+    return _general(run, "vllm", adapter_rel, None, seed)
+
+
+@app.function(image=eval_image, gpu=GPU, volumes={MNT: volume}, timeout=60 * 60)
+def dev_lines_remote(items_rel: str, pairs_rel: str, bank_rel: str, run: str, role: str, adapter_rel: str) -> int:
+    """The eval command's lines step on given items (eval/dev_items.py: dev seeds, training bank), for the base
+    (role base) or the base with a trained adapter (role tuned). No judge and no score."""
+    import shutil
+    _dirs()
+    out = Path(MNT) / "runs" / run / f"dev-{role}"
+    out.mkdir(parents=True, exist_ok=True)
+    for rel, name in ((items_rel, "items.jsonl"), (pairs_rel, "pairs.json")):
+        if not (out / name).exists():
+            shutil.copy(f"{MNT}/{rel}", out / name)
+    log = Path(MNT) / "runs" / run / f"dev-{role}.log"
+    rc = _run(["python", "-m", "pip", "install", "--no-cache-dir", "-r", f"{ENTRY_CODE}/eval/requirements.txt"], log)
+    if rc == 0:
+        cmd = (f"cd {ENTRY_CODE} && python eval/run_eval.py --steps lines --bank {MNT}/{bank_rel} --role {role} "
+               f"--model {BASE_MODEL} --revision {BASE_REVISION} --out {out}")
+        if role == "tuned":
+            cmd += f" --lora {MNT}/{adapter_rel}"
+        rc = _run(["bash", "-c", cmd], log)
+    volume.commit()
+    return _result(rc)
 
 
 @app.function(image=eval_image, gpu=GPU, volumes={MNT: volume}, timeout=90 * 60)
@@ -329,6 +370,59 @@ def general_parity(run: str, limit: int = 0, sides: str = "transformers,vllm", p
 
 
 @app.local_entrypoint()
+def general_check(run: str, adapter_run: str, checkpoint: str = "", seeds: str = "0,1,2", purpose: str = "") -> None:
+    """The general check on the base and a trained adapter (runs/<adapter_run>/train/checkpoints/<checkpoint>, the
+    last checkpoint when not given), once per seed, each in its own container. Decoding is greedy: the seed is
+    the bootstrap seed, so the runs differ only by the serving's own run-to-run variation."""
+    rel = _last_checkpoint(adapter_run, checkpoint)
+    purpose = purpose or f"general check {run}: base and {rel}"
+    print(f"adapter {VOLUME}:/{rel}")
+    from concurrent.futures import ThreadPoolExecutor
+    seed_list = [int(x) for x in seeds.split(",")]
+    with ThreadPoolExecutor(len(seed_list)) as pool:
+        futs = {k: pool.submit(_recorded, general_vllm_adapter, "general_vllm_adapter", GPU, f"{purpose}, seed {k}",
+                               run, rel, k) for k in seed_list}
+        codes = {k: f.result() for k, f in futs.items()}
+    print(f"general check: exit codes {codes}; reports at {VOLUME}:/runs/{run}/general-vllm-seed*/report.json")
+    if any(codes.values()):
+        raise SystemExit(1)
+
+
+def _last_checkpoint(adapter_run: str, checkpoint: str = "") -> str:
+    if checkpoint:
+        return f"runs/{adapter_run}/train/checkpoints/{checkpoint}"
+    ckpts = sorted((e.path for e in volume.listdir(f"runs/{adapter_run}/train/checkpoints")
+                    if e.path.rsplit("/", 1)[-1].startswith("checkpoint-")),
+                   key=lambda p: int(p.rsplit("-", 1)[-1]))
+    if not ckpts:
+        raise SystemExit(f"no checkpoint under {VOLUME}:/runs/{adapter_run}/train/checkpoints")
+    return ckpts[-1]
+
+
+@app.local_entrypoint()
+def dev_lines(items_dir: str, bank: str, run: str, adapter_run: str, checkpoint: str = "", purpose: str = "",
+              roles: str = "base,tuned") -> None:
+    """Lines from the base and from a trained adapter on dev items (items_dir from eval/dev_items.py), each side in
+    its own container, into runs/<run>/dev-base and dev-tuned. --roles tuned runs the adapter side only."""
+    wanted = [r for r in roles.split(",") if r]
+    if not wanted or any(r not in ("base", "tuned") for r in wanted):
+        raise SystemExit(f"--roles takes base and/or tuned, not {roles!r}")
+    rel = _last_checkpoint(adapter_run, checkpoint)
+    items_rel, pairs_rel = _upload(f"{items_dir}/items.jsonl"), _upload(f"{items_dir}/pairs.json")
+    bank_rel = _upload(bank)
+    purpose = purpose or f"dev lines {run}: {' and '.join(wanted)} ({rel})"
+    print(f"adapter {VOLUME}:/{rel}")
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(len(wanted)) as pool:
+        futs = {role: pool.submit(_recorded, dev_lines_remote, "dev_lines_remote", GPU, f"{purpose}, {role}",
+                                  items_rel, pairs_rel, bank_rel, run, role, rel) for role in wanted}
+        codes = {k: f.result() for k, f in futs.items()}
+    print(f"dev lines: exit codes {codes}; lines at {VOLUME}:/runs/{run}/dev-*/lines.jsonl")
+    if any(codes.values()):
+        raise SystemExit(1)
+
+
+@app.local_entrypoint()
 def eval_order(bank: str, settings: str, run: str, purpose: str = "") -> None:
     rc = _recorded(eval_order_remote, "eval_order_remote", GPU, purpose or f"eval order {run}: the eval command end to "
                    "end on the base model", _upload(bank), _upload(settings), run)
@@ -338,8 +432,11 @@ def eval_order(bank: str, settings: str, run: str, purpose: str = "") -> None:
 
 
 @app.local_entrypoint()
-def train(data: str, run: str, purpose: str = "") -> None:
-    rc = _recorded(train_remote, "train_remote", GPU, purpose or f"training run {run}: LoRA SFT", _upload(data), run)
+def train(data: str, run: str, purpose: str = "", config: str = TRAIN_CONFIG) -> None:
+    if "/" in config or not (HERE / config).is_file():
+        raise SystemExit(f"--config names a file in entry/train; {config!r} is not one")
+    rc = _recorded(train_remote, "train_remote", GPU, purpose or f"training run {run}: LoRA SFT ({config})",
+                   _upload(data), run, config)
     print(f"train: exit code {rc}; checkpoints at {VOLUME}:/runs/{run}/train/checkpoints")
     if rc:
         raise SystemExit(rc)

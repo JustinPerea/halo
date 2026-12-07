@@ -152,6 +152,9 @@ class PartsTests(unittest.TestCase):
         run_eval.check_settings(settings(), PROMPT, "base")
         with self.assertRaises(ValueError):
             run_eval.check_settings(settings(), PROMPT, "tuned")
+        with self.assertRaises(ValueError):
+            run_eval.check_settings(settings(), PROMPT, "tuned", "heldout")
+        run_eval.check_settings(settings(), PROMPT, "tuned", "train")   # dev items read the training bank
         run_eval.check_settings(settings(frozen=True), PROMPT, "tuned")
         other = dict(PROMPT, system=PROMPT["system"] + " ")
         with self.assertRaises(ValueError):

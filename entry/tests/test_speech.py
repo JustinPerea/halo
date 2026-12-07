@@ -117,6 +117,18 @@ class StatedFeeling(unittest.TestCase):
                            ("I'm ashamed of the stain.", "ashamed")):
             self.assertEqual(speech.stated_feeling_words(line, self.ITEM, self.nouns()), [word], line)
 
+    def test_inflected_forms_of_the_word_lists_are_caught(self):
+        # The rebuild found these in data-3's rows beyond the first count: grieves (6), joys, angrier.
+        nouns = self.nouns()
+        sad = {"noted": [["sadness", "mild", None]], "messages": [{}, {"content": "Feel\nmild sorrow aimed at no one"}]}
+        self.assertEqual(speech.stated_feeling_words("It grieves me to see it.", sad, nouns), ["grieves"])
+        happy = {"noted": [["happiness", "mild", None]],
+                 "messages": [{}, {"content": "Feel\nmild sense of joy aimed at no one"}]}
+        self.assertEqual(speech.stated_feeling_words("One of the small joys of the job.", happy, nouns), ["joys"])
+        cross = {"noted": [["irritation", "strong", None]],
+                 "messages": [{}, {"content": "Feel\nstrong annoyance aimed at no one"}]}
+        self.assertEqual(speech.stated_feeling_words("I've never been angrier at a cart.", cross, nouns), ["angrier"])
+
     def test_other_words_pass(self):
         for line in ("Press the dough flat.", "It was a sham sale.", "Pass me the pressing iron."):
             self.assertEqual(speech.stated_feeling_words(line, self.ITEM, self.nouns()), [], line)
