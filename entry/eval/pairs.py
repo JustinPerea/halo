@@ -8,13 +8,42 @@ with no pair, or whose pair has no feeling with a different word, is skipped.
 
 These are the rules of the pair round (pilot/make_pair_items.py), moved here so the published eval can use them;
 a test checks the two give the same pairs.
+
+Two options, both off by default (the frozen unit and the eval as drawn so far use neither):
+
+- quotas: {high word: count}. The draw is per note word, as the training items are drawn per cell: walking the
+  seeds upward, a pair is taken only while the quota of its feeling's word in the high copy is short. A pair
+  whose word has no quota, or whose quota is full, is skipped. word_quotas() splits a count evenly over words.
+- shown_only: a pair is taken only when both copies' notes show its feeling. A v2 note shows at most two
+  feelings, so the feeling whose word rises most can be left out of both notes; the writer then has nothing to
+  show it from.
 """
 from __future__ import annotations
 
 from feeling_notes.feelings import FEELINGS
 from feeling_notes.rng import Draws
-from feeling_notes.scenes import namespace_range, pair_from_seed, words
+from feeling_notes.scenes import namespace_range, noted, pair_from_seed, words
 from feeling_notes.words import band_index
+
+# The words a pair's feeling can have in the high copy, strongest first. A pair's feeling rises by at least one
+# word, so it is never "none" in the high copy. "slight" is left out for data-3: with v2 notes on its held-out bank
+# no pair had it in 1.19 million seeds of the pilot (from 9010399), eval and fresh ranges (counted 7 December), so
+# a quota for it would not fill. Other banks can differ: label set 2b, v1 notes on data-2's held-out bank, had 21
+# of 100 pairs at slight. word_quotas() takes the words as an argument.
+PAIR_WORDS = ("strong", "moderate", "mild")
+
+
+def word_quotas(n: int, words=PAIR_WORDS) -> dict:
+    """n split evenly over the words; the remainder goes one each to the words listed first (the strongest)."""
+    if n < 0:
+        raise ValueError(f"a pair count must be 0 or more, got {n}")
+    base, extra = divmod(n, len(words))
+    return {w: base + (i < extra) for i, w in enumerate(words)}
+
+
+def shown_in_both(feeling: str, low, high, values: dict) -> bool:
+    """Whether both copies' notes show the feeling."""
+    return all(feeling in [r[0] for r in noted(s, values)] for s in (low, high))
 
 
 def choose_feeling(seed: int, low_words: dict, high_words: dict) -> str | None:
@@ -32,25 +61,34 @@ def choose_feeling(seed: int, low_words: dict, high_words: dict) -> str | None:
 
 
 def draw_pairs(namespace: str, n: int, bank: dict, values: dict, start: int | None = None,
-               skip=frozenset()) -> list:
+               skip=frozenset(), quotas: dict | None = None, shown_only: bool = False) -> list:
     """The first n pairs from `start` (default: the namespace's first seed) upward, skipping seeds in `skip`.
 
+    With quotas ({high word: count}, summing to n) a pair is taken only while its word's quota is short; with
+    shown_only only when both notes show its feeling (see the module's docstring).
     Returns a list of dicts: seed, feeling, low and high scenes, and the low and high words of the feeling.
     Raises ValueError when the namespace runs out first.
     """
+    if quotas is not None and sum(quotas.values()) != n:
+        raise ValueError(f"the quotas sum to {sum(quotas.values())}, not {n}")
     lo, hi = namespace_range(namespace, values)
     seed = lo if start is None else start
-    out = []
+    out, taken = [], {}
     while len(out) < n:
         if seed >= hi:
-            raise ValueError(f"found {len(out)} of {n} pairs before the end of namespace {namespace!r}")
+            short = "" if quotas is None else " (short: " + ", ".join(
+                f"{w} {quotas[w] - taken.get(w, 0)}" for w in quotas if taken.get(w, 0) < quotas[w]) + ")"
+            raise ValueError(f"found {len(out)} of {n} pairs before the end of namespace {namespace!r}{short}")
         if seed not in skip:
             pair = pair_from_seed(seed, namespace, bank, values)
             if pair is not None:
                 low, high = pair
                 lw, hw = words(low, values), words(high, values)
                 feeling = choose_feeling(seed, lw, hw)
-                if feeling is not None:
+                if (feeling is not None
+                        and (quotas is None or taken.get(hw[feeling], 0) < quotas.get(hw[feeling], 0))
+                        and (not shown_only or shown_in_both(feeling, low, high, values))):
+                    taken[hw[feeling]] = taken.get(hw[feeling], 0) + 1
                     out.append({"seed": seed, "feeling": feeling, "low": low, "high": high,
                                 "low_word": lw[feeling], "high_word": hw[feeling]})
         seed += 1
