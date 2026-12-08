@@ -33,7 +33,6 @@ CODE_PATHS = {
     "baseten": ["entry/datagen/", "entry/providers/client.py"],
     "nebius": ["entry/datagen/", "entry/providers/client.py"],
     "openrouter": ["entry/providers/client.py"],
-    "whitecircle": ["entry/wc_audit/"],
 }
 
 

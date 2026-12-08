@@ -11,7 +11,13 @@ ENTRY = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ENTRY)
 from submission import platforms  # noqa: E402
 
-SPEC = json.load(open(platforms.SPEC_PATH))
+SHIPPED_SPEC = json.load(open(platforms.SPEC_PATH))
+# The shipped spec has no White Circle entry (this entry is not in that track); the tests still cover how one renders.
+SPEC = copy.deepcopy(SHIPPED_SPEC)
+SPEC["partners"].append({
+    "key": "white-circle", "ledger": "whitecircle", "name": "White Circle",
+    "what": "An audit, not a reward. Nothing in training read its results, and it was not used as an RL reward.",
+    "code": ["entry/datagen/"]})
 SETTINGS = json.load(open(platforms.SETTINGS_PATH))
 TRACKS = ["modal", "baseten", "nebius", "white-circle"]
 
@@ -46,11 +52,11 @@ class Fork(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.fork = self.tmp.name
-        for p in ("entry/train/modal_app.py", "entry/train/modal_blackwell.py", "entry/providers/client.py",
+        for p in ("entry/train/modal_app.py", "entry/providers/client.py",
                   "entry/datagen/filter.py", "pilot/modal_amendment1.py"):
             os.makedirs(os.path.dirname(os.path.join(self.fork, p)), exist_ok=True)
             open(os.path.join(self.fork, p), "w").close()
-        for d in ("entry/datagen", "entry/wc_audit"):
+        for d in ("entry/datagen",):
             os.makedirs(os.path.join(self.fork, d), exist_ok=True)
 
     def tearDown(self):
@@ -108,20 +114,20 @@ class Fork(unittest.TestCase):
             self.render(spec=spec)
 
     def test_refuses_a_missing_code_link(self):
-        os.remove(os.path.join(self.fork, "entry/train/modal_blackwell.py"))
-        with self.assertRaisesRegex(platforms.PlatformsError, "modal_blackwell"):
+        os.remove(os.path.join(self.fork, "entry/providers/client.py"))
+        with self.assertRaisesRegex(platforms.PlatformsError, "client.py"):
             self.render()
 
 
 class Shipped(unittest.TestCase):
     def test_spec_covers_the_chosen_tracks(self):
-        keys = [p["key"] for p in SPEC["partners"]]
+        keys = [p["key"] for p in SHIPPED_SPEC["partners"]]
         for t in SETTINGS["partner_tracks"] or []:
             self.assertIn(t, keys)
 
     def test_shipped_code_links_exist(self):
         fork = os.path.dirname(ENTRY)
-        for p in SPEC["partners"]:
+        for p in SHIPPED_SPEC["partners"]:
             for c in p["code"]:
                 self.assertTrue(platforms.in_entry(c, fork), c)
 
