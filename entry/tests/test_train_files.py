@@ -111,6 +111,27 @@ class SmokeScriptTests(unittest.TestCase):
         self.assertEqual(subprocess.run(["bash", "-n", self.path]).returncode, 0)
         self.assertIn("import halo.model_loading.model_preparation, halo.model_loading.finalization", self.script)
 
+    def test_saves_the_adapter_at_step_5(self):
+        self.assertIn("--max_steps=5", self.script)
+        self.assertIn("--save_strategy=steps", self.script)
+        self.assertIn("--save_steps=5", self.script)
+        self.assertNotIn("--save_strategy=no", self.script)
+
+    def test_names_only_the_ministral_config_as_its_default(self):
+        names = re.findall(r"[\w.-]+\.yaml", self.script)
+        self.assertEqual(set(names), {"sft_feeling_lines_lora_ministral3.yaml", "config.yaml"})
+        self.assertIn('config="${4:-$here/sft_feeling_lines_lora_ministral3.yaml}"', self.script)
+
+    def test_checks_rendered_rows_and_adapter_keys(self):
+        self.assertIn("STOP: D-07", self.script)
+        self.assertIn("The current date is", self.script)
+        self.assertIn("STOP: adapter", self.script)
+        self.assertIn("base_model.model.model.language_model.layers.", self.script)
+        self.assertIn("checkpoint-5/adapter_model.safetensors", self.script)
+
+
+
+
 
 class HaloVersionCheckTests(unittest.TestCase):
     """modal_app's image check names Halo 1.3.0 and fails on any other version. modal itself is not needed: the
