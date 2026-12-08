@@ -1,0 +1,9 @@
+{
+  "about": "Each route is the vLLM flags one Ministral 3 serving path needs, passed to the generation server only (run_eval.py --serve-arg). Base and tuned always share the route (D-09). hf: the Hub files as they are. mistral: Mistral's own formats. merged: the tuned role serves a merged folder on the hf flags and the base serves the Hub model on the same flags; the merge step is added only if the adapter cannot be served beside the base. chosen is set once the serving test has run.",
+  "routes": {
+    "hf": ["--config-format", "hf", "--load-format", "hf", "--tokenizer-mode", "hf"],
+    "mistral": ["--config-format", "mistral", "--load-format", "mistral", "--tokenizer-mode", "mistral"],
+    "merged": ["--config-format", "hf", "--load-format", "hf", "--tokenizer-mode", "hf"]
+  },
+  "chosen": null
+}

@@ -181,6 +181,67 @@ class HaloVersionCheckTests(unittest.TestCase):
         self.assertIn("halo_version_check(required=False)", src)
 
 
+class RouteTests(unittest.TestCase):
+    """dev_lines serves both roles on a named route of eval/serve_routes.json. modal is not needed: the route
+    function is read from modal_app.py and run here."""
+
+    def setUp(self):
+        with open(os.path.join(TRAIN, "modal_app.py"), encoding="utf-8") as f:
+            self.src = f.read()
+        tree = ast.parse(self.src)
+        keep = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "_route_flags"]
+        ns = {"json": __import__("json"), "Path": __import__("pathlib").Path, "ROUTES": None}
+        exec(compile(ast.Module(body=keep, type_ignores=[]), "modal_app", "exec"), ns)
+        self.route_flags = ns["_route_flags"]
+        self.routes_path = os.path.join(ENTRY, "eval", "serve_routes.json")
+        self.dev_lines = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "dev_lines")
+
+    def table(self, chosen):
+        import json
+        d = tempfile.mkdtemp()
+        self.addCleanup(__import__("shutil").rmtree, d)
+        path = os.path.join(d, "serve_routes.json")
+        with open(path, "w") as f:
+            json.dump({"routes": {"a": ["--x", "1"], "b": ["--y"]}, "chosen": chosen}, f)
+        return __import__("pathlib").Path(path)
+
+    def test_shipped_routes(self):
+        import json
+        with open(self.routes_path, encoding="utf-8") as f:
+            table = json.load(f)
+        self.assertEqual(set(table["routes"]), {"hf", "mistral", "merged"})
+        self.assertEqual(table["routes"]["hf"], ["--config-format", "hf", "--load-format", "hf",
+                                                 "--tokenizer-mode", "hf"])
+        self.assertIsNone(table["chosen"])  # set by plan 01-04 after the serving test
+
+    def test_named_route_wins_over_chosen(self):
+        self.assertEqual(self.route_flags("b", self.table("a")), ("b", ["--y"]))
+
+    def test_chosen_is_the_default(self):
+        self.assertEqual(self.route_flags("", self.table("a")), ("a", ["--x", "1"]))
+
+    def test_neither_named_nor_chosen_stops_and_names_the_file(self):
+        with self.assertRaises(SystemExit) as cm:
+            self.route_flags("", self.table(None))
+        self.assertIn("serve_routes.json", str(cm.exception))
+
+    def test_unknown_route_lists_the_known_ones(self):
+        with self.assertRaises(SystemExit) as cm:
+            self.route_flags("zz", self.table("a"))
+        self.assertIn("a, b", str(cm.exception))
+
+    def test_base_alone_needs_no_adapter_run_and_stage_is_selectable(self):
+        args = {a.arg: d for a, d in zip(self.dev_lines.args.args[-len(self.dev_lines.args.defaults):],
+                                         self.dev_lines.args.defaults)}
+        self.assertEqual(args["adapter_run"].value, "")
+        self.assertEqual(args["adapter_stage"].value, "train")
+        self.assertEqual(args["route"].value, "")
+
+    def test_remote_passes_each_flag_as_a_serve_arg(self):
+        self.assertIn('--serve-arg={shlex.quote(tok)}', self.src)
+        self.assertIn("json.loads(serve_args)", self.src)
+
+
 class EvalImageTests(unittest.TestCase):
     """The vLLM image is set up as Halo's Modal guide says: Modal's client installed into it, its own PYTHONPATH
     kept (the first entry loads Halo's vLLM patches), and a `python` on the path, without which Modal cannot read

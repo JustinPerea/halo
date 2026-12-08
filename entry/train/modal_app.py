@@ -12,7 +12,7 @@
       --adapter-run TRAIN_RUN [--seeds 0,1,2] [--roles base,tuned]
 
 `check_images` prints the installed Halo package version in each image and fails unless it is 1.3.0 (the
-training image must have it; the eval image is checked only if Halo is installed there). `smoke` runs entry/train/smoke.sh: the import check, 5 training steps and the Triton warning check. `train` runs
+training image must have it; the eval image is checked only if Halo is installed there). `smoke` runs entry/train/smoke.sh: the import check, the rendered-row check, 5 training steps with the adapter saved at step 5, and the adapter-key check. `train` runs
 the full LoRA SFT of entry/train/sft_feeling_lines_lora_ministral3.yaml. The dataset file is copied to the volume under
 inputs/<sha256 prefix>-<name>, so a run names the exact data it read; checkpoints and logs go to runs/<NAME>/.
 `general_parity` scores the base model's general check twice, through transformers in the training image and
@@ -34,6 +34,8 @@ No secret is attached: the model and data are public, as in the judges' rerun.
 from __future__ import annotations
 
 import hashlib
+import json
+import shlex
 import subprocess
 import sys
 from pathlib import Path
@@ -41,6 +43,7 @@ from pathlib import Path
 import modal
 
 HERE = Path(__file__).resolve().parent
+ROUTES = HERE.parent / "eval" / "serve_routes.json"
 TRAIN_IMAGE = "public.ecr.aws/whitecircle/halo:hopper-1.3.0"
 EVAL_IMAGE = "public.ecr.aws/whitecircle/halo:vllm-0.32.0-1.3.0"
 VOLUME = "halo-vis-runs"
@@ -287,9 +290,11 @@ def general_vllm_adapter(run: str, adapter_rel: str, seed: int) -> int:
 
 
 @app.function(image=eval_image, gpu=GPU, volumes={MNT: volume}, timeout=TIMEOUTS["dev_lines_remote"])
-def dev_lines_remote(items_rel: str, pairs_rel: str, bank_rel: str, run: str, role: str, adapter_rel: str) -> int:
+def dev_lines_remote(items_rel: str, pairs_rel: str, bank_rel: str, run: str, role: str, adapter_rel: str,
+                     serve_args: str) -> int:
     """The eval command's lines step on given items (eval/dev_items.py: dev seeds, training bank), for the base
-    (role base) or the base with a trained adapter (role tuned). No judge and no score."""
+    (role base) or the base with a trained adapter (role tuned). No judge and no score. serve_args is the JSON list
+    of one serving route's flags, given to the generation server for both roles."""
     import shutil
     _dirs()
     out = Path(MNT) / "runs" / run / f"dev-{role}"
@@ -304,6 +309,7 @@ def dev_lines_remote(items_rel: str, pairs_rel: str, bank_rel: str, run: str, ro
                f"--model {BASE_MODEL} --revision {BASE_REVISION} --out {out}")
         if role == "tuned":
             cmd += f" --lora {MNT}/{adapter_rel}"
+        cmd += "".join(f" --serve-arg={shlex.quote(tok)}" for tok in json.loads(serve_args))
         rc = _run(["bash", "-c", cmd], log)
     volume.commit()
     return _result(rc)
@@ -452,34 +458,57 @@ def general_check(run: str, adapter_run: str, checkpoint: str = "", seeds: str =
         raise SystemExit(1)
 
 
-def _last_checkpoint(adapter_run: str, checkpoint: str = "") -> str:
+def _last_checkpoint(adapter_run: str, checkpoint: str = "", stage: str = "train") -> str:
+    """A checkpoint folder of a run's stage (train, or smoke for the smoke adapter): the named one, else the last."""
+    base = f"runs/{adapter_run}/{stage}/checkpoints"
     if checkpoint:
-        return f"runs/{adapter_run}/train/checkpoints/{checkpoint}"
-    ckpts = sorted((e.path for e in volume.listdir(f"runs/{adapter_run}/train/checkpoints")
+        return f"{base}/{checkpoint}"
+    ckpts = sorted((e.path for e in volume.listdir(base)
                     if e.path.rsplit("/", 1)[-1].startswith("checkpoint-")),
                    key=lambda p: int(p.rsplit("-", 1)[-1]))
     if not ckpts:
-        raise SystemExit(f"no checkpoint under {VOLUME}:/runs/{adapter_run}/train/checkpoints")
+        raise SystemExit(f"no checkpoint under {VOLUME}:/{base}")
     return ckpts[-1]
 
 
+def _route_flags(route: str, path: Path = ROUTES) -> tuple[str, list]:
+    """(name, flags) of a serving route in eval/serve_routes.json; the file's chosen route when none is named."""
+    table = json.loads(path.read_text())
+    name = route or table.get("chosen")
+    if not name:
+        raise SystemExit(f"no serving route: pass --route NAME, or set \"chosen\" in {path.name} "
+                         f"(routes: {', '.join(table['routes'])})")
+    if name not in table["routes"]:
+        raise SystemExit(f"unknown route {name!r} in {path.name}; known: {', '.join(table['routes'])}")
+    return name, table["routes"][name]
+
+
 @app.local_entrypoint()
-def dev_lines(items_dir: str, bank: str, run: str, adapter_run: str, checkpoint: str = "", purpose: str = "",
-              roles: str = "base,tuned") -> None:
+def dev_lines(items_dir: str, bank: str, run: str, adapter_run: str = "", checkpoint: str = "", purpose: str = "",
+              roles: str = "base,tuned", adapter_stage: str = "train", route: str = "") -> None:
     """Lines from the base and from a trained adapter on dev items (items_dir from eval/dev_items.py), each side in
-    its own container, into runs/<run>/dev-base and dev-tuned. --roles tuned runs the adapter side only."""
+    its own container, into runs/<run>/dev-base and dev-tuned. --roles base needs no adapter run; --roles tuned
+    runs the adapter side only. --adapter-stage smoke reads the smoke run's adapter. Both roles serve on one route
+    of eval/serve_routes.json (--route NAME, else its chosen route)."""
     wanted = [r for r in roles.split(",") if r]
     if not wanted or any(r not in ("base", "tuned") for r in wanted):
         raise SystemExit(f"--roles takes base and/or tuned, not {roles!r}")
-    rel = _last_checkpoint(adapter_run, checkpoint)
+    if "tuned" in wanted and not adapter_run:
+        raise SystemExit("--roles tuned needs --adapter-run (the run whose adapter is served); "
+                         "--roles base runs the base alone")
+    route_name, flags = _route_flags(route)
+    rel = _last_checkpoint(adapter_run, checkpoint, adapter_stage) if "tuned" in wanted else ""
     items_rel, pairs_rel = _upload(f"{items_dir}/items.jsonl"), _upload(f"{items_dir}/pairs.json")
     bank_rel = _upload(bank)
-    purpose = purpose or f"dev lines {run}: {' and '.join(wanted)} ({rel})"
-    print(f"adapter {VOLUME}:/{rel}")
+    purpose = purpose or f"dev lines {run}: {' and '.join(wanted)} on route {route_name}" + (f" ({rel})" if rel else "")
+    if rel:
+        print(f"adapter {VOLUME}:/{rel}")
+    print(f"route {route_name}: {' '.join(flags)}")
     from concurrent.futures import ThreadPoolExecutor
     with ThreadPoolExecutor(len(wanted)) as pool:
         futs = {role: pool.submit(_recorded, dev_lines_remote, "dev_lines_remote", GPU, f"{purpose}, {role}",
-                                  items_rel, pairs_rel, bank_rel, run, role, rel) for role in wanted}
+                                  items_rel, pairs_rel, bank_rel, run, role, rel, json.dumps(flags))
+                for role in wanted}
         codes = {k: f.result() for k, f in futs.items()}
     print(f"dev lines: exit codes {codes}; lines at {VOLUME}:/runs/{run}/dev-*/lines.jsonl")
     if any(codes.values()):
@@ -496,11 +525,10 @@ def eval_order(bank: str, settings: str, run: str, purpose: str = "") -> None:
 
 
 @app.local_entrypoint()
-def dev_judge(spec: str, bank: str, run: str, purpose: str = "") -> None:
+def dev_judge(spec: str, bank: str, run: str, purpose: str = "", adapter_stage: str = "train") -> None:
     """Judge and score dev lines already written, one container per entry of SPEC (a JSON list of {"label",
     "dir", "role", "adapter_run"}; dir holds items.jsonl, lines.jsonl and pairs.json; adapter_run is "" for the
-    base). Scores at runs/<run>/dev-judge-<label>/score.json."""
-    import json
+    base); --adapter-stage smoke labels runs of the smoke adapter. Scores at runs/<run>/dev-judge-<label>/score.json."""
     entries = json.loads(Path(spec).read_text())
     if not entries or any(set(e) != {"label", "dir", "role", "adapter_run"} for e in entries):
         raise SystemExit("--spec is a list of {label, dir, role, adapter_run}")
@@ -510,7 +538,7 @@ def dev_judge(spec: str, bank: str, run: str, purpose: str = "") -> None:
         if e["role"] not in ("base", "tuned") or (e["role"] == "tuned") != bool(e["adapter_run"]):
             raise SystemExit(f"{e['label']}: role base takes no adapter_run, role tuned needs one")
         rels = [_upload(f"{e['dir']}/{n}") for n in ("items.jsonl", "lines.jsonl", "pairs.json")]
-        adapter = _last_checkpoint(e["adapter_run"]) if e["adapter_run"] else ""
+        adapter = _last_checkpoint(e["adapter_run"], stage=adapter_stage) if e["adapter_run"] else ""
         jobs.append((e["label"], rels, e["role"], adapter))
     purpose = purpose or f"dev judging {run}"
     from concurrent.futures import ThreadPoolExecutor
