@@ -102,3 +102,27 @@ instance at the end. Paths here are relative to the entry folder (`entry/` in th
 - Check that Halo's `scripts/training/sft.py` honours `model_revision` in `entry/train/sft_feeling_lines_lora.yaml`
   (pinned to `cdbee75f17c01a7cc42f958dc650907174af0554`): the training log or the saved adapter config names that
   revision. If it is ignored, the run loads the Hub's main branch; stop and report.
+
+## On Modal instead of Brev
+
+`TARGET=modal bash rehearsal/go.sh modal` runs the same steps on Modal (`modal_rehearsal.py`, steps in
+`steps.py`): phase "train" in the training image and phase "eval" in the vLLM image, each on one H100, each from a
+fresh `git clone` of the bundle, with no token, no secret and no cache volume, so every download starts cold. Both
+phases running to their timeouts (30 and 115 minutes) cost $9.54 at Modal's listed H100 price; the run is refused if
+that exceeds `REHEARSAL_MAX_USD` (default 10). Each phase goes into the platform ledger.
+
+What it rehearses less faithfully than a plain docker machine:
+
+- The container runtime. Modal starts the image in its own sandbox, not with Halo's documented `docker run`
+  (`--gpus all --ipc=host --shm-size=64g --ulimit memlock=-1 --network host`). Shared memory, IPC and memlock limits
+  can differ, which matters most to vLLM and NCCL; a step that passes on Modal could still fail there, or the reverse.
+- The vLLM image is changed: Modal's own client is pip-installed into it (and `python` linked), because Modal cannot
+  run a function in an image without it. The training image runs unchanged.
+- Image pulls are not timed: Modal pulls and caches the images itself. The rules do not count pulls, but a slow pull
+  on the judges' node goes unseen.
+- The machine: Modal's H100 host, driver and network are not the judges' node; download times are Modal's
+  bandwidth to the Hub.
+- The two phases run in two containers, so the training output is not on the eval's disk. Our eval reads the adapter
+  from the Hub, so the steps are the same; a manifest whose eval read a local checkpoint would not be rehearsed.
+- What stays the same: the image tags, the manifest's commands as written (read from the checkout), the fresh
+  checkout with no token, `VLLM_SERVER_URL` unset, the step order and limits, the GPU type, and the summary format.

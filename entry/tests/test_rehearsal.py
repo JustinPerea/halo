@@ -143,7 +143,7 @@ GO = os.path.join(ENTRY, "rehearsal", "go.sh")
 class GoTests(unittest.TestCase):
     """go.sh's checks, with stand-in brev, curl and brev_rehearsal.sh, on a throwaway copy laid out like the fork."""
 
-    def go(self, d, code, dirty=False):
+    def go(self, d, code, dirty=False, extra=None):
         top = os.path.join(d, "top")
         os.makedirs(os.path.join(top, "competition"))
         os.makedirs(os.path.join(top, "entry", "rehearsal"))
@@ -166,7 +166,7 @@ class GoTests(unittest.TestCase):
         make_exec(os.path.join(bin_dir, "brev"), "#!/usr/bin/env bash\necho 'NAME STATUS'; echo 'h100-a RUNNING'\n")
         make_exec(os.path.join(bin_dir, "curl"), '#!/usr/bin/env bash\necho "$*" >> "$CURLS"; printf %s "$CODE"\n')
         env = dict(os.environ, PATH=bin_dir + os.pathsep + os.environ["PATH"], CODE=code,
-                   CALLS=os.path.join(d, "calls"), CURLS=os.path.join(d, "curls"))
+                   CALLS=os.path.join(d, "calls"), CURLS=os.path.join(d, "curls"), **(extra or {}))
         r = subprocess.run(["bash", os.path.join(top, "entry", "rehearsal", "go.sh"), "h100-a"], env=env,
                            capture_output=True, text=True)
         return r, d
@@ -185,6 +185,19 @@ class GoTests(unittest.TestCase):
             self.assertEqual(r.returncode, 1)
             self.assertIn("uncommitted changes", r.stdout)
 
+    def test_modal_target_checks_modal_and_runs_the_modal_app_on_the_bundle(self):
+        with tempfile.TemporaryDirectory() as d:
+            modal = os.path.join(d, "modal")
+            make_exec(modal, '#!/usr/bin/env bash\nif [ "$1" = profile ]; then exit 0; fi\n'
+                             'echo "modal $* bundle=$REHEARSAL_BUNDLE" > "$CALLS"; test -s "$REHEARSAL_BUNDLE" && '
+                             'echo bundle-ok >> "$CALLS"\n')
+            r, _ = self.go(d, "200", extra={"TARGET": "modal", "MODAL_CMD": modal})
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            calls = open(os.path.join(d, "calls")).read()
+            self.assertRegex(calls, r"modal run rehearsal/modal_rehearsal.py --branch work --out \S+ bundle=\S+fork.bundle")
+            self.assertIn("bundle-ok", calls)
+            self.assertNotIn("Brev", r.stdout)
+
     def test_ready_runs_the_rehearsal_on_a_bundle_of_the_branch(self):
         with tempfile.TemporaryDirectory() as d:
             r, _ = self.go(d, "200")
@@ -193,6 +206,42 @@ class GoTests(unittest.TestCase):
             self.assertRegex(calls, r"args: h100-a \S+/fork.bundle work")
             self.assertIn("bundle-ok", calls)
             self.assertIn("api/models/org/ad", open(os.path.join(d, "curls")).read())
+
+
+class StepsTests(unittest.TestCase):
+    """rehearsal/steps.py, the Modal target's steps, run here on a bundle of a throwaway ft- fork."""
+
+    def test_train_and_eval_phases(self):
+        sys.path.insert(0, os.path.join(ENTRY, "rehearsal"))
+        import steps
+        with tempfile.TemporaryDirectory() as d:
+            fork = os.path.join(d, "src")
+            os.makedirs(os.path.join(fork, "competition"))
+            git = ["git", "-C", fork, "-c", "user.name=t", "-c", "user.email=t@t"]
+            subprocess.run(["git", "init", "-q", "-b", "work", fork], check=True)
+            with open(os.path.join(fork, "competition", "submission.yaml"), "w") as f:
+                f.write('track: "ft-hf"\nbase_commit: "x"\nrun:\n  command: "echo train-ok"\nfinetune:\n'
+                        '  command: "echo train-ok"\n  eval_command: "echo install && echo run_eval.py --model m '
+                        '--lora o/a --seed 0 && echo starting: vllm serve m && echo judge peak GPU memory: 28 GiB"\n')
+            subprocess.run(git + ["add", "."], check=True)
+            subprocess.run(git + ["commit", "-q", "-m", "c"], check=True)
+            bundle = os.path.join(d, "fork.bundle")
+            subprocess.run(git + ["bundle", "create", bundle, "work"], check=True, capture_output=True)
+            bin_dir = os.path.join(d, "bin")
+            os.makedirs(bin_dir)
+            make_exec(os.path.join(bin_dir, "nvidia-smi"), NVIDIA_SMI)
+            env = dict(os.environ, PATH=bin_dir + os.pathsep + os.environ["PATH"], VLLM_SERVER_URL="http://h:1")
+            train = steps.run_phase("train", bundle, "work", os.path.join(d, "w1"), env, {})
+            ev = steps.run_phase("eval", bundle, "work", os.path.join(d, "w2"), env, {})
+            self.assertEqual([r[0] for r in train["rows"]], ["clone", "train_command"])
+            self.assertEqual([r[0] for r in ev["rows"]], ["clone", "downloads", "eval_command_1"])
+            self.assertTrue(all(r[2] == 0 for r in train["rows"] + ev["rows"]))
+            self.assertIn("train-ok", train["logs"]["train_command"])
+            self.assertIn("run_eval.py --prefetch --model m --lora o/a", ev["logs"]["downloads"])
+            self.assertIn("judge peak GPU memory: 28 GiB", ev["eval_memory"])
+            text = steps.write_results([train, ev], os.path.join(d, "results"))
+            self.assertRegex(text, r"eval_command_1\s+\d+\s+0\s+7200\s+ok")
+            self.assertIn("before eval_command_1\t1\t81000\t81559", text)
 
 
 if __name__ == "__main__":

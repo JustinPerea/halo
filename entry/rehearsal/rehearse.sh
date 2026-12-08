@@ -85,7 +85,9 @@ import re, shlex
 ev = (m.get("finetune") or {}).get("eval_command") or ""
 prefetch = ""
 if str(m.get("track") or "").startswith("ft-") and "run_eval.py" in ev:
-    head, _, call = ev.rpartition("&&") if "&&" in ev else ("", "", ev)
+    parts = ev.split("&&")
+    at = next(i for i, part in enumerate(parts) if "run_eval.py" in part)
+    head, call = "&&".join(parts[:at]), parts[at]
     words = shlex.split(call)
     keep = [words[0], words[1], "--prefetch"]
     for flag in ("--model", "--revision", "--lora"):
