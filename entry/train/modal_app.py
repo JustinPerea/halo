@@ -7,6 +7,9 @@
   modal run entry/train/modal_app.py::general_check --run NAME --adapter-run TRAIN_RUN [--seeds 0,1,2]
   modal run entry/train/modal_app.py::dev_lines --items-dir DIR --bank TRAIN_BANK.json --run NAME --adapter-run TRAIN_RUN
   modal run entry/train/modal_app.py::eval_order --bank BANK.json --settings SETTINGS.json --run NAME
+  modal run entry/train/modal_app.py::dev_judge --spec SPEC.json --bank TRAIN_BANK.json --run NAME
+  modal run entry/train/modal_app.py::eval_seeds --bank HELDOUT.json --settings SETTINGS.json --run NAME \
+      --adapter-run TRAIN_RUN [--seeds 0,1,2] [--roles base,tuned]
 
 `check_images` prints the installed Halo package version in each image and fails unless it is 1.3.0 (the
 training image must have it; the eval image is checked only if Halo is installed there). `smoke` runs entry/train/smoke.sh: the import check, 5 training steps and the Triton warning check. `train` runs
@@ -305,6 +308,49 @@ def eval_order_remote(bank_rel: str, settings_rel: str, run: str) -> int:
     return _result(rc)
 
 
+@app.function(image=eval_image, gpu=GPU, volumes={MNT: volume}, timeout=60 * 60)
+def dev_judge_remote(items_rel: str, lines_rel: str, pairs_rel: str, bank_rel: str, run: str, label: str, role: str,
+                     adapter_rel: str) -> int:
+    """The eval command's judge and score steps on dev lines already written (no generation), into
+    runs/<run>/dev-judge-<label>. adapter_rel only labels the run (run.json, score.json): no step here loads it."""
+    import shutil
+    _dirs()
+    out = Path(MNT) / "runs" / run / f"dev-judge-{label}"
+    out.mkdir(parents=True, exist_ok=True)
+    for rel, name in ((items_rel, "items.jsonl"), (lines_rel, "lines.jsonl"), (pairs_rel, "pairs.json")):
+        if not (out / name).exists():
+            shutil.copy(f"{MNT}/{rel}", out / name)
+    log = Path(MNT) / "runs" / run / f"dev-judge-{label}.log"
+    rc = _run(["python", "-m", "pip", "install", "--no-cache-dir", "-r", f"{ENTRY_CODE}/eval/requirements.txt"], log)
+    if rc == 0:
+        cmd = (f"cd {ENTRY_CODE} && python eval/run_eval.py --steps judge,score --bank {MNT}/{bank_rel} "
+               f"--role {role} --model {BASE_MODEL} --revision {BASE_REVISION} --out {out}")
+        if adapter_rel:
+            cmd += f" --lora {MNT}/{adapter_rel}"
+        rc = _run(["bash", "-c", cmd], log)
+    volume.commit()
+    return _result(rc)
+
+
+@app.function(image=eval_image, gpu=GPU, volumes={MNT: volume}, timeout=150 * 60)
+def eval_seed_remote(bank_rel: str, settings_rel: str, run: str, role: str, adapter_rel: str, seed: int) -> int:
+    """The eval command end to end on one GPU for one role and one seed, as the judges rerun it, into
+    runs/<run>/eval-<role>-seed<seed>. The fine-tuned role needs frozen settings (run_eval refuses otherwise)."""
+    _dirs()
+    out = Path(MNT) / "runs" / run / f"eval-{role}-seed{seed}"
+    log = Path(MNT) / "runs" / run / f"eval-{role}-seed{seed}.log"
+    rc = _run(["python", "-m", "pip", "install", "--no-cache-dir", "-r", f"{ENTRY_CODE}/eval/requirements.txt"], log)
+    if rc == 0:
+        cmd = (f"cd {ENTRY_CODE} && nvidia-smi --query-gpu=name,memory.total --format=csv && "
+               f"time python eval/run_eval.py --settings {MNT}/{settings_rel} --bank {MNT}/{bank_rel} "
+               f"--role {role} --model {BASE_MODEL} --revision {BASE_REVISION} --seed {seed} --out {out}")
+        if role == "tuned":
+            cmd += f" --lora {MNT}/{adapter_rel}"
+        rc = _run(["bash", "-c", cmd], log)
+    volume.commit()
+    return _result(rc)
+
+
 def _recorded(fn, name: str, gpu: str | None, purpose: str, *args, app_=None, code: str = "entry/train/modal_app.py"):
     """fn.remote(*args)'s exit code, recorded in the platform ledger when it ends (with the GPU it landed on). Runs on this machine only (a local
     entrypoint), so the containers never import the recorder. If the recorder cannot load, warn and run anyway."""
@@ -429,6 +475,61 @@ def eval_order(bank: str, settings: str, run: str, purpose: str = "") -> None:
     print(f"eval order: exit code {rc}; log at {VOLUME}:/runs/{run}/eval.log")
     if rc:
         raise SystemExit(rc)
+
+
+@app.local_entrypoint()
+def dev_judge(spec: str, bank: str, run: str, purpose: str = "") -> None:
+    """Judge and score dev lines already written, one container per entry of SPEC (a JSON list of {"label",
+    "dir", "role", "adapter_run"}; dir holds items.jsonl, lines.jsonl and pairs.json; adapter_run is "" for the
+    base). Scores at runs/<run>/dev-judge-<label>/score.json."""
+    import json
+    entries = json.loads(Path(spec).read_text())
+    if not entries or any(set(e) != {"label", "dir", "role", "adapter_run"} for e in entries):
+        raise SystemExit("--spec is a list of {label, dir, role, adapter_run}")
+    bank_rel = _upload(bank)
+    jobs = []
+    for e in entries:
+        if e["role"] not in ("base", "tuned") or (e["role"] == "tuned") != bool(e["adapter_run"]):
+            raise SystemExit(f"{e['label']}: role base takes no adapter_run, role tuned needs one")
+        rels = [_upload(f"{e['dir']}/{n}") for n in ("items.jsonl", "lines.jsonl", "pairs.json")]
+        adapter = _last_checkpoint(e["adapter_run"]) if e["adapter_run"] else ""
+        jobs.append((e["label"], rels, e["role"], adapter))
+    purpose = purpose or f"dev judging {run}"
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(len(jobs)) as pool:
+        futs = {label: pool.submit(_recorded, dev_judge_remote, "dev_judge_remote", GPU, f"{purpose}, {label}",
+                                   *rels, bank_rel, run, label, role, adapter) for label, rels, role, adapter in jobs}
+        codes = {k: f.result() for k, f in futs.items()}
+    print(f"dev judge: exit codes {codes}; scores at {VOLUME}:/runs/{run}/dev-judge-*/score.json")
+    if any(codes.values()):
+        raise SystemExit(1)
+
+
+@app.local_entrypoint()
+def eval_seeds(bank: str, settings: str, run: str, adapter_run: str, checkpoint: str = "", seeds: str = "0,1,2",
+               roles: str = "base,tuned", purpose: str = "") -> None:
+    """The eval command for each role and seed, one container each, all at once. Refuses before any GPU starts
+    when the fine-tuned role is asked for and SETTINGS is not frozen."""
+    import json
+    wanted = [r for r in roles.split(",") if r]
+    if not wanted or any(r not in ("base", "tuned") for r in wanted):
+        raise SystemExit(f"--roles takes base and/or tuned, not {roles!r}")
+    if "tuned" in wanted and not json.loads(Path(settings).read_text()).get("frozen"):
+        raise SystemExit(f"{settings} is not frozen; the fine-tuned model is not run on the held-out bank")
+    seed_list = [int(x) for x in seeds.split(",") if x != ""]
+    adapter = _last_checkpoint(adapter_run, checkpoint) if "tuned" in wanted else ""
+    bank_rel, settings_rel = _upload(bank), _upload(settings)
+    purpose = purpose or f"eval {run}"
+    jobs = [(r, s) for r in wanted for s in seed_list]
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(len(jobs)) as pool:
+        futs = {f"{r}-seed{s}": pool.submit(_recorded, eval_seed_remote, "eval_seed_remote", GPU,
+                                            f"{purpose}, {r}, seed {s}", bank_rel, settings_rel, run, r, adapter, s)
+                for r, s in jobs}
+        codes = {k: f.result() for k, f in futs.items()}
+    print(f"eval seeds: exit codes {codes}; scores at {VOLUME}:/runs/{run}/eval-*-seed*/score.json")
+    if any(codes.values()):
+        raise SystemExit(1)
 
 
 @app.local_entrypoint()
