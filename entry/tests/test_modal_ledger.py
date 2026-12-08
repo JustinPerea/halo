@@ -26,7 +26,7 @@ H100 = 0.001192
 
 
 class FakeApp:
-    name = "feeling-lines-sft"
+    name = "feeling-lines-ministral"
 
     def __init__(self, app_id="ap-run1"):
         self.app_id = app_id
@@ -70,11 +70,11 @@ class RecorderTests(Base):
         self.assertEqual(self.rec(lambda: 0), 0)
         [r] = runs(self.path)
         self.assertEqual((r["provider"], r["app_id"], r["app_name"], r["function"], r["gpu"], r["gpu_count"]),
-                         ("modal", "ap-run1", "feeling-lines-sft", "smoke_remote", "H100", 1))
+                         ("modal", "ap-run1", "feeling-lines-ministral", "smoke_remote", "H100", 1))
         self.assertEqual((r["seconds"], r["status"], r["purpose"]), (100.0, "ok", "smoke run s1"))
         self.assertAlmostEqual(r["usd"], 100 * H100, places=6)
         text = open(self.path).read()
-        self.assertIn("| `ap-run1` feeling-lines-sft | smoke_remote | 1x H100 requested; landed: unknown | 0.028 h | - | $0.1192 | "
+        self.assertIn("| `ap-run1` feeling-lines-ministral | smoke_remote | 1x H100 requested; landed: unknown | 0.028 h | - | $0.1192 | "
                       "- | ok |", text)
 
     def test_a_failed_run_writes_its_row_and_still_fails(self):
@@ -171,13 +171,13 @@ class LandedGpuTests(Base):
         self.assertEqual((a["gpu_landed"], b["gpu_landed"]), ("unknown", None))
 
     def test_reconcile_takes_the_landed_gpu_from_the_notes(self):
-        rep = report(("ap-k", "feeling-lines-blackwell-check", "2026-12-05T15:00:00", "B200", "1.1007385"))
-        res = MB.reconcile(self.path, rep, {"ap-k": {"purpose": "Blackwell check", "landed": "NVIDIA B200"}})
+        rep = report(("ap-k", "feeling-lines-ministral", "2026-12-05T15:00:00", "H100", "0.2384"))
+        res = MB.reconcile(self.path, rep, {"ap-k": {"purpose": "smoke run", "landed": "NVIDIA H100 80GB HBM3"}})
         [r] = res["records"]
         self.assertEqual((r["gpu_types"], r["gpu_landed"], r["code"]),
-                         (["B200"], "NVIDIA B200", "entry/train/modal_blackwell.py"))
-        self.assertAlmostEqual(r["gpu_seconds"], 1.1007385 / 0.002081, places=0)
-        self.assertIn("| B200 requested; landed: NVIDIA B200 |", open(self.path).read())
+                         (["H100"], "NVIDIA H100 80GB HBM3", "entry/train/modal_app.py"))
+        self.assertAlmostEqual(r["gpu_seconds"], 0.2384 / H100, places=0)
+        self.assertIn("| H100 requested; landed: NVIDIA H100 80GB HBM3 |", open(self.path).read())
 
 
 def gpu_requests(path):
@@ -204,14 +204,6 @@ class GpuPinTests(unittest.TestCase):
         gpus = gpu_requests(os.path.join(ENTRY, "train", "modal_app.py"))
         self.assertGreaterEqual(len(gpus), 6)
         self.assertEqual(set(gpus), {"H100!"})
-
-    def test_the_blackwell_check_asks_for_an_exact_b200(self):
-        path = os.path.join(ENTRY, "train", "modal_blackwell.py")
-        if not os.path.exists(path):
-            self.skipTest("modal_blackwell.py is not in this tree")
-        gpus = gpu_requests(path)
-        self.assertTrue(gpus)
-        self.assertEqual(set(gpus), {"B200"})
 
 
 class TokenTableTests(Base):
@@ -241,11 +233,11 @@ class TokenTableTests(Base):
 
 
 class ReconcileTests(Base):
-    REPORT = report(("ap-run1", "feeling-lines-sft", "2026-12-04T18:00:00", "H100", "0.2384"),
-                    ("ap-run1", "feeling-lines-sft", "2026-12-04T18:00:00", "CPU", "0.01"),
-                    ("ap-run1", "feeling-lines-sft", "2026-12-04T19:00:00", "Memory", "0.002"),
-                    ("ap-other", "halo-pilot-amendment1", "2026-12-04T17:00:00", "CPU", "0.0165"),
-                    ("ap-ghost", "feeling-lines-sft", "2026-12-04T16:00:00", "CPU", "0.0002"))
+    REPORT = report(("ap-run1", "feeling-lines-ministral", "2026-12-04T18:00:00", "H100", "0.2384"),
+                    ("ap-run1", "feeling-lines-ministral", "2026-12-04T18:00:00", "CPU", "0.01"),
+                    ("ap-run1", "feeling-lines-ministral", "2026-12-04T19:00:00", "Memory", "0.002"),
+                    ("ap-other", "unlisted-app", "2026-12-04T17:00:00", "CPU", "0.0165"),
+                    ("ap-ghost", "feeling-lines-ministral", "2026-12-04T16:00:00", "CPU", "0.0002"))
 
     def test_matched_by_app_id(self):
         self.rec(lambda: 0, purpose="smoke run s1: 5 steps")
@@ -266,9 +258,9 @@ class ReconcileTests(Base):
         self.assertEqual((res["from_notes"], sorted(res["unknown"])), (["ap-other"], ["ap-ghost", "ap-run1"]))
         by = {r["app_id"]: r for r in res["records"]}
         self.assertEqual((by["ap-ghost"]["purpose"], by["ap-ghost"]["purpose_source"]), (MB.UNKNOWN, "unknown"))
-        self.assertEqual(by["ap-other"]["code"], "pilot/modal_amendment1.py")
+        self.assertEqual(by["ap-other"]["code"], "?")  # an app name with no entry in APP_CODE
         text = open(self.path).read()
-        self.assertIn("2026-12-04 16:00 (first billed hour) | modal | `ap-ghost` feeling-lines-sft | - | CPU only |",
+        self.assertIn("2026-12-04 16:00 (first billed hour) | modal | `ap-ghost` feeling-lines-ministral | - | CPU only |",
                       text)
         self.assertIn(f"| billing only | {MB.UNKNOWN} |", text)
 
@@ -287,7 +279,7 @@ class ReconcileTests(Base):
         self.assertEqual((t["apps"], t["runs"]), (3, 1))
         self.assertAlmostEqual(t["billed_usd"], 0.2504 + 0.0165 + 0.0002, places=6)
         self.assertAlmostEqual(t["gpu_hours_billed"], 200 / 3600, places=6)
-        self.assertEqual(t["code"], ["entry/train/modal_app.py", "pilot/modal_amendment1.py"])
+        self.assertEqual(t["code"], ["?", "entry/train/modal_app.py"])
 
     def test_fetch_runs_the_cli_without_a_key_on_its_command_line(self):
         seen = {}

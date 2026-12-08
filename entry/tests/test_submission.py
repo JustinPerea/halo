@@ -10,6 +10,8 @@ import sys
 import tempfile
 import unittest
 
+import yaml
+
 ENTRY = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ENTRY)
 from submission import check, fill  # noqa: E402
@@ -18,12 +20,12 @@ from submission.manifest import ManifestError, key_lines, load, set_values  # no
 COMPETITION = os.path.join(ENTRY, "tests", "fixtures", "competition")
 WHO = {"judges": "jud" + "ges", "reviewers": "review" + "ers"}  # kept apart from any request in the source
 TEXT = (".md", ".py", ".sh", ".json", ".yaml", ".yml", ".txt", ".html", ".js", ".css")
-MODEL = "Qwen/Qwen3-4B-Instruct-2507"
+MODEL = "mistralai/Ministral-3-8B-Instruct-2512-BF16"
 SETTINGS = json.load(open(os.path.join(ENTRY, "eval", "eval_settings.json")))
 PIN = "python -m pip install -r entry/eval/requirements.txt && "
 # What run_eval.py records when it starts its own servers (vllm_io.Server.launch), as score.json timing.
-LAUNCH = {"launch_lines": "vllm serve Qwen/Qwen3-4B-Instruct-2507 --host 127.0.0.1 --port 41233 --seed 0",
-          "launch_general": "vllm serve Qwen/Qwen3-4B-Instruct-2507 --host 127.0.0.1 --port 52011 --seed 0 "
+LAUNCH = {"launch_lines": "vllm serve mistralai/Ministral-3-8B-Instruct-2512-BF16 --host 127.0.0.1 --port 41233 --seed 0",
+          "launch_general": "vllm serve mistralai/Ministral-3-8B-Instruct-2512-BF16 --host 127.0.0.1 --port 52011 --seed 0 "
                             "--enable-lora --lora-modules tuned=adapter"}
 
 
@@ -89,10 +91,16 @@ class Case(unittest.TestCase):
         base = json.load(open(fill.SETTINGS_PATH))
         base.update(settings or {})
         json.dump(base, open(path, "w"))
+        # The shipped config with its model set to this test's MODEL, so the test does not depend on which model the
+        # shipped config trains.
+        cfg = yaml.safe_load(open(fill.TRAIN_CONFIG))
+        cfg["model_name_or_path"] = MODEL
+        train_config = os.path.join(self.repo, "train.yaml")
+        yaml.safe_dump(cfg, open(train_config, "w"))
         r = self.runs()
         argv = ["--manifest", self.manifest, "--description", self.md, "--template", self.template,
                 "--settings", path, "--eval-base", *r["base"], "--eval-tuned", *r["tuned"],
-                "--run", self.data_run(), "--allow-mock"]
+                "--run", self.data_run(), "--allow-mock", "--train-config", train_config]
         for k, v in extra.items():
             argv += [f"--{k.replace('_', '-')}"] + ([] if v is True else [v])
         return argv
@@ -134,7 +142,7 @@ class StrictCheckTests(Case):
             "a changed schema": self.t.replace("schema: 1", "schema: 2"),
             "a string for a bool": self.t.replace("final_review: false", 'final_review: "false"'),
             "a short base_commit": self.edited({"base_commit": "abc"}),
-            "an unknown track": self.edited({"track": "ft-qwen"}),
+            "an unknown track": self.edited({"track": "ft-unknown"}),
             "a lower-case GPU": self.edited({"run.hardware": "h100"}),
             "nine GPUs": self.edited({"run.gpus": 9}),
             "a number under extra": self.edited({"extra": {"model": MODEL, "steps": 3}}),
@@ -210,7 +218,7 @@ class FillTests(Case):
         self.assertIn("600 pairs (300 eval, 300 fresh)", r["conditions"])
         self.assertEqual(m["finetune"]["generated_with"], ["mock: mock/filter", "mock: mock/teacher"])
         self.assertEqual((m["track"], m["run"]["hardware"], m["final_review"]), ("ft-hf", "H100", False))
-        self.assertEqual(m["finetune"]["recipe"], "entry/train/sft_feeling_lines_lora.yaml")
+        self.assertEqual(m["finetune"]["recipe"], "entry/train/sft_feeling_lines_lora_ministral3.yaml")
         self.assertEqual(m["base_commit"], load(self.t)["base_commit"])
         # the template's comments stay
         self.assertEqual(open(self.manifest).read().count("#"), self.t.count("#"))
@@ -227,7 +235,7 @@ class FillTests(Case):
         got = load(open(self.manifest).read())["builds_on"]
         tp = json.load(open(os.path.join(ENTRY, "cards", "third_party.json")))
         self.assertEqual(len(got), len(tp["models"]) + len(tp["datasets"]))
-        self.assertTrue(any(b.startswith("Qwen/Qwen3-4B-Instruct-2507 (") and "revision cdbee75f17c0" in b
+        self.assertTrue(any(b.startswith("mistralai/Ministral-3-8B-Instruct-2512-BF16 (") and "revision fb3313d27dd7" in b
                             for b in got), got)
         self.assertIn("- " + got[0], open(self.md).read())
 
@@ -264,11 +272,11 @@ class FillTests(Case):
         # How to reproduce: the eval command, VLLM_SERVER_URL unset and the launch lines it printed
         self.assertIn("```bash\n" + PIN + "python entry/eval/run_eval.py --out ../e\n```", md)
         self.assertIn(fill.EVAL_SERVER_NOTE, md)
-        self.assertIn("vllm serve Qwen/Qwen3-4B-Instruct-2507 --host 127.0.0.1 --port PORT --seed 0\n", md)
+        self.assertIn("vllm serve mistralai/Ministral-3-8B-Instruct-2512-BF16 --host 127.0.0.1 --port PORT --seed 0\n", md)
         self.assertIn("--port PORT --seed 0 --enable-lora --lora-modules tuned=adapter\n```", md)
         # either line gone is an error the check names
         for gone, why in ((fill.EVAL_SERVER_NOTE, "VLLM_SERVER_URL is left unset"),
-                          ("vllm serve Qwen", "the vLLM launch line")):
+                          ("vllm serve mistralai", "the vLLM launch line")):
             with self.subTest(gone):
                 cut = md.replace(gone, "x")
                 out = check.check(open(self.manifest).read(), cut, self.t, self.repo)

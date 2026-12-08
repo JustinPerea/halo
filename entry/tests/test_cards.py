@@ -8,12 +8,14 @@ import sys
 import tempfile
 import unittest
 
+import yaml
+
 ENTRY = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ENTRY)
 from cards import fill_cards  # noqa: E402
 
 TP = fill_cards.read_json(os.path.join(ENTRY, "cards", "third_party.json"))
-BASE = "Qwen/Qwen3-4B-Instruct-2507"
+BASE = "mistralai/Ministral-3-8B-Instruct-2512-BF16"
 
 
 def score(model, all_score, general=None, role="base", lora=None, pairs_sha="p" * 64):
@@ -36,6 +38,12 @@ class CardsTest(unittest.TestCase):
                             "--mock", "--per-cell", "1", "--pairs", "2", "--items-max-scan", "20000"],
                            capture_output=True, text=True)
         assert p.returncode == 0, p.stderr[-2000:]
+        # The shipped config with its model and revision set to BASE, so the cards test does not depend on which model it trains.
+        cfg = yaml.safe_load(open(os.path.join(ENTRY, "train", "sft_feeling_lines_lora.yaml")))
+        cfg["model_name_or_path"] = BASE
+        cfg["model_revision"] = TP["models"][BASE]["revision"]
+        cls.train_config = os.path.join(cls.tmp.name, "train.yaml")
+        yaml.safe_dump(cfg, open(cls.train_config, "w"))
         cls.base_score = os.path.join(cls.tmp.name, "base.json")
         cls.tuned_score = os.path.join(cls.tmp.name, "tuned.json")
         for path, s in ((cls.base_score, score(BASE, 0.61)), (cls.tuned_score, score(BASE, 0.74, GENERAL, "tuned", "adapter"))):
@@ -48,7 +56,7 @@ class CardsTest(unittest.TestCase):
 
     def fill(self, *extra):
         out = tempfile.mkdtemp(dir=self.tmp.name)
-        rc = fill_cards.main(["--out", out, *extra])
+        rc = fill_cards.main(["--out", out, "--train-config", self.train_config, *extra])
         cards = {}
         for name in ("model", "dataset"):
             path = os.path.join(out, name, "README.md")

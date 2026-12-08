@@ -1,7 +1,7 @@
 """Score a model on reactivity pairs, as halo/pilot/order_protocol.json's eval_measure defines it.
 
-  python eval/run_eval.py --bank HELDOUT.json --role base --model Qwen/Qwen3-4B-Instruct-2507 --out RUN
-  python eval/run_eval.py --bank HELDOUT.json --role tuned --model Qwen/Qwen3-4B-Instruct-2507 \\
+  python eval/run_eval.py --bank HELDOUT.json --role base --model mistralai/Ministral-3-8B-Instruct-2512-BF16 --out RUN
+  python eval/run_eval.py --bank HELDOUT.json --role tuned --model mistralai/Ministral-3-8B-Instruct-2512-BF16 \\
                           --lora ADAPTER_DIR --out RUN
   python eval/run_eval.py --compare RUN_BASE RUN_TUNED
   python eval/run_eval.py --prefetch --model ID [--revision SHA] [--lora ADAPTER]    # downloads only

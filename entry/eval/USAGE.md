@@ -8,10 +8,10 @@ Paths here are relative to the entry folder (`entry/` in the competition fork), 
 python -m pip install -r eval/requirements.txt
 # the base model
 python eval/run_eval.py --bank BANK.json --role base \
-    --model Qwen/Qwen3-4B-Instruct-2507 --seed 0 --out runs/base-s0
+    --model mistralai/Ministral-3-8B-Instruct-2512-BF16 --seed 0 --out runs/base-s0
 # the fine-tuned model: the base model with the LoRA adapter served beside it
 python eval/run_eval.py --bank BANK.json --role tuned \
-    --model Qwen/Qwen3-4B-Instruct-2507 --lora ADAPTER --seed 0 --out runs/tuned-s0
+    --model mistralai/Ministral-3-8B-Instruct-2512-BF16 --lora ADAPTER --seed 0 --out runs/tuned-s0
 # the change between two runs on the same pairs
 python eval/run_eval.py --compare runs/base-s0 runs/tuned-s0
 ```

@@ -38,9 +38,7 @@ from providers.modal_runs import CONFIG, PROVIDER, ledger_path, prices  # noqa: 
 UNKNOWN = "from billing, purpose unknown"
 # The code behind each Modal app name, for apps the recorder never saw.
 APP_CODE = {
-    "feeling-lines-sft": "entry/train/modal_app.py",
-    "feeling-lines-blackwell-check": "entry/train/modal_blackwell.py",
-    "halo-pilot-amendment1": "pilot/modal_amendment1.py",
+    "feeling-lines-ministral": "entry/train/modal_app.py",
 }
 
 

@@ -349,7 +349,7 @@ def main(argv=None) -> int:
     ap.add_argument("--template", required=True)
     ap.add_argument("--repo", help="the repository root, to check trajectory paths")
     ap.add_argument("--track", default="ft-hf")
-    ap.add_argument("--model", default="Qwen/Qwen3-4B-Instruct-2507")
+    ap.add_argument("--model", default="mistralai/Ministral-3-8B-Instruct-2512-BF16")
     ap.add_argument("--final", action="store_true", help="also fail on fields still empty")
     args = ap.parse_args(argv)
     try:
