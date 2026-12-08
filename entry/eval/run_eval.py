@@ -420,7 +420,7 @@ def gen_server(args, settings):
     cmd = vllm_io.serve_command(args.model, port, revision=args.revision, lora=args.lora,
                                 lora_name=args.lora_name, max_lora_rank=args.max_lora_rank,
                                 seed=settings["generation"]["seed"],
-                                gpu_memory_utilization=args.gpu_memory_utilization)
+                                gpu_memory_utilization=args.gpu_memory_utilization, extra=args.serve_arg)
     return vllm_io.Server(command=cmd, port=port, log_path=os.path.join(args.out, "vllm_lines.log"), log=log)
 
 
@@ -524,6 +524,9 @@ def main(argv=None, tokenizer=None, transformers_backend=None) -> int:
     ap.add_argument("--lora", help="a LoRA adapter folder, served beside the base model")
     ap.add_argument("--lora-name", default="tuned")
     ap.add_argument("--max-lora-rank", type=int, default=64)
+    ap.add_argument("--serve-arg", action="append", default=[],
+                    help="one token added to the generation server's `vllm serve` line, written "
+                         "--serve-arg=--flag (repeat it for a flag's value); the judge server never gets them")
     ap.add_argument("--served-name", help="the model name the generation server knows (default: --model, or "
                                           "--lora-name with --lora)")
     ap.add_argument("--out")
@@ -587,6 +590,7 @@ def main(argv=None, tokenizer=None, transformers_backend=None) -> int:
             return 2
     os.makedirs(args.out, exist_ok=True)
     run = {"role": args.role, "model": args.model, "revision": args.revision, "lora": args.lora,
+           "serve_args": args.serve_arg,
            "bank_sha256": hashlib.sha256(open(args.bank, "rb").read()).hexdigest(),
            "settings_sha256": settings_sha(settings)}
     run_path = os.path.join(args.out, "run.json")

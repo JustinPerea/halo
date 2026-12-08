@@ -169,6 +169,38 @@ class PartsTests(unittest.TestCase):
         self.assertIn("tuned=/a", cmd)
 
 
+class ServeArgTests(unittest.TestCase):
+    """--serve-arg reaches the generation server's `vllm serve` line and never the judge server's."""
+
+    def commands(self, serve_arg):
+        import argparse
+        from unittest import mock
+        args = argparse.Namespace(model="base/m", revision="abc", lora=None, lora_name="tuned", max_lora_rank=64,
+                                  gpu_memory_utilization=0.85, out=tempfile.gettempdir(), serve_arg=serve_arg)
+        made = []
+
+        class Recorder:
+            def __init__(self, command=None, **kw):
+                made.append(command)
+
+        env = {k: v for k, v in os.environ.items() if k not in ("VLLM_SERVER_URL", "JUDGE_SERVER_URL")}
+        with mock.patch.object(vllm_io, "Server", Recorder), mock.patch.dict(os.environ, env, clear=True):
+            run_eval.gen_server(args, settings())
+            run_eval.judge_server(args, settings())
+        return made
+
+    def test_generation_server_gets_them_last_and_the_judge_does_not(self):
+        gen, judge = self.commands(["--config-format", "hf"])
+        self.assertEqual(gen[-2:], ["--config-format", "hf"])
+        self.assertNotIn("--config-format", judge)
+
+    def test_no_serve_arg_leaves_both_commands_as_they_were(self):
+        gen, judge = self.commands([])
+        self.assertEqual(gen[:3], ["vllm", "serve", "base/m"])
+        self.assertNotIn("--config-format", gen)
+        self.assertEqual(judge[-2], "--dtype")
+
+
 class EndToEndTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -299,6 +331,20 @@ class EndToEndTests(unittest.TestCase):
         self.assertEqual(argv[argv.index("--lora-name") + 1], "tuned")
         self.assertNotIn("--server-url", argv)  # no VLLM_SERVER_URL here: the check starts its own server
         self.assertTrue(os.path.exists(os.path.join(out, "general", "report.json")))
+
+    def test_run_json_records_serve_args_and_a_change_is_refused(self):
+        out = os.path.join(self.tmp.name, "serve-args")
+        flags = ["--serve-arg=--config-format", "--serve-arg=hf"]
+        self.assertEqual(self.run_cmd(out, flags)[0], 0)
+        self.assertEqual(run_eval.read_json(os.path.join(out, "run.json"))["serve_args"], ["--config-format", "hf"])
+        self.assertEqual(self.run_cmd(out, flags)[0], 0)
+        self.assertEqual(self.run_cmd(out, ["--serve-arg=--config-format", "--serve-arg=mistral"])[0], 2)
+        self.assertEqual(self.run_cmd(out)[0], 2)
+
+    def test_run_json_serve_args_empty_by_default(self):
+        out = os.path.join(self.tmp.name, "no-serve-args")
+        self.assertEqual(self.run_cmd(out)[0], 0)
+        self.assertEqual(run_eval.read_json(os.path.join(out, "run.json"))["serve_args"], [])
 
     def test_judge_path_defaults_to_transformers(self):
         """Amendment 1 named the transformers path (run2/compare_cuda.json: 0 differing order calls against 1)."""
