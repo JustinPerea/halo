@@ -22,9 +22,10 @@ Nothing is pushed to the Hub from here.
 
 Each entrypoint takes `--purpose TEXT` (one line, no |) and records every remote call in the platform ledger
 when it ends, on success or failure: app id, function, GPU, wall-clock seconds and the estimated cost at Modal's
-listed price (entry/providers/modal_runs.py). The ledger is HALO_PLATFORM_LEDGER, else platform-ledger.md in
-the notes folder beside the entry folder when there is one; HALO_PLATFORM_LEDGER=off records nothing. A failed
-write warns and the run carries on.
+listed price (entry/providers/modal_runs.py). Every call first passes the $50 spend guard
+(entry/providers/spend_guard.py): the call's timeout at the H100 price is reserved before it runs, and a call that
+would pass the cap is refused. The machine ledger is HALO_PLATFORM_LEDGER, else ~/.cache/halo-vis/platform-ledger.md;
+HALO_PLATFORM_LEDGER=off refuses the call, since a paid run needs a ledger.
 
 The images are Halo's published 1.3.0 tags. Modal's Image Builder 2025.06 or newer keeps Modal's runtime apart
 from Halo's packages (Halo's Modal guide); set MODAL_IMAGE_BUILDER_VERSION=2025.06 if the workspace is older.
@@ -42,12 +43,12 @@ import modal
 HERE = Path(__file__).resolve().parent
 TRAIN_IMAGE = "public.ecr.aws/whitecircle/halo:hopper-1.3.0"
 EVAL_IMAGE = "public.ecr.aws/whitecircle/halo:vllm-0.32.0-1.3.0"
-VOLUME = "halo-runs"
+VOLUME = "halo-vis-runs"
 MNT = "/mnt/halo"
 CODE = "/opt/feeling/train"
 ENTRY_CODE = "/opt/feeling/entry"
-BASE_MODEL = "Qwen/Qwen3-4B-Instruct-2507"
-BASE_REVISION = "cdbee75f17c01a7cc42f958dc650907174af0554"
+BASE_MODEL = "mistralai/Ministral-3-8B-Instruct-2512-BF16"
+BASE_REVISION = "fb3313d27dd71163eb24636a1845883489b542f2"
 
 # "H100!", not "H100": Modal may otherwise run an H100 request on an H200 at the same price (modal.com/docs/guide/gpu,
 # "Automatic upgrades to H200s"; smoke-mock-1 landed on one on Dec 4). The manifest declares one H100.
@@ -81,7 +82,23 @@ ENV = {
     "HALO_DATA_ROOT": MNT,
 }
 
-app = modal.App("feeling-lines-sft")
+# Seconds each remote function may run; the spend guard reserves a call's worst case from this table.
+TIMEOUTS = {
+    "check_train_image": 20 * 60,
+    "check_eval_image": 20 * 60,
+    "smoke_remote": 30 * 60,
+    "train_remote": 4 * 3600,
+    "make_zero_adapter": 20 * 60,
+    "general_transformers": 60 * 60,
+    "general_vllm": 60 * 60,
+    "general_vllm_adapter": 60 * 60,
+    "dev_lines_remote": 60 * 60,
+    "eval_order_remote": 90 * 60,
+    "dev_judge_remote": 60 * 60,
+    "eval_seed_remote": 150 * 60,
+}
+
+app = modal.App("feeling-lines-ministral")
 # The entry folder rides along (mounted at start, not built into the image) for the general check's runs.
 _ENTRY_IGNORE = ["**/__pycache__", "**/tests/fixtures"]
 train_image = (modal.Image.from_registry(TRAIN_IMAGE).entrypoint([]).env(ENV).add_local_dir(HERE, CODE)
@@ -138,7 +155,7 @@ def _run(cmd: list, log_path: Path) -> int:
         return proc.wait()
 
 
-@app.function(image=train_image, volumes={MNT: volume}, timeout=20 * 60)
+@app.function(image=train_image, volumes={MNT: volume}, timeout=TIMEOUTS["check_train_image"])
 def check_train_image() -> int:
     """The first check of the GPU session (Halo's version, then imports), with no GPU attached."""
     _dirs()
@@ -153,7 +170,7 @@ def check_train_image() -> int:
                 Path(MNT) / "runs" / "image-checks" / "train.log"))
 
 
-@app.function(image=eval_image, volumes={MNT: volume}, timeout=20 * 60)
+@app.function(image=eval_image, volumes={MNT: volume}, timeout=TIMEOUTS["check_eval_image"])
 def check_eval_image() -> int:
     """The eval image has what entry/eval/run_eval.py and the general check import, and Halo at 1.3.0 if it is
     installed there."""
@@ -175,7 +192,7 @@ def check_eval_image() -> int:
     return _result(_run(["python", "-c", code], Path(MNT) / "runs" / "image-checks" / "eval.log"))
 
 
-@app.function(image=train_image, gpu=GPU, volumes={MNT: volume}, timeout=30 * 60)
+@app.function(image=train_image, gpu=GPU, volumes={MNT: volume}, timeout=TIMEOUTS["smoke_remote"])
 def smoke_remote(data_rel: str, run: str) -> int:
     _dirs()
     out = Path(MNT) / "runs" / run / "smoke"
@@ -188,7 +205,7 @@ def smoke_remote(data_rel: str, run: str) -> int:
 TRAIN_CONFIG = "sft_feeling_lines_lora.yaml"
 
 
-@app.function(image=train_image, gpu=GPU, volumes={MNT: volume}, timeout=4 * 3600)
+@app.function(image=train_image, gpu=GPU, volumes={MNT: volume}, timeout=TIMEOUTS["train_remote"])
 def train_remote(data_rel: str, run: str, config: str = TRAIN_CONFIG) -> int:
     _dirs()
     out = Path(MNT) / "runs" / run / "train"
@@ -206,7 +223,7 @@ def train_remote(data_rel: str, run: str, config: str = TRAIN_CONFIG) -> int:
 ZERO_ADAPTER = "adapters/zero-r64"
 
 
-@app.function(image=train_image, gpu=GPU, volumes={MNT: volume}, timeout=20 * 60)
+@app.function(image=train_image, gpu=GPU, volumes={MNT: volume}, timeout=TIMEOUTS["make_zero_adapter"])
 def make_zero_adapter() -> int:
     """A LoRA with the training config's rank, alpha and modules, as peft initialises it (B = 0, so it changes
     nothing): the adapter side of the vLLM general check must then score as the base does."""
@@ -253,23 +270,23 @@ def _general(run: str, backend: str, adapter, limit: int | None, seed: int | Non
     return _result(rc)
 
 
-@app.function(image=train_image, gpu=GPU, volumes={MNT: volume}, timeout=60 * 60)
+@app.function(image=train_image, gpu=GPU, volumes={MNT: volume}, timeout=TIMEOUTS["general_transformers"])
 def general_transformers(run: str, limit: int | None = None) -> int:
     return _general(run, "transformers", False, limit)
 
 
-@app.function(image=eval_image, gpu=GPU, volumes={MNT: volume}, timeout=60 * 60)
+@app.function(image=eval_image, gpu=GPU, volumes={MNT: volume}, timeout=TIMEOUTS["general_vllm"])
 def general_vllm(run: str, limit: int | None = None) -> int:
     return _general(run, "vllm", True, limit)
 
 
-@app.function(image=eval_image, gpu=GPU, volumes={MNT: volume}, timeout=60 * 60)
+@app.function(image=eval_image, gpu=GPU, volumes={MNT: volume}, timeout=TIMEOUTS["general_vllm_adapter"])
 def general_vllm_adapter(run: str, adapter_rel: str, seed: int) -> int:
     """The general check as the eval command runs it (vLLM, eval image): the base and a trained adapter."""
     return _general(run, "vllm", adapter_rel, None, seed)
 
 
-@app.function(image=eval_image, gpu=GPU, volumes={MNT: volume}, timeout=60 * 60)
+@app.function(image=eval_image, gpu=GPU, volumes={MNT: volume}, timeout=TIMEOUTS["dev_lines_remote"])
 def dev_lines_remote(items_rel: str, pairs_rel: str, bank_rel: str, run: str, role: str, adapter_rel: str) -> int:
     """The eval command's lines step on given items (eval/dev_items.py: dev seeds, training bank), for the base
     (role base) or the base with a trained adapter (role tuned). No judge and no score."""
@@ -292,7 +309,7 @@ def dev_lines_remote(items_rel: str, pairs_rel: str, bank_rel: str, run: str, ro
     return _result(rc)
 
 
-@app.function(image=eval_image, gpu=GPU, volumes={MNT: volume}, timeout=90 * 60)
+@app.function(image=eval_image, gpu=GPU, volumes={MNT: volume}, timeout=TIMEOUTS["eval_order_remote"])
 def eval_order_remote(bank_rel: str, settings_rel: str, run: str) -> int:
     """The eval command end to end on one GPU, as the rerun calls it: the pinned install, then every step with
     the defaults (generation server, in-process judge, the general check's server), on the base model."""
@@ -308,7 +325,7 @@ def eval_order_remote(bank_rel: str, settings_rel: str, run: str) -> int:
     return _result(rc)
 
 
-@app.function(image=eval_image, gpu=GPU, volumes={MNT: volume}, timeout=60 * 60)
+@app.function(image=eval_image, gpu=GPU, volumes={MNT: volume}, timeout=TIMEOUTS["dev_judge_remote"])
 def dev_judge_remote(items_rel: str, lines_rel: str, pairs_rel: str, bank_rel: str, run: str, label: str, role: str,
                      adapter_rel: str) -> int:
     """The eval command's judge and score steps on dev lines already written (no generation), into
@@ -332,7 +349,7 @@ def dev_judge_remote(items_rel: str, lines_rel: str, pairs_rel: str, bank_rel: s
     return _result(rc)
 
 
-@app.function(image=eval_image, gpu=GPU, volumes={MNT: volume}, timeout=150 * 60)
+@app.function(image=eval_image, gpu=GPU, volumes={MNT: volume}, timeout=TIMEOUTS["eval_seed_remote"])
 def eval_seed_remote(bank_rel: str, settings_rel: str, run: str, role: str, adapter_rel: str, seed: int) -> int:
     """The eval command end to end on one GPU for one role and one seed, as the judges rerun it, into
     runs/<run>/eval-<role>-seed<seed>. The fine-tuned role needs frozen settings (run_eval refuses otherwise)."""
@@ -352,17 +369,18 @@ def eval_seed_remote(bank_rel: str, settings_rel: str, run: str, role: str, adap
 
 
 def _recorded(fn, name: str, gpu: str | None, purpose: str, *args, app_=None, code: str = "entry/train/modal_app.py"):
-    """fn.remote(*args)'s exit code, recorded in the platform ledger when it ends (with the GPU it landed on). Runs on this machine only (a local
-    entrypoint), so the containers never import the recorder. If the recorder cannot load, warn and run anyway."""
+    """fn.remote(*args)'s exit code, held under the spend cap and recorded in both ledgers when it ends. Runs on this
+    machine only (a local entrypoint), so the containers never import the guard. A guard that cannot load stops the run."""
+    if name not in TIMEOUTS:
+        raise SystemExit(f"{name} has no entry in TIMEOUTS; the spend guard cannot price it")
     try:
         if str(HERE.parent) not in sys.path:
             sys.path.insert(0, str(HERE.parent))
-        from providers.modal_runs import recorded
-    except Exception as e:  # noqa: BLE001 - recording must never fail a run
-        print(f"warning: platform ledger: recorder not loaded ({type(e).__name__}: {e}); the run carries on",
-              file=sys.stderr)
-        return _rc(fn.remote(*args))
-    return recorded(lambda: fn.remote(*args), app=app_ or app, function=name, gpu=gpu, purpose=purpose, code=code)
+        from providers import spend_guard
+    except Exception as e:  # noqa: BLE001 - the guard is not optional
+        raise SystemExit(f"spend guard not loaded ({type(e).__name__}: {e}); refusing to launch") from e
+    return spend_guard.guarded(lambda: fn.remote(*args), app=app_ or app, function=name, gpu=gpu,
+                               timeout_s=TIMEOUTS[name], purpose=purpose, code=code)
 
 
 def _upload(data: str) -> str:

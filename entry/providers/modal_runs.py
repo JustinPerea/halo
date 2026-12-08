@@ -1,6 +1,6 @@
 """Record each Modal remote call in the platform ledger when it ends, on success or failure.
 
-A local entrypoint (entry/train/modal_app.py, entry/train/modal_blackwell.py) wraps each `.remote()` call:
+A local entrypoint (entry/train/modal_app.py) wraps each `.remote()` call:
 
     rc = recorded(lambda: smoke_remote.remote(rel, run), app=app, function="smoke_remote", gpu="H100",
                   purpose=purpose, code="entry/train/modal_app.py")
@@ -12,9 +12,8 @@ estimated GPU cost at Modal's listed price (providers.json, `compute.modal`), st
 result, and any exception, passes through unchanged. Recording never fails a run: any error while writing is
 printed as a warning.
 
-The ledger is HALO_PLATFORM_LEDGER when set ("off" records nothing), else platform-ledger.md in the notes
-folder beside the entry folder, when that folder exists; where it does not (a copy of the entry folder alone),
-nothing is recorded. Standard library only, so it imports without Modal.
+The ledger is HALO_PLATFORM_LEDGER when set ("off" records nothing), else ~/.cache/halo-vis/platform-ledger.md,
+when that folder exists; where it does not, nothing is recorded (the spend guard then refuses the call). Standard library only, so it imports without Modal.
 """
 from __future__ import annotations
 
@@ -32,7 +31,7 @@ from providers import ledger as _ledger  # noqa: E402
 
 PROVIDER = "modal"
 LEDGER_ENV = "HALO_PLATFORM_LEDGER"
-DEFAULT_LEDGER = ENTRY.parent / "notes" / "platform-ledger.md"
+DEFAULT_LEDGER = Path.home() / ".cache" / "halo-vis" / "platform-ledger.md"
 CONFIG = ENTRY / "providers" / "providers.json"
 
 
