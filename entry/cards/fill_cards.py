@@ -303,8 +303,9 @@ def dev_lines_table(path: str | None, columns: str | None) -> str | None:
     return table(("Check", *(label for _, label in cols)), rows)
 
 
-def repro_text(paths: list) -> str | None:
-    """Two run records of the training config (notes/training/*.json) compared bitwise."""
+def repro_text(paths: list, card_data_sha256: str | None = None) -> str | None:
+    """Two run records of the training config (notes/training/*.json) compared bitwise. The table names the data
+    the two runs trained on and says so when it is not the card's training data (card_data_sha256)."""
     if not paths:
         return None
     recs = [read_json(p) for p in paths]
@@ -316,15 +317,22 @@ def repro_text(paths: list) -> str | None:
         raise FillError("the two runs' records do not show equal adapters and step losses")
     if a["run_config_sha256"] != b["run_config_sha256"]:
         raise FillError("the two runs used different run configs")
+    data = [r.get("data") or {} for r in recs]
+    if not data[0].get("sha256") or data[0].get("sha256") != data[1].get("sha256"):
+        raise FillError("the two runs' records do not name the same training data (data.sha256)")
+    same = card_data_sha256 is None or data[0]["sha256"] == card_data_sha256
     rows = [("Runs", f"{recs[0]['run']}, {recs[1]['run']}"),
+            ("Training data", f"`{data[0]['sha256'][:12]}`, {data[0].get('rows')} rows"
+                              + ("" if same else " (not this card's training data)")),
             ("Adapter file sha256", f"`{cmp['adapter_file_sha256']}` (both)"),
             ("Tensors bitwise equal", f"{cmp['tensors_bitwise_equal']} of {cmp['tensors']}"),
             ("Step losses equal", f"all {cmp['steps_compared']}"),
             ("Training time", f"{a['train_runtime_s']} s and {b['train_runtime_s']} s on {a['gpu_landed']}")]
-    return table(("Two training runs of this config", "Result"), rows)
+    head = "Two training runs of this config" if same else "Two training runs of this config on other training data"
+    return table((head, "Result"), rows)
 
 
-def model_values(args, tp: dict) -> dict:
+def model_values(args, tp: dict, card_data_sha256: str | None = None) -> dict:
     v = {}
     cfg, v["training_settings"] = training_settings(args.train_config)
     base = cfg["model_name_or_path"]
@@ -359,7 +367,7 @@ def model_values(args, tp: dict) -> dict:
     v["eval_table"] = eval_table(base_s, tuned_s)
     v["general_table"] = general_table_runs(args.general) or general_table(tuned_s)
     v["dev_lines_table"] = dev_lines_table(args.dev_lines, args.dev_columns)
-    v["repro_text"] = repro_text(args.repro)
+    v["repro_text"] = repro_text(args.repro, card_data_sha256)
     return v
 
 
@@ -385,7 +393,7 @@ def main(argv=None) -> int:
     cs = read_json(os.path.join(HERE, "card_settings.json"))
     try:
         dv = dataset_values(args.run, args.ledger, args.ledger_purpose, tp, args.allow_mock, args.ledger_since)
-        mv = model_values(args, tp)
+        mv = model_values(args, tp, (dv.get("train_file_sha256") or "").strip("`") or None)
     except (FillError, FileNotFoundError, KeyError) as e:
         print(f"fill_cards: {e}", file=sys.stderr)
         return 2

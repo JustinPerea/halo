@@ -122,13 +122,20 @@ class FilterAndBuild(unittest.TestCase):
         self.assertEqual(g("I feel a little low about it."), {"apology": False, "stated_feeling": True})
         self.assertEqual(g("Glad you came by."), {"apology": False, "stated_feeling": True})
         self.assertEqual(g("The bread sold out by nine."), {"apology": False, "stated_feeling": False})
+        # only the speaker's own feeling counts
+        for line in ("I'm so glad you're here.", "We were proud of that loaf.", "Honestly, glad it's over.",
+                     "I could not be prouder of what we pulled together.", "It makes me sad to see it."):
+            self.assertTrue(g(line)["stated_feeling"], line)
+        for line in ("You look happy.", "Is she upset about the stall?", "That's something to be proud of."):
+            self.assertFalse(g(line)["stated_feeling"], line)
 
     def test_feeling_groups_are_switched_by_the_filter_settings(self):
         settings = read_json(FILTER_PATH)
-        self.assertEqual(settings["plain"]["filter_feeling_groups"], [])     # waiting on the team lead
+        self.assertEqual(settings["plain"]["filter_feeling_groups"], ["stated_feeling"])   # the team lead's answer
         item = {"item_id": "x", "listener": "B", "noted": [], "messages": [{}, {"content": "Mind\nx"}]}
         values, line = load_values(), "I'm sorry, and I still feel bad about it."
         on = json.loads(json.dumps(settings))
+        on["plain"]["filter_feeling_groups"] = []
         self.assertFalse({"apology", "stated_feeling"} & set(flt.plain_problems(line, item, on, values)))
         on["plain"]["filter_feeling_groups"] = ["stated_feeling"]
         got = flt.plain_problems(line, item, on, values)

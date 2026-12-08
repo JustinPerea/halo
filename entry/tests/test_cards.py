@@ -210,11 +210,31 @@ class NewSectionTests(unittest.TestCase):
                                              "step_losses_equal": True, "steps_compared": 3,
                                              "adapter_file_sha256": "ab"},
                "run_config_sha256": "c", "train_runtime_s": 10, "gpu_landed": "H100"}
-        a, b = self.put("a.json", {"run": "r1", "result": res}), self.put("b.json", {"run": "r2", "result": res})
-        self.assertIn("| Tensors bitwise equal | 4 of 4 |", fill_cards.repro_text([a, b]))
+        data = {"sha256": "d" * 64, "rows": 7}
+        a = self.put("a.json", {"run": "r1", "data": data, "result": res})
+        b = self.put("b.json", {"run": "r2", "data": data, "result": res})
+        t = fill_cards.repro_text([a, b], "d" * 64)
+        self.assertIn("| Tensors bitwise equal | 4 of 4 |", t)
+        self.assertIn("| Two training runs of this config | Result |", t)
+        self.assertIn("| Training data | `dddddddddddd`, 7 rows |", t)
         bad = dict(res, against_the_other_det_run=dict(res["against_the_other_det_run"], tensors_bitwise_equal=3))
         with self.assertRaises(fill_cards.FillError):
-            fill_cards.repro_text([a, self.put("c.json", {"run": "r3", "result": bad})][::-1])
+            fill_cards.repro_text([a, self.put("c.json", {"run": "r3", "data": data, "result": bad})][::-1])
+
+    def test_repro_says_when_its_data_is_not_the_cards(self):
+        res = {"against_the_other_det_run": {"files_equal": True, "tensors": 4, "tensors_bitwise_equal": 4,
+                                             "step_losses_equal": True, "steps_compared": 3,
+                                             "adapter_file_sha256": "ab"},
+               "run_config_sha256": "c", "train_runtime_s": 10, "gpu_landed": "H100"}
+        data = {"sha256": "d" * 64, "rows": 7}
+        a = self.put("a.json", {"run": "r1", "data": data, "result": res})
+        b = self.put("b.json", {"run": "r2", "data": data, "result": res})
+        t = fill_cards.repro_text([a, b], "e" * 64)
+        self.assertIn("| Two training runs of this config on other training data | Result |", t)
+        self.assertIn("(not this card's training data)", t)
+        other = self.put("o.json", {"run": "r2", "data": {"sha256": "e" * 64, "rows": 7}, "result": res})
+        with self.assertRaises(fill_cards.FillError):
+            fill_cards.repro_text([a, other])
 
 
 if __name__ == "__main__":

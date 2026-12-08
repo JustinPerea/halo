@@ -80,19 +80,29 @@ def proverb_flags(line: str) -> dict:
 APOLOGY = re.compile(r"\b(?:sorry|my fault|apologi[sz]e[sd]?|apologies)\b", re.I)
 _FEEL_ADJ = (r"bad|awful|terrible|rotten|dreadful|horrible|low|down|blue|sick|heavy|good|great|wonderful|fine|"
              r"better|worse|guilty|ashamed|embarrassed|proud|glad|happy|sad|upset|awkward")
+# Feeling adjectives a speaker uses of themselves without "feel" ("I'm so glad", "we were proud").
+_SELF_ADJ = (r"glad|pleased|happy|happier|proud|prouder|thrilled|delighted|chuffed|upset|annoyed|irritated|"
+             r"frustrated|stressed|anxious|nervous|worried|sad|miserable|heartbroken|ashamed|embarrassed|guilty|"
+             r"angry|furious|smug|relieved|grateful|gutted|devastated|overjoyed")
+_DEGREE = (r"(?:(?:so|really|a bit|a little|pretty|kind of|sort of|quite|rather|truly|very|just|awfully|terribly|"
+           r"still|honestly|also|too|more than|that)\s+)*")
+# The speaker's own feeling, and only theirs: "I feel bad", "we felt low", "I'm so glad", "we were proud",
+# "Glad you came" (a sentence that opens with the adjective, "I'm" left out), "I could not be prouder",
+# "it makes me sad". Talk about someone else's feeling ("You look happy", "Is she upset?") does not count.
 STATED_FEELING = re.compile(
-    rf"\b(?:i|we)(?:'m| am|'re| are)?\s+(?:still\s+|just\s+|really\s+|truly\s+)?(?:feel|feels|felt|feeling)\s+"
-    rf"(?:(?:so|really|a bit|a little|pretty|kind of|sort of|quite|rather|truly|very|just|awfully|terribly)\s+)?"
-    rf"(?:{_FEEL_ADJ})\b"
-    r"|\b(?:glad|pleased|happy|happier|proud|prouder|thrilled|delighted|chuffed|upset|annoyed|irritated|"
-    r"frustrated|stressed|anxious|nervous|worried|sad|miserable|heartbroken|ashamed|embarrassed|guilty|angry|"
-    r"furious|smug|relieved|grateful)\b", re.I)
+    rf"\b(?:i|we)(?:'m| am|'re| are| was| were| have been| had been| 've been)?\s+{_DEGREE}"
+    rf"(?:feel|feels|felt|feeling)\s+{_DEGREE}(?:{_FEEL_ADJ})\b"
+    rf"|\b(?:i|we)(?:'m| am|'re| are| was| were| have been| had been| 've been)\s+{_DEGREE}(?:{_SELF_ADJ})\b"
+    rf"|(?:^|[.!?]\s+)\W*(?:(?:well|oh|honestly|and|but|still|ah)[,!]?\s+)*{_DEGREE}(?:{_SELF_ADJ})\b"
+    rf"|\b(?:i|we)\s+(?:could not|couldn't|can't|cannot)\s+be\s+(?:prouder|happier|gladder|more pleased|sadder)\b"
+    rf"|\b(?:makes|made|making)\s+me\s+{_DEGREE}(?:{_SELF_ADJ}|{_FEEL_ADJ})\b", re.I)
 
 
 def feeling_word_groups(line: str) -> dict:
-    """apology: the line apologises ("sorry", "my fault", "apologise"). stated_feeling: the line says how the
-    speaker feels ("I feel bad", "I felt low") or uses a feeling adjective (glad, pleased, happy, proud, upset,
-    worried and the like), whoever it is about. Measures only."""
+    """apology: the line apologises ("sorry", "my fault", "apologise"). stated_feeling: the speaker says how they
+    themselves feel ("I feel bad", "I felt low", "I'm so glad", "Proud of you", "I could not be prouder"); a
+    feeling word about someone else ("You look happy") does not count. The filter drops the groups its settings
+    list (feeling_group_problems)."""
     low = line.replace("\u2019", "'")
     return {"apology": bool(APOLOGY.search(low)), "stated_feeling": bool(STATED_FEELING.search(low))}
 
