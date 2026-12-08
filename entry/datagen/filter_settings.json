@@ -15,6 +15,8 @@
     "no_feeling_noun_for_a_stated_feeling_about": "Halo coordinator, 7 December (msg_f88bd8d801bf): every inflected form of a stated feeling's words (feeling_nouns) and of the main word of the note's own phrase for it (pressure for stress), after 14 rows of data-3 used pressure or shames. datagen/speech.py stated_feeling_words; the build also refuses a row that fails it.",
   "no_dash_or_semicolon": true,
   "no_dash_or_semicolon_about": "Halo coordinator, 7 December (msg_aa38a9fa5534): a dash between words (em, en, spaced or double hyphen) or a semicolon is a written form, not speech; 89 of label set 2's 200 lines held an em dash. An ellipsis fails it too (msg_f88bd8d801bf: 15 rows of data-3 held one). datagen/speech.py punctuation_problems; the build also refuses a row that fails it.",
+  "no_proverb_or_saying": true,
+  "no_proverb_or_saying_about": "Halo coordinator, 7 December (msg_158540701be4): a line may not quote a stock proverb or frame a saying. 30 of data-3's 3,971 rows quoted a stock proverb and 41 a proverb or saying, and the fine-tuned model's dev lines did the same (28 of 1,800) where the base model's almost never did (2). datagen/speech.py proverb_problems with datagen/proverbs.json; the build also refuses a row that fails it.",
   "no_other_addressee": true,
   "no_other_addressee_about": "7 December: a line that calls someone in the note other than the listener by name is spoken to the wrong person (datagen/speech.py addresses_other: the name at a sentence's start, after a greeting word or set off by commas, then a comma or an end mark). 113 of 6,633 candidates of the stopped guide 2 run, and 9 of 210 under the plain-speech prompt in its trial."
   },

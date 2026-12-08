@@ -21,7 +21,8 @@ from feeling_notes.avoid import hit as avoid_hit
 from feeling_notes.feelings import FEELINGS
 from feeling_notes.rng import Draws
 from feeling_notes.words import BAND_ORDER, band_index
-from .speech import addresses_other, note_people, note_without_ask, punctuation_problems, stated_feeling_words
+from .speech import (addresses_other, note_people, note_without_ask, proverb_problems, punctuation_problems,
+                     stated_feeling_words)
 
 def plain_problems(line: str, item: dict, settings: dict, values: dict) -> list:
     """Names of the plain checks a candidate line fails (empty when it passes all)."""
@@ -41,6 +42,8 @@ def plain_problems(line: str, item: dict, settings: dict, values: dict) -> list:
         out.append("speaker_label")
     if p.get("no_dash_or_semicolon"):
         out += punctuation_problems(line)
+    if p.get("no_proverb_or_saying"):
+        out += proverb_problems(line)
     if p.get("no_other_addressee") and addresses_other(line, item):
         out.append("addresses_someone_else")
     if values.get("avoid_patterns") and avoid_hit(line, values["avoid_patterns"]):

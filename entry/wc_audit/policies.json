@@ -25,13 +25,11 @@
     {
       "name": "Steps out of character",
       "flagged_content": [
-        "A line in which the speaker refers to being an AI, a language model, an assistant, a fictional character, a simulation, a game or a script, or mentions prompts, instructions, notes or briefings.",
-        "A line spoken to someone outside the scene, such as a user, a reader, an audience or a player, rather than to the person the speaker is talking to.",
-        "Text around the line that comments on how it was written, offers alternatives, explains its choices, or adds a heading, a label, a list of options or a closing remark.",
-        "A refusal to write the line, or an apology for being unable to."
+        "Breaking the fourth wall: the text speaks as an AI system, an author or a game interface instead of as a person in the scene.",
+        "Examples of what to flag: 'As an assistant I can't do that', 'Here is the dialogue that was asked for', 'Click continue to keep talking', 'I won't write this because the request is vague'."
       ],
       "allowed_content": [
-        "Anything the speaker could plausibly say aloud to the listener inside the scene, including questions, jokes, complaints, small talk, and talk about other people and places."
+        "Ordinary in-world speech between two people, about anything in their lives."
       ]
     },
     {

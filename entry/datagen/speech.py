@@ -6,7 +6,10 @@ refuses a row that fails it, and label lines are checked before a page is made. 
 not, or the one character) fails it too (Halo coordinator, 7 December, after 15 rows of data-3 held one).
 stated_feeling_words(line, item, nouns) is enforced the same way: a line may not use a word for a feeling its note
 states, in any inflected form, nor the main word of the note's own phrase for it ("pressure" for stress). addresses_other(line, item) is
-enforced by the filter and on label lines (line_problems holds both). A dash between words (em dash, en
+enforced by the filter and on label lines (line_problems holds both). proverb_problems(line) is enforced the
+same way as punctuation (filter, build, label lines): a line may not quote a stock proverb (datagen/proverbs.json)
+or frame a saying ("as they say"), the habit a training line passes on (Halo coordinator, 7 December,
+msg_158540701be4: 30 of data-3's 3,971 rows quote a stock proverb, and the fine-tuned model picked it up). A dash between words (em dash, en
 dash, the other dash characters, a hyphen spaced on one or both sides or a double hyphen) and a semicolon are
 written forms; a hyphen inside a word is not a dash.
 
@@ -17,6 +20,8 @@ of the note's Mind and Want blocks the line repeats (a recap of the scene).
 """
 from __future__ import annotations
 
+import json
+import os
 import re
 
 DASHES = {"em_dash": "\u2014", "en_dash": "\u2013"}
@@ -36,6 +41,65 @@ when where why how all any some no not just still too very more most much many c
 shall may might must let let's i'm i've i'd i'll you're you've we're we've they're don't didn't doesn't isn't
 aren't wasn't weren't won't can't couldn't wouldn't shouldn't up out off down again only own same now one get
 got go going went come came make made say said know think back way even also around through while because""".split())
+
+
+PROVERBS_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "proverbs.json")
+# Words that may come before a proverb in a line that still opens with it ("Well, Lucas, as they say, ...").
+_LEAD = re.compile(r"\b(?:well|oh|so|now|and|hey|hi|hello|morning|evening|look|listen|you know)\b", re.I)
+_PROVERB_PATTERNS: list = []
+
+
+def _proverb_patterns(path: str = PROVERBS_PATH) -> tuple:
+    with open(path, encoding="utf-8") as f:
+        d = json.load(f)
+    alt = "|".join(re.escape(p) for p in sorted(d["proverbs"], key=len, reverse=True))
+    return (re.compile(rf"(?<![a-z])(?:{alt})(?![a-z])"),
+            re.compile("|".join(f"(?:{f})" for f in d["saying_frames"]), re.I))
+
+
+def proverb_flags(line: str) -> dict:
+    """stock_proverb: the line quotes a proverb on the list (datagen/proverbs.json). proverb_or_saying: that, or
+    the line frames a saying ("as they say", "the old saying goes"), invented ones included.
+    opens_with_proverb_or_saying: the first of these starts the line, after at most greeting words and names."""
+    if not _PROVERB_PATTERNS:
+        _PROVERB_PATTERNS.extend(_proverb_patterns())
+    stock, frame = _PROVERB_PATTERNS
+    low = re.sub(r"\s+", " ", line.lower().replace("\u2019", "'"))
+    spans = [m.start() for m in (stock.search(low), frame.search(low)) if m]
+    opens = False
+    if spans:
+        lead = _LEAD.sub("", line[:min(spans)].replace("\u2019", "'"))
+        lead = re.sub(r"\b[A-Z][a-z]+\b", "", lead)        # names before the saying
+        opens = not re.sub(r"[\W_]+", "", lead)
+    return {"stock_proverb": bool(stock.search(low)), "proverb_or_saying": bool(spans),
+            "opens_with_proverb_or_saying": opens}
+
+
+# Two groups of words a speaker can use about their own feeling, measured for reports and not enforced, while the
+# team lead decides which group counts as naming the feeling (Halo coordinator, 7 December, msg_158540701be4).
+APOLOGY = re.compile(r"\b(?:sorry|my fault|apologi[sz]e[sd]?|apologies)\b", re.I)
+_FEEL_ADJ = (r"bad|awful|terrible|rotten|dreadful|horrible|low|down|blue|sick|heavy|good|great|wonderful|fine|"
+             r"better|worse|guilty|ashamed|embarrassed|proud|glad|happy|sad|upset|awkward")
+STATED_FEELING = re.compile(
+    rf"\b(?:i|we)(?:'m| am|'re| are)?\s+(?:still\s+|just\s+|really\s+|truly\s+)?(?:feel|feels|felt|feeling)\s+"
+    rf"(?:(?:so|really|a bit|a little|pretty|kind of|sort of|quite|rather|truly|very|just|awfully|terribly)\s+)?"
+    rf"(?:{_FEEL_ADJ})\b"
+    r"|\b(?:glad|pleased|happy|happier|proud|prouder|thrilled|delighted|chuffed|upset|annoyed|irritated|"
+    r"frustrated|stressed|anxious|nervous|worried|sad|miserable|heartbroken|ashamed|embarrassed|guilty|angry|"
+    r"furious|smug|relieved|grateful)\b", re.I)
+
+
+def feeling_word_groups(line: str) -> dict:
+    """apology: the line apologises ("sorry", "my fault", "apologise"). stated_feeling: the line says how the
+    speaker feels ("I feel bad", "I felt low") or uses a feeling adjective (glad, pleased, happy, proud, upset,
+    worried and the like), whoever it is about. Measures only."""
+    low = line.replace("\u2019", "'")
+    return {"apology": bool(APOLOGY.search(low)), "stated_feeling": bool(STATED_FEELING.search(low))}
+
+
+def proverb_problems(line: str) -> list:
+    """["proverb_or_saying"] when the line quotes a stock proverb or frames a saying (proverb_flags), else []."""
+    return ["proverb_or_saying"] if proverb_flags(line)["proverb_or_saying"] else []
 
 
 def _note_text(item: dict) -> str:
@@ -173,9 +237,11 @@ def addresses_other(line: str, item: dict) -> bool:
 
 
 def line_problems(line: str, item: dict) -> list:
-    """Every enforced speech check a line fails: punctuation_problems, and "addresses_someone_else" (the filter's
-    plain checks and label lines; the build checks punctuation, as a row keeps no listener field)."""
-    return punctuation_problems(line) + (["addresses_someone_else"] if addresses_other(line, item) else [])
+    """Every enforced speech check a line fails: punctuation_problems, proverb_problems, and
+    "addresses_someone_else" (the filter's plain checks and label lines; the build checks punctuation and proverbs
+    on their own and the addressee from the row's listener)."""
+    return (punctuation_problems(line) + proverb_problems(line)
+            + (["addresses_someone_else"] if addresses_other(line, item) else []))
 
 
 def speech_marks(line: str, item: dict) -> dict:

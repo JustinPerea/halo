@@ -1,5 +1,5 @@
 {
- "about": "Common English proverbs and stock sayings, each as the part of it a line would quote (our own list, made 2026-12-07 for the dev-line table). Matched as whole words, case and curly quotes ignored, by eval/line_checks.py. Checked on data3-sft-1's 1,800 dev lines: all 29 matches were proverbs, and 100 random lines it did not match held none. A saying that is not on the list is caught only when the line frames it (saying_frames).",
+ "about": "Common English proverbs and stock sayings, each as the part of it a line would quote (our own list, made 2026-12-07 for the dev-line table). Matched as whole words, case and curly quotes ignored, by datagen/speech.py proverb_flags: enforced on training and label lines (proverb_problems), and reported by eval/line_checks.py. Checked on data3-sft-1's 1,800 dev lines: all 29 matches were proverbs, and 100 random lines it did not match held none. A saying that is not on the list is caught only when the line frames it (saying_frames).",
  "proverbs": [
   "a bad workman blames",
   "a chain is only as strong",
@@ -183,7 +183,23 @@
   "you catch more flies with honey",
   "you reap what you sow",
   "you win some you lose some",
-  "you win some, you lose some"
+  "you win some, you lose some",
+  "well begun is half done",
+  "walls have ears",
+  "proof is in the pudding",
+  "second mouse gets the cheese",
+  "barking dog never bites",
+  "barking dogs seldom bite",
+  "closed mouth catches no flies",
+  "waste not",
+  "measure twice",
+  "don't put off till tomorrow",
+  "don't put off until tomorrow",
+  "never put off till tomorrow",
+  "where there is smoke",
+  "where there is a will",
+  "news travels fast",
+  "make the best of a bad"
  ],
  "saying_frames": [
   "\\b(?:the |an? |that )?old (?:saying|adage)\\b",
@@ -192,6 +208,11 @@
   "\\bthere'?s (?:a|an old) saying\\b",
   "\\bi (?:heard|know) (?:a|an old) saying\\b",
   "\\bsome say\\b",
-  "\\b(?:as )?my (?:mother|mum|mom|father|dad|gran|granny|grandmother|grandfather|grandad|grandpa|grandma|nan) (?:always |once |would )?(?:used to )?(?:say|said|says)\\b"
+  "\\b(?:as )?my (?:mother|mum|mom|father|dad|gran|granny|grandmother|grandfather|grandad|grandpa|grandma|nan) (?:always |once |would )?(?:used to )?(?:say|said|says)\\b",
+  "\\byou know what (?:they|people|folks) say\\b",
+  "\\bthe saying (?:holds|is|says)\\b",
+  "\\bold sayings?\\b",
+  "\\b(?:my|our) (?:old )?(?:teacher|aunt|uncle|boss|neighbou?r|mentor|master|nana|grams|pa|ma) (?:always |once |would )?(?:used to )?(?:say|said|says)\\b",
+  "\\b(?:the )?old (?:folks|timers|people|ones) (?:always |used to )?(?:say|said)\\b"
  ]
 }

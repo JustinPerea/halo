@@ -200,6 +200,14 @@ def punctuation_rows(rows: list) -> list:
     return [f"{len(bad)} rows hold a dash, a semicolon or an ellipsis (first {bad[:3]})"] if bad else []
 
 
+def proverb_rows(rows: list) -> list:
+    """Problems for rows whose spoken line quotes a stock proverb or frames a saying (datagen/speech.py
+    proverb_problems), whatever the filter settings say."""
+    from .speech import proverb_problems
+    bad = [r["item_id"] for r in rows if proverb_problems(r["messages"][-1]["content"])]
+    return [f"{len(bad)} rows quote a proverb or frame a saying (first {bad[:3]})"] if bad else []
+
+
 def stated_feeling_rows(rows: list, nouns: dict) -> list:
     """Problems for rows whose spoken line names a feeling its note states, in any form (datagen/speech.py
     stated_feeling_words), whatever the filter settings say."""

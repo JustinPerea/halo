@@ -280,7 +280,9 @@ DEV_CHECK_NAMES = {"dash": "Dash", "semicolon": "Semicolon", "ellipsis": "Ellips
                    "opens_with_full_name": "Opens with the listener's full name",
                    "two_or_more_sentences": "Two or more sentences", "cut_at_token_limit": "Cut at the token limit",
                    "stock_proverb": "Quotes a stock proverb", "proverb_or_saying": "Quotes or frames a saying",
-                   "opens_with_proverb_or_saying": "Opens with a saying"}
+                   "opens_with_proverb_or_saying": "Opens with a saying",
+                   "apology": "Apologises (sorry, my fault)",
+                   "stated_feeling": "Says how the speaker feels (feel bad, glad, proud and the like)"}
 
 
 def dev_lines_table(path: str | None, columns: str | None) -> str | None:

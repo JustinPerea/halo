@@ -91,6 +91,49 @@ class FilterAndBuild(unittest.TestCase):
         self.assertEqual(speech.line_problems("That was too much \u2014 Bemma.", item), ["dash"])
         self.assertEqual(speech.line_problems("That was too much, Bemma.", item), ["addresses_someone_else"])
 
+    def test_the_filter_drops_a_proverb_or_framed_saying(self):
+        settings = read_json(FILTER_PATH)
+        self.assertTrue(settings["plain"]["no_proverb_or_saying"])
+        item = {"item_id": "x", "listener": "B", "noted": [], "messages": [{}, {"content": "Mind\nx"}]}
+        values = load_values()
+        for line in ("Well, a penny saved is a penny earned, and that customer learned it.",
+                     "As they say, a name that sticks is a good name."):          # stock, then an invented saying
+            self.assertIn("proverb_or_saying", flt.plain_problems(line, item, settings, values))
+        self.assertNotIn("proverb_or_saying", flt.plain_problems("We need a stitch or two on that canvas.",
+                                                                 item, settings, values))
+        off = json.loads(json.dumps(settings))
+        off["plain"]["no_proverb_or_saying"] = False
+        self.assertNotIn("proverb_or_saying", flt.plain_problems("The early bird catches the worm.", item, off, values))
+
+    def test_framed_sayings_and_their_limit(self):
+        f = speech.proverb_flags
+        for line in ("Hazel, you know what they say, a mended net holds twice the fish.",
+                     "The saying holds: make do with a bad batch.",
+                     "My old teacher used to say a finished piece is never finished."):
+            self.assertTrue(f(line)["proverb_or_saying"], line)
+        self.assertTrue(f("Where there is smoke there is fire, Della.")["stock_proverb"])
+        # a bare "they say" passes: it reads the same as passing on news
+        self.assertFalse(f("They say the storm is clearing by tonight.")["proverb_or_saying"])
+
+    def test_feeling_word_groups_are_measured_apart(self):
+        g = speech.feeling_word_groups
+        self.assertEqual(g("I'm sorry, that one was my fault."), {"apology": True, "stated_feeling": False})
+        self.assertEqual(g("I still feel bad about the canvas."), {"apology": False, "stated_feeling": True})
+        self.assertEqual(g("I feel a little low about it."), {"apology": False, "stated_feeling": True})
+        self.assertEqual(g("Glad you came by."), {"apology": False, "stated_feeling": True})
+        self.assertEqual(g("The bread sold out by nine."), {"apology": False, "stated_feeling": False})
+
+    def test_label_lines_fail_a_proverb(self):
+        item = {"item_id": "x", "listener": "Fiona Reed", "noted": [], "messages": [{}, {"content": "Say one line."}]}
+        self.assertEqual(speech.line_problems("Fiona, the early bird catches the worm.", item), ["proverb_or_saying"])
+        self.assertEqual(speech.line_problems("Fiona, the bus left early.", item), [])
+
+    def test_the_build_refuses_a_row_with_a_proverb(self):
+        good = {"item_id": "a", "messages": [{}, {}, {"content": "I'll take it."}]}
+        bad = {"item_id": "b", "messages": [{}, {}, {"content": "Every cloud has a silver lining, I suppose."}]}
+        self.assertEqual(build.proverb_rows([good]), [])
+        self.assertEqual(build.proverb_rows([good, bad]), ["1 rows quote a proverb or frame a saying (first ['b'])"])
+
     def test_the_build_refuses_a_row_with_a_dash(self):
         good = {"item_id": "a", "messages": [{}, {}, {"content": "I'll take it."}]}
         bad = {"item_id": "b", "messages": [{}, {}, {"content": "I'll take it — fine."}]}
