@@ -1,0 +1,87 @@
+{
+  "about": "Every third-party model and dataset the entry uses, with the version used and its licence. Licences are the `license` field of each repository's card metadata on the Hugging Face Hub (https://huggingface.co/api/models/<id> or /api/datasets/<id>), read on the date given. For the models called through a provider, the provider serves its own copy under the listed id; the revision is the Hub repository's head on the read date, not a revision the provider states. fill_cards.py refuses a run whose generating models are not listed here.",
+  "models": {
+    "Qwen/Qwen3-4B-Instruct-2507": {
+      "role": "base model",
+      "revision": "cdbee75f17c01a7cc42f958dc650907174af0554",
+      "licence": "apache-2.0",
+      "licence_source": "https://huggingface.co/api/models/Qwen/Qwen3-4B-Instruct-2507 (cardData.license; license_link https://huggingface.co/Qwen/Qwen3-4B-Instruct-2507/blob/main/LICENSE)",
+      "read": "2026-12-04"
+    },
+    "google/gemma-4-12B-it": {
+      "role": "judge of the eval (strength of each line)",
+      "revision": "43c9d014b231474fa7212dbb48a762566c2b255d",
+      "licence": "apache-2.0",
+      "licence_source": "https://huggingface.co/api/models/google/gemma-4-12B-it (cardData.license; license_link https://ai.google.dev/gemma/docs/gemma_4_license)",
+      "read": "2026-12-04"
+    },
+    "reflection/Beam-1.0": {
+      "role": "data generator: bank sections (the teacher; settings.json teacher.use)",
+      "served_by": "Baseten",
+      "weights": "reflection/Beam-1.0-501B-A23B",
+      "revision": "c44fcf32af1019a6d7761d9bf3488dfec85d0b82",
+      "revision_note": "The Hub's latest revision on 2026-12-06. Baseten serves Beam as reflection/Beam-1.0 and does not say which revision or precision it runs; its model page (baseten.co/library/beam, read 2026-12-06) gives the 501B size.",
+      "licence": "apache-2.0",
+      "licence_source": "https://huggingface.co/api/models/reflection/Beam-1.0-501B-A23B (cardData.license)",
+      "read": "2026-12-06"
+    },
+    "zai-org/GLM-5.3": {
+      "role": "data generator: candidate lines (the writer; settings.json teacher.lines_use)",
+      "served_by": "Baseten",
+      "weights": "zai-org/GLM-5.3",
+      "revision": "ba32f8c19c8738e2c57c71798c601d477a7bf844",
+      "revision_note": "The Hub's latest revision on 2026-12-07 (last modified 2026-10-14). Baseten serves GLM-5.3 as zai-org/GLM-5.3 and does not say which revision or precision it runs.",
+      "licence": "other (GLM-5.3 License)",
+      "licence_source": "https://huggingface.co/api/models/zai-org/GLM-5.3 (cardData.license other, license_name glm-5.3); the licence text is LICENSE at this revision (https://huggingface.co/zai-org/GLM-5.3/blob/ba32f8c19c8738e2c57c71798c601d477a7bf844/LICENSE): MIT-style permission to use, modify, publish and create derivative works, keeping the notice; a security review applies only to Model-as-a-Service operators above 10 billion US dollars of revenue a year; outputs are provided as is, with no further condition on them.",
+      "read": "2026-12-07"
+    },
+    "reflection/beam": {
+      "role": "data generator: bank sections, if the teacher switch is set to Nebius (settings.json teacher.use); the same model as reflection/Beam-1.0",
+      "served_by": "Nebius Token Factory",
+      "weights": "reflection/Beam-1.0-501B-A23B",
+      "revision": "c44fcf32af1019a6d7761d9bf3488dfec85d0b82",
+      "revision_note": "The Hub's latest revision on 2026-12-06. Nebius lists reflection/beam with this repository as its huggingface_url, quantized to fp4 (tokenfactory.nebius.com/api/public/models_info, read 2026-12-06), and names no revision.",
+      "licence": "apache-2.0",
+      "licence_source": "https://huggingface.co/api/models/reflection/Beam-1.0-501B-A23B (cardData.license)",
+      "read": "2026-12-06"
+    },
+    "deepseek-ai/DeepSeek-V4.1-Flash-1017": {
+      "role": "data filter: strength reading of candidate lines",
+      "served_by": "Nebius Token Factory",
+      "revision": "08c8657f02291e11b6f6b63e0e16014f8e748518",
+      "licence": "mit",
+      "licence_source": "https://huggingface.co/api/models/deepseek-ai/DeepSeek-V4.1-Flash-1017 (cardData.license)",
+      "read": "2026-12-04"
+    }
+  },
+  "datasets": {
+    "google/IFEval": {
+      "role": "general check",
+      "revision": "966cd89545d6b6acfd7638bc708b98261ca58e84",
+      "licence": "apache-2.0",
+      "licence_source": "https://huggingface.co/api/datasets/google/IFEval (cardData.license)",
+      "read": "2026-12-04"
+    },
+    "openai/gsm8k": {
+      "role": "general check",
+      "revision": "740312add88f781978c0658806c59bc2815b9866",
+      "licence": "mit",
+      "licence_source": "https://huggingface.co/api/datasets/openai/gsm8k (cardData.license)",
+      "read": "2026-12-04"
+    },
+    "TIGER-Lab/MMLU-Pro": {
+      "role": "general check",
+      "revision": "b189ec765aa7ed75c8acfea42df31fdae71f97be",
+      "licence": "mit",
+      "licence_source": "https://huggingface.co/api/datasets/TIGER-Lab/MMLU-Pro (cardData.license)",
+      "read": "2026-12-04"
+    },
+    "gorilla-llm/Berkeley-Function-Calling-Leaderboard": {
+      "role": "general check",
+      "revision": "61fc0608cfd831fcfbbaa676ebdfef0ed963eeda",
+      "licence": "apache-2.0",
+      "licence_source": "https://huggingface.co/api/datasets/gorilla-llm/Berkeley-Function-Calling-Leaderboard (cardData.license)",
+      "read": "2026-12-04"
+    }
+  }
+}

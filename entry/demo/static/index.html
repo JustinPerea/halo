@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Feeling strength</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<main>
+  <header>
+    <h1>Feeling strength</h1>
+    <p class="muted">Pick a character, set how strongly they feel, and compare two models' lines.</p>
+    <p id="placeholder" class="badge" hidden>Placeholder bank: generated stand-in words, not the final characters.</p>
+  </header>
+
+  <section aria-labelledby="h-character">
+    <h2 id="h-character">Character</h2>
+    <div id="characters" class="options" role="radiogroup" aria-labelledby="h-character"></div>
+  </section>
+
+  <section aria-labelledby="h-scene">
+    <h2 id="h-scene">Scene</h2>
+    <div id="scenes" class="options" role="radiogroup" aria-labelledby="h-scene">
+      <p class="muted">Pick a character first.</p>
+    </div>
+  </section>
+
+  <section aria-labelledby="h-feeling">
+    <h2 id="h-feeling">Feeling</h2>
+    <div id="feelings" class="chips" role="radiogroup" aria-labelledby="h-feeling"></div>
+    <div class="strength">
+      <label for="strength">Strength</label>
+      <input id="strength" type="range" min="0" max="4" step="1" value="2" list="ticks" aria-valuetext="mild">
+      <datalist id="ticks"></datalist>
+      <div id="strength-words" class="ticks" aria-hidden="true"></div>
+      <p class="muted small"><span id="strength-now">mild</span> · from the scene: <span id="from-scene">–</span></p>
+    </div>
+  </section>
+
+  <div class="actions">
+    <button id="write" type="button" disabled>Write lines</button>
+    <button id="again" type="button" class="quiet" disabled>Write another</button>
+  </div>
+
+  <section aria-labelledby="h-lines" class="lines">
+    <h2 id="h-lines" class="visually-hidden">Lines</h2>
+    <article class="panel" id="base-panel" aria-live="polite">
+      <h3>Base model</h3>
+      <p class="line muted" id="base-line">No line yet.</p>
+      <p class="meta" id="base-meta"></p>
+    </article>
+    <article class="panel" id="tuned-panel">
+      <h3>Fine-tuned</h3>
+      <p class="line muted" id="tuned-line">Not trained yet.</p>
+      <p class="meta">This side fills in once the adapter exists.</p>
+    </article>
+  </section>
+
+  <details id="note-box">
+    <summary>Note sent to the model</summary>
+    <pre id="note"></pre>
+  </details>
+
+  <footer class="muted small">
+    <p id="model-meta"></p>
+    <p>Lines are model output and can be odd or wrong.</p>
+  </footer>
+</main>
+<script src="spring.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

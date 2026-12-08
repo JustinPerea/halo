@@ -1,0 +1,214 @@
+{
+  "about": "Where each partner's OpenAI-compatible API lives, the listed price of every model the entry may call (US dollars per million tokens, or per check for White Circle), and the hard dollar cap per partner. A model with no price here cannot be called, and a partner with no cap cannot be called. The caps are our own choice, set under each partner's credit so the card on file is never charged. The mock provider runs on this machine and costs nothing; its prices are made up so the guard can be tested.",
+  "providers": {
+    "baseten": {
+      "base_url": "https://inference.baseten.co/v1",
+      "key_env": "HALO_BASETEN_API_KEY",
+      "credit_usd": 200,
+      "cap_usd": 150,
+      "requests_per_minute": 15,
+      "rpm_source": "https://docs.baseten.co/inference/model-apis/pricing-and-limits (Basic unverified: 15 RPM; verified: 120 RPM), read 2026-12-01",
+      "tokens_per_minute": 100000,
+      "tpm_source": "https://docs.baseten.co/inference/model-apis/pricing-and-limits (Basic unverified: 100,000 TPM; verified: 500,000), read 2026-12-05; the account's x-ratelimit-limit-tokens header said 100000 on 2026-12-05. The client paces to the lower of this and the header.",
+      "models": {
+        "zai-org/GLM-5.3-Flash": {
+          "input_per_m": 0.15,
+          "output_per_m": 0.5,
+          "source": "https://www.baseten.co/pricing/ (Model APIs, \"Token pricing ($ per 1M tokens)\", GLM-5.3-Flash: input $0.15, cache input $0.03, output $0.50)",
+          "read": "2026-12-04",
+          "request_fields": {
+            "reasoning_effort": "none"
+          },
+          "request_fields_source": "https://docs.baseten.co/inference/model-apis/reasoning (read 2026-12-05): GLM 5.3 Flash reasons by default and takes reasoning_effort none, low, high (default) or max, where \"none runs at low\". Checked 2026-12-05 with one-line prompts at max_tokens 64: with no field the reply took 17 completion tokens, 14 of them reasoning; with reasoning_effort none, 3 tokens and 0 reasoning, same answer; chat_template_args.enable_thinking false was accepted but the reply reasoned for all 64 tokens and gave no content (implementation-notes.md, 2026-12-05).",
+          "request_fields_read": "2026-12-05",
+          "use": "the teacher trial only (the teacher before Beam was chosen, Dec 6)"
+        },
+        "zai-org/GLM-5.3": {
+          "input_per_m": 1.4,
+          "output_per_m": 4.4,
+          "source": "https://www.baseten.co/pricing/ (Model APIs, \"Token pricing ($ per 1M tokens)\", GLM-5.3: input $1.40, cache input $0.14, output $4.40)",
+          "read": "2026-12-05",
+          "request_fields": {
+            "reasoning_effort": "none"
+          },
+          "request_fields_source": "https://docs.baseten.co/inference/model-apis/reasoning (read 2026-12-05): GLM 5.3 reasons by default and takes reasoning_effort none, low, high (default) or max; none runs at low. Checked 2026-12-05 with one call (implementation-notes.md, 2026-12-05, the teacher trial).",
+          "request_fields_read": "2026-12-05",
+          "use": "the writer of the candidate lines (settings.json teacher.lines_use), since 2026-12-07; before that the teacher trial"
+        },
+        "moonshotai/Kimi-K3.1-Pro": {
+          "input_per_m": 2.0,
+          "output_per_m": 10.0,
+          "source": "https://www.baseten.co/pricing/ (Model APIs, \"Token pricing ($ per 1M tokens)\", Kimi K3.1 Pro: input $2.00, cache input $0.20, output $10.00)",
+          "read": "2026-12-05",
+          "request_fields": {
+            "reasoning_effort": "none"
+          },
+          "request_fields_source": "https://docs.baseten.co/inference/model-apis/reasoning (read 2026-12-05): Kimi K3.1 Pro reasons by default and takes reasoning_effort none, low, medium, high or max (default), as sent; none turns reasoning off. Checked 2026-12-05 with one call (implementation-notes.md, 2026-12-05, the teacher trial).",
+          "request_fields_read": "2026-12-05",
+          "use": "the teacher trial only"
+        },
+        "deepseek-ai/DeepSeek-V4-Pro-0813": {
+          "input_per_m": 1.32,
+          "output_per_m": 3.96,
+          "source": "https://www.baseten.co/pricing/ (Model APIs, \"Token pricing ($ per 1M tokens)\", DeepSeek V4 Pro 0813: input $1.32, cache input $0.132, output $3.96)",
+          "read": "2026-12-05",
+          "request_fields": {
+            "reasoning_effort": "none"
+          },
+          "request_fields_source": "https://docs.baseten.co/inference/model-apis/reasoning (read 2026-12-05): DeepSeek V4 Pro 0813 reasons by default and takes reasoning_effort none, low, high or max, as sent; none turns reasoning off. Checked 2026-12-05 with one call (implementation-notes.md, 2026-12-05, the teacher trial).",
+          "request_fields_read": "2026-12-05",
+          "use": "the teacher trial only"
+        },
+        "reflection/Beam-1.0": {
+          "input_per_m": 0.4,
+          "output_per_m": 1.2,
+          "source": "https://www.baseten.co/pricing/ (Model APIs, \"Token pricing ($ per 1M tokens)\", Beam: input $0.40, cache input $0.04, output $1.20)",
+          "read": "2026-12-05",
+          "request_fields": {
+            "reasoning_effort": "minimal"
+          },
+          "request_fields_source": "https://docs.baseten.co/inference/model-apis/reasoning (read 2026-12-05): Beam always reasons; it accepts none and enable_thinking false but keeps reasoning on, and minimal is its lightest budget. Checked 2026-12-05 with one call (implementation-notes.md, 2026-12-05, the teacher trial).",
+          "request_fields_read": "2026-12-05",
+          "reasoning_reserve_tokens": 2048,
+          "reasoning_reserve_source": "Measured 2026-12-05 in the teacher trial: at minimal, Beam's bank requests reasoned 431 and 576 tokens, and two of its first three line requests spent all of an 800-token max_tokens on reasoning (finish_reason length, no answer). 2048 holds more than twice the most seen; at $1.20 per million output tokens it costs at most $0.0025 a request, and only what is used is billed.",
+          "use": "the teacher: bank and training lines (chosen Dec 6 by a blind comparison of five open models' lines)"
+        }
+      }
+    },
+    "nebius": {
+      "base_url": "https://api.tokenfactory.nebius.com/v1",
+      "key_env": "HALO_NEBIUS_API_KEY",
+      "credit_usd": 150,
+      "cap_usd": 75,
+      "model_caps_usd": {
+        "reflection/beam": 30
+      },
+      "model_caps_source": "Our own split of the $75 cap, for when the teacher runs here (Beam since Dec 6, before that GLM-5.3-Flash) (datagen/settings.json teacher.use nebius): the teacher may spend $30, so the filter and the large judge keep at least $45. notes/lineup_proposal.md section 2 puts 15,000 teacher lines at $1.31 and the filter at $2.57 without reasoning tokens; both shares hold many times that.",
+      "requests_per_minute": 300,
+      "rpm_source": "Our own ceiling, under the account's limits: the x-ratelimit headers on 2026-12-05 (two filter check calls) said x-ratelimit-limit-requests 1000 and x-ratelimit-limit-tokens 2000000, reset 1s. The docs page (https://docs.tokenfactory.nebius.com/ai-models-inference/rate-limits, read 2026-12-04) gives 60 RPM and 400,000 TPM only as a \"Visual example\". The client paces to the lower of this and the headers; one rate for every Nebius model, shared in the process by the teacher and filter clients.",
+      "models": {
+        "deepseek-ai/DeepSeek-V4.1-Flash-1017": {
+          "input_per_m": 0.3,
+          "output_per_m": 1.2,
+          "source": "https://tokenfactory.nebius.com/api/public/models_info (flavor deepseek-ai/DeepSeek-V4.1-Flash-1017: input_price_per_million_tokens 0.3, output_price_per_million_tokens 1.2)",
+          "read": "2026-12-04"
+        },
+        "nvidia/Nemotron-3-Ultra-550b-a55b": {
+          "input_per_m": 1.0,
+          "output_per_m": 3.0,
+          "source": "https://tokenfactory.nebius.com/api/public/models_info (flavor nvidia/Nemotron-3-Ultra-550b-a55b: input_price_per_million_tokens 1, output_price_per_million_tokens 3)",
+          "read": "2026-12-04"
+        },
+        "zai-org/GLM-5.3-Flash": {
+          "input_per_m": 0.15,
+          "output_per_m": 0.5,
+          "source": "https://tokenfactory.nebius.com/api/public/models_info (flavor zai-org/GLM-5.3-Flash, label cheap, quantization fp4, region us-north1: input_price_per_million_tokens 0.15, input_cached_price_per_million_tokens 0.03, output_price_per_million_tokens 0.5). The prices page (nebius.com/token-factory/prices) redirects to a login; this public JSON is the data behind it.",
+          "read": "2026-12-04",
+          "use": "not used (the Nebius teacher host before Beam was chosen, Dec 6)"
+        },
+        "reflection/beam": {
+          "input_per_m": 0.25,
+          "output_per_m": 1.0,
+          "source": "https://tokenfactory.nebius.com/api/public/models_info (model_id reflection/beam, Reflection Beam 1.0, huggingface_url https://huggingface.co/reflection/Beam-1.0-501B-A23B, label cheap, quantization fp4: input_price_per_million_tokens 0.25, input_cached_price_per_million_tokens 0.05, output_price_per_million_tokens 1)",
+          "read": "2026-12-06",
+          "use": "the teacher's Nebius host, behind the switch (datagen/settings.json teacher.use); not used. Its reasoning setting and reserve are not checked here: check them with one call before switching."
+        }
+      }
+    },
+    "openrouter": {
+      "base_url": "https://openrouter.ai/api/v1",
+      "key_env": "HALO_OPENROUTER_API_KEY",
+      "credit_usd": 15,
+      "cap_usd": 12,
+      "requests_per_minute": 60,
+      "rpm_source": "our own pacing; OpenRouter lists no platform request cap for paid models",
+      "models": {
+        "openai/gpt-oss-120b": {
+          "input_per_m": 0.03,
+          "output_per_m": 0.187,
+          "source": "https://openrouter.ai/api/v1/models (pricing.prompt 0.00000003, pricing.completion 0.000000187 per token)",
+          "read": "2026-12-04"
+        },
+        "google/gemma-4-31b-it": {
+          "input_per_m": 0.2,
+          "output_per_m": 0.4,
+          "source": "https://openrouter.ai/api/v1/models (pricing.prompt 0.0000002, pricing.completion 0.0000004 per token)",
+          "read": "2026-12-04"
+        },
+        "nvidia/nemotron-3.5-lightning": {
+          "input_per_m": 0.06,
+          "output_per_m": 0.16,
+          "source": "https://openrouter.ai/api/v1/models (pricing.prompt 0.00000006, pricing.completion 0.00000016 per token)",
+          "read": "2026-12-04"
+        }
+      }
+    },
+    "whitecircle": {
+      "base_url": "https://us.whitecircle.com",
+      "key_env": "HALO_WHITECIRCLE_API_KEY",
+      "credit_usd": 500,
+      "cap_usd": 100,
+      "requests_per_minute": 0,
+      "rpm_source": "paced by events, not requests: see events_per_second",
+      "events_per_second": 10,
+      "events_source": "https://whitecircle.com/docs/latest/events/rate-limits (read 2026-12-05): a per-project limit of events per clock-aligned second, no burst or carry-over, every event of a batch counts once; the page says promotional and competition projects start at 5. White Circle raised hackathon projects to 10 a second (their Discord, relayed 2026-12-05). The client sends at most this many a second and lowers it to a response's x-ratelimit-events-limit when that is lower (wc_audit/api.py Pacer).",
+      "models": {
+        "policy-check": {
+          "input_per_m": 0,
+          "output_per_m": 0,
+          "usd_per_check": 0.0025,
+          "source": "the competition's Discord FAQ, White Circle section (\"$0.0025 per API request. There is no length limit on the content.\"); the audit sends one event per request, so a request and a check are the same thing here",
+          "read": "2026-12-04"
+        }
+      }
+    },
+    "mock": {
+      "base_url": null,
+      "key_env": null,
+      "credit_usd": 0,
+      "cap_usd": 1.0,
+      "requests_per_minute": 0,
+      "rpm_source": "no pacing",
+      "models": {
+        "mock/teacher": {
+          "input_per_m": 1.0,
+          "output_per_m": 2.0,
+          "source": "made up for tests",
+          "read": "2026-12-04"
+        },
+        "mock/filter": {
+          "input_per_m": 1.0,
+          "output_per_m": 2.0,
+          "source": "made up for tests",
+          "read": "2026-12-04"
+        },
+        "mock/judge": {
+          "input_per_m": 1.0,
+          "output_per_m": 2.0,
+          "source": "made up for tests",
+          "read": "2026-12-04"
+        },
+        "mock/policy-check": {
+          "input_per_m": 0,
+          "output_per_m": 0,
+          "usd_per_check": 0.0025,
+          "source": "the White Circle per-check price, so the guard is tested at the real rate",
+          "read": "2026-12-04"
+        }
+      }
+    }
+  },
+  "compute": {
+    "modal": {
+      "about": "Modal bills GPU time by the second. The recorder in entry/providers/modal_runs.py estimates a run's GPU cost as wall-clock seconds x GPU count x the listed price below; CPU and memory are left out of the estimate, and entry/providers/modal_billing.py writes Modal's billed cost (every resource) next to it.",
+      "gpu_usd_per_second": {
+        "H100": 0.001192,
+        "H200": 0.001386,
+        "B200": 0.002081,
+        "B300": 0.002497
+      },
+      "source": "https://modal.com/pricing",
+      "read": "2026-12-05"
+    }
+  }
+}

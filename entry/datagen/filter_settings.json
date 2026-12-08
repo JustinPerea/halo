@@ -1,0 +1,192 @@
+{
+  "about": "The filter's settings, fixed before the first paid filter call. A change after keep rates have been seen is recorded as a dated change with its reason. The filter model reads each kept candidate line for one feeling and answers with a strength word; its wording is a copy of the eval judge's wording, so the filter and the eval read strength on the same scale. The filter model never sits on a panel that scores the tuned model.",
+  "within": 1,
+  "none_item_keep_up_to": "slight",
+  "pair_rule": "Both lines of a pair are kept only if each is within `within` words of its own copy's word for the pair's feeling and the filter reads the high copy's line at least as strong as the low copy's.",
+  "keep_per_item": 1,
+  "plain": {
+    "max_words": 30,
+    "one_line": true,
+    "no_digits": true,
+    "no_stage_directions": true,
+    "no_speaker_label": true,
+    "banned_words_from": "values.json scene_spread.banned_words",
+    "no_feeling_noun_for_a_stated_feeling": true,
+    "no_feeling_noun_for_a_stated_feeling_about": "Halo coordinator, 7 December (msg_f88bd8d801bf): every inflected form of a stated feeling's words (feeling_nouns) and of the main word of the note's own phrase for it (pressure for stress), after 14 rows of data-3 used pressure or shames. datagen/speech.py stated_feeling_words; the build also refuses a row that fails it.",
+  "no_dash_or_semicolon": true,
+  "no_dash_or_semicolon_about": "Halo coordinator, 7 December (msg_aa38a9fa5534): a dash between words (em, en, spaced or double hyphen) or a semicolon is a written form, not speech; 89 of label set 2's 200 lines held an em dash. An ellipsis fails it too (msg_f88bd8d801bf: 15 rows of data-3 held one). datagen/speech.py punctuation_problems; the build also refuses a row that fails it.",
+  "no_proverb_or_saying": true,
+  "no_proverb_or_saying_about": "Halo coordinator, 7 December (msg_158540701be4): a line may not quote a stock proverb or frame a saying. 30 of data-3's 3,971 rows quoted a stock proverb and 41 a proverb or saying, and the fine-tuned model's dev lines did the same (28 of 1,800) where the base model's almost never did (2). datagen/speech.py proverb_problems with datagen/proverbs.json; the build also refuses a row that fails it.",
+  "filter_feeling_groups": ["stated_feeling"],
+  "filter_feeling_groups_about": "Team lead's answer (Halo coordinator, 8 December, task_0656c831568f): keep apologies, filter stated feelings, so [\"stated_feeling\"]. Asked 7 December (msg_600e2d1b507a). The groups of datagen/speech.py feeling_word_groups to drop: \"apology\" (sorry, my fault, apologise) and \"stated_feeling\" (I feel bad or low, glad, proud and the like). His three options: [\"stated_feeling\"] keeps apologies and drops stated feelings; [] keeps both; [\"apology\", \"stated_feeling\"] drops both. The filter's recheck applies the list at the build, and the build refuses a row that fails it. Counts per option: notes/training/data3-sft-det-1-checks.json round_3.",
+  "no_other_addressee": true,
+  "no_other_addressee_about": "7 December: a line that calls someone in the note other than the listener by name is spoken to the wrong person (datagen/speech.py addresses_other: the name at a sentence's start, after a greeting word or set off by commas, then a comma or an end mark). 113 of 6,633 candidates of the stopped guide 2 run, and 9 of 210 under the plain-speech prompt in its trial."
+  },
+  "feeling_nouns": {
+    "happiness": [
+      "happiness",
+      "happy",
+      "joy",
+      "joyful",
+      "happier",
+      "happiest",
+      "glad",
+      "gladness",
+      "gladly",
+      "delighted",
+      "delight",
+      "thrilled",
+      "cheerful",
+      "elated",
+      "overjoyed",
+      "pleased"
+    ],
+    "sadness": [
+      "sadness",
+      "sad",
+      "upset",
+      "sadden",
+      "saddens",
+      "saddened",
+      "saddening",
+      "sadly",
+      "unhappy",
+      "sorrow",
+      "sorrowful",
+      "heartbroken",
+      "grief",
+      "grieve",
+      "grieving",
+      "miserable",
+      "gloomy",
+      "melancholy",
+      "disappointed"
+    ],
+    "stress": [
+      "stress",
+      "stressed",
+      "stressful",
+      "tense",
+      "tension",
+      "anxiety",
+      "anxious",
+      "nervous",
+      "worried",
+      "worry",
+      "worries",
+      "worrying",
+      "uneasy",
+      "frazzled",
+      "overwhelmed",
+      "panic",
+      "panicked",
+      "panicking",
+      "on edge"
+    ],
+    "irritation": [
+      "irritation",
+      "irritated",
+      "irritating",
+      "annoyed",
+      "annoying",
+      "annoyance",
+      "angry",
+      "anger",
+      "mad",
+      "angered",
+      "angers",
+      "angering",
+      "angrily",
+      "frustrate",
+      "frustrates",
+      "frustrated",
+      "frustrating",
+      "frustration",
+      "irk",
+      "irks",
+      "irked",
+      "irritates",
+      "annoys",
+      "furious",
+      "fuming",
+      "livid",
+      "exasperated",
+      "aggravated",
+      "resentful"
+    ],
+    "guilt": [
+      "guilt",
+      "guilty",
+      "remorse",
+      "remorseful",
+      "guiltily"
+    ],
+    "shame": [
+      "shame",
+      "ashamed",
+      "shameful",
+      "embarrassed",
+      "embarrassment",
+      "humiliated",
+      "humiliation",
+      "mortified"
+    ],
+    "pride": [
+      "pride",
+      "proud",
+      "proudly",
+      "prouder",
+      "proudest",
+      "prideful"
+    ]
+  },
+  "feeling_nouns_change": "2026-12-07, after data-2's keep rates were seen (Halo coordinator): words that name a feeling were added to this list as lasting rules, so the naming check drops them when the note states that feeling. data-2's 15,000 candidates used them often (glad 469, saddens 44, saddened 28, frustrated 32, irks 38, furious 13, embarrassed 49), and 53 of the 265 kept strong-note lines named their feeling with a word the list missed. The list holds every word of the eval judge's feeling_nouns (eval/judge_prompt.json, fixed by the order protocol's prompt sha256) plus these; the judge's own list and its report-only share are unchanged. Forms are listed one by one because the check matches whole words.",
+  "max_new_tokens": 1024,
+  "max_new_tokens_change": "2026-12-05, before the first paid filter run and before any keep rate: 16 to 1024. The filter runs on Nebius with the model's default generation settings (Halo Coordinator, 2026-12-05), and DeepSeek V4.1 Flash 1017 reasons by default there: a check call at 16 tokens came back cut off with no answer (finish_reason length, 16 reasoning tokens); at 2000 it answered in 91 tokens, 87 of them reasoning (implementation-notes.md, 2026-12-05, the teacher trial). The judge's own budget (eval/judge_prompt.json) is unchanged; only the filter's grows, so the wording stays a copy of the judge's.",
+  "temperature": null,
+  "temperature_change": "2026-12-05, before the first paid filter run: 0.0 to null, so the request carries no temperature and the provider's default applies. Halo Coordinator's decision of 2026-12-05: the filter runs on Nebius with default generation settings. Nebius's terms (https://docs.nebius.com/legal/token-factory, effective 2026-11-30, section 3.1) limit output made without Nebius's marking \"because of settings the customer chose\" to internal use, and the page naming those settings was not found (notes/lineup_proposal.md), so the filter sets nothing it does not have to: no temperature, no reasoning field, only max_tokens. Only its keep/drop verdicts and reason codes are published (datagen/build.py FILTER_REASONS).",
+  "prompt": {
+    "system": "You read one line that a game character says out loud, and the name of one feeling. You answer with exactly one word for how strongly the line itself shows that feeling. The five words are: none, slight, mild, moderate, strong.\nnone: the line does not show this feeling at all.\nslight: the feeling is barely there, a faint hint in the wording or tone.\nmild: the feeling is clearly there but held back.\nmoderate: the feeling is plain and colors most of the line.\nstrong: the feeling dominates the line and is hard to miss.\nIf the line does not show the feeling, the right answer is none. Judge how the line is said, not what may have happened to the speaker. Answer with the one word only.",
+    "user": "Line: {line}\nFeeling: {feeling}\nHow strongly does the line show this feeling? Answer with one word: none, slight, mild, moderate or strong.",
+    "retry_reminder": "Your last reply was not one of the five words. Reply again with only one word: none, slight, mild, moderate or strong.",
+    "feeling_names": {
+      "happiness": "happiness",
+      "sadness": "sadness",
+      "stress": "stress or tension",
+      "irritation": "irritation or annoyance",
+      "guilt": "guilt",
+      "shame": "shame",
+      "pride": "pride"
+    },
+    "answers": {
+      "none": [
+        "none"
+      ],
+      "slight": [
+        "slight",
+        "slightly"
+      ],
+      "mild": [
+        "mild",
+        "mildly"
+      ],
+      "moderate": [
+        "moderate",
+        "moderately"
+      ],
+      "strong": [
+        "strong",
+        "strongly"
+      ]
+    }
+  },
+  "addressee": {
+    "on": true,
+    "about": "Halo coordinator, 7 December (msg_6b0dd5af48f8): a structural check that a line is spoken to the listener. After the plain checks, the filter model gets the note without its last block (the ask, which names the listener) and the line, and names who the line is spoken to, from the people the note names (alphabetical) or unclear. A candidate read as spoken to someone other than the listener is dropped; unclear and the listener pass, and an unreadable answer after one retry passes and is counted. It is a separate call, so the strength read keeps the eval judge's wording.",
+    "prompt": {
+      "system": "You read a briefing note for a character in a dialogue game and one line the character says out loud. You answer with the name of the person the line is spoken to: the one the line calls by name or says you to. A person the line mentions in the third person, by name or as he, she or they, is talked about, not spoken to. When the line calls no one by name and does not say you to anyone, answer unclear. Answer with one of the names you are given, written exactly as given, or with the word unclear. Answer with the name or the word only.",
+      "user": "Note:\n{note}\n\nLine: {line}\n\nNames: {names}\nWho is the line spoken to? Answer with one of these names, or unclear.",
+      "retry_reminder": "Your last reply was not one of the names or the word unclear. Reply again with only one of these: {names}, or unclear."
+    }
+  }
+}

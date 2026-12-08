@@ -1,0 +1,51 @@
+{
+  "about": "Settings of the eval command (eval/run_eval.py). The scoring rule comes from halo/pilot/order_protocol.json (eval_measure, judge.order). Pair counts, sampling settings and samples per item are our own draft choices until this file is frozen (PLAN piece 8), before any fine-tuned output exists. The command refuses to generate with the fine-tuned model while frozen is false.",
+  "frozen": true,
+  "pairs": {
+    "about": "Pairs per namespace, drawn by eval.pairs.draw_pairs on the held-out bank. per_word: per note word, the count split evenly over the high copy's words strong, moderate and mild (word_quotas). shown_only: only pairs whose two notes both show the asked feeling. feeling_cap: no feeling takes more than this share of a word's pairs. All three from amendment 5 (Halo coordinator, 7 December), so the judge is validated on the mix the eval scores.",
+    "eval": 300,
+    "fresh": 300,
+    "per_word": true,
+    "shown_only": true,
+    "feeling_cap": 0.5
+  },
+  "generation": {
+    "about": "Sent with every request. temperature, top_p and top_k are the base model's own generation_config.json values (Qwen/Qwen3-4B-Instruct-2507), written out so no engine default applies. The pair round's lines (pilot/gen_lines.py, the lines the judge was validated on) passed only temperature 0.7, but transformers 5.24.1 fills the rest from that file: checked on 4 December with _prepare_generation_config at the pilot's revision cdbee75f, the effective settings were do_sample, temperature 0.7, top_p 0.8, top_k 20, the same as here. max_tokens is the pilot's 60 (pilot/gen_lines.py). Each request's seed is a hash of the run seed, the item id and the sample number (run_eval.request_seed), so runs with different seeds share no request seed.",
+    "temperature": 0.7,
+    "top_p": 0.8,
+    "top_k": 20,
+    "max_tokens": 60,
+    "samples_per_item": 3,
+    "seed": 0,
+    "workers": 32
+  },
+  "judge": {
+    "about": "The judge the order protocol names, at its revision and with the shipped prompt. top_logprobs is how many first-token log-probs the vLLM path asks for (vLLM's own ceiling unless the server raises --max-logprobs); a band token outside them counts as zero and is recorded. batch_size is the transformers path's batch (left padding); workers is how many requests are in flight on the vLLM path. Amendment 1 scores with the same values.",
+    "model": "google/gemma-4-12B-it",
+    "revision": "43c9d014b231474fa7212dbb48a762566c2b255d",
+    "prompt_sha256_start": "62c3f96e1ca3",
+    "max_new_tokens": 8,
+    "dtype": "bfloat16",
+    "attn": "eager",
+    "top_logprobs": 20,
+    "batch_size": 16,
+    "workers": 32
+  },
+  "order": {
+    "tie_width": 0.1
+  },
+  "empty_line": "A reply that is empty after cleaning is not sent to the judge; its strength is 0 (none) and the report counts it.",
+  "bootstrap": {
+    "resamples": 2000,
+    "seed": 0
+  },
+  "limits_seconds": {
+    "vllm_eval": 7200,
+    "other": 1800
+  },
+  "judge_memory": {
+    "about": "GPU memory the in-process (transformers) judge needs, for the check at the start of a run that uses a server at VLLM_SERVER_URL on the same GPU. peak_gib is torch's peak allocation for the judge measured on run eval-order-1 (4 December, one H100 80GB, Modal app ap-9zLkZdd2pCAB71gFKMQ2ih, timing.json judge_peak_gib). margin_gib is our own choice: room for the CUDA context, allocator fragmentation and longer prompts than that run's. Not part of the settings hash.",
+    "peak_gib": 28.09,
+    "margin_gib": 4.0
+  }
+}

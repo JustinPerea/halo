@@ -1,0 +1,146 @@
+{
+  "about": "These are the entry's own chosen values. They are design choices, not measurements of any dataset.",
+  "feelings": {
+    "happiness": {"home": 0.55, "half_life_hours": 2.0, "reactivity": 1.0},
+    "sadness": {"home": 0.2, "half_life_hours": 2.0, "reactivity": 1.0},
+    "stress": {"home": 0.2, "half_life_hours": 2.0, "reactivity": 1.0},
+    "irritation": {"home": 0.2, "half_life_hours": 2.0, "reactivity": 1.0},
+    "guilt": {"home": 0.0, "half_life_hours": 2.0, "reactivity": 1.0},
+    "shame": {"home": 0.0, "half_life_hours": 2.0, "reactivity": 1.0},
+    "pride": {"home": 0.0, "half_life_hours": 2.0, "reactivity": 1.0}
+  },
+  "k_max": 0.6,
+  "bands": {
+    "none": 0.0,
+    "slight": 0.15,
+    "mild": 0.35,
+    "moderate": 0.55,
+    "strong": 0.75
+  },
+  "max_in_note": 5,
+  "note": {
+    "about": "Note v2 (Halo coordinator, 7 December 2026, after data-2's lines read flat): the note shows the main feeling and at most one weaker feeling, each with the memory of the event the rules name as its cause, one line each of how the speaker talks and what they care about, and the request to the listener in about half the notes. Beliefs and stances are not shown. The rules' levels and words do not change. Without this block the note builder writes v1 notes (every feeling at slight or above, up to max_in_note, and the newest memories).",
+    "max_feelings": 2,
+    "second_weaker_only": true,
+    "sections": ["feel", "mind", "talk", "care", "want"],
+    "want_share": 0.5,
+    "want_max_words": 8,
+    "lines_per_speaker": {"lo": 1, "hi": 1}
+  },
+  "person_spread": {
+    "reactivity": {"lo": 0.6, "hi": 1.4},
+    "half_life_hours": {"lo": 1.0, "hi": 4.0},
+    "home": {"jitter_lo": -0.1, "jitter_hi": 0.1, "clip_lo": 0.0, "clip_hi": 0.9},
+    "shame_proneness": {"lo": 0.0, "hi": 1.0},
+    "like": {"lo": -0.5, "hi": 0.5}
+  },
+  "splits": {
+    "about": "Each namespace is a half-open range of seeds and the bank partition it needs. The ranges are our own choice; they keep training, tuning, evaluation and fresh judging scenes apart.",
+    "explore": {
+      "start": 500000,
+      "end": 600000,
+      "partition": "any"
+    },
+    "train": {
+      "start": 1000000,
+      "end": 2000000,
+      "partition": "train"
+    },
+    "dev": {
+      "start": 2000000,
+      "end": 2100000,
+      "partition": "train"
+    },
+    "eval": {
+      "start": 3000000,
+      "end": 3100000,
+      "partition": "heldout"
+    },
+    "fresh": {
+      "start": 4000000,
+      "end": 5000000,
+      "partition": "heldout"
+    },
+    "pilot": {
+      "start": 9000000,
+      "end": 9100000,
+      "partition": "pilot"
+    }
+  },
+  "scene_spread": {
+    "about": "How a scene's events are drawn. These are design choices that make events cluster the way a bad hour does; they are not measured from any dataset.",
+    "episode_count_weights": [
+      0.15,
+      0.35,
+      0.3,
+      0.2
+    ],
+    "events_per_episode": {
+      "lo": 1,
+      "hi": 5
+    },
+    "gap_minutes": {
+      "lo": 2.0,
+      "hi": 20.0
+    },
+    "episode_end_hours": [
+      {
+        "weight": 0.5,
+        "lo": 0.0,
+        "hi": 1.0
+      },
+      {
+        "weight": 0.3,
+        "lo": 1.0,
+        "hi": 6.0
+      },
+      {
+        "weight": 0.2,
+        "lo": 6.0,
+        "hi": 24.0
+      }
+    ],
+    "target_weights": {
+      "listener": 0.35,
+      "other": 0.45,
+      "none": 0.2
+    },
+    "lines_per_speaker": {
+      "lo": 1,
+      "hi": 2
+    },
+    "mind_events": 5,
+    "feeling_stems": [
+    "proud", "pride", "annoy", "worr", "nervous", "cheer", "laugh", "happy", "happi", "sad", "stress", "irritat",
+    "guilt", "shame", "angr", "anger", "anxi", "upset", "afraid", "fear", "joy", "glad", "furious", "madden",
+    "calm", "excit", "delight", "resent", "embarrass", "ashamed", "sorry", "frustrat", "tense", "relax",
+    "grumpy", "gloom", "miser", "terrif", "scared", "thrill", "bitter", "smil"
+  ],
+  "feel_phrase_rule": {
+      "about": "A feel line is built as band word, feeling phrase, aim. The band word alone says how strong the feeling is, so a feeling phrase may not open with an article or determiner, and may not hold a word that states or colours strength (nor any of the bank's own band words). data-3's banks (7 December) had 'a heavy guilt' and 'a burning shame', so a note read 'slight a burning shame', and the word stayed the same in both copies of a pair. The lists are our own choice.",
+      "articles": ["a", "an", "the", "some", "any", "much", "more", "less", "such"],
+      "intensity_words": [
+        "slight", "slightly", "mild", "mildly", "moderate", "moderately", "strong", "strongly", "heavy", "heavily",
+        "sharp", "sharply", "burning", "deep", "deeply", "intense", "intensely", "overwhelming", "crushing",
+        "faint", "faintly", "little", "great", "huge", "big", "small", "extreme", "extremely", "sheer", "utter",
+        "utterly", "bitter", "raw", "searing", "tight", "weight", "weighty", "touch", "hint", "twinge", "pang",
+        "wave", "surge", "flood", "rush", "very", "so", "too", "quite", "rather", "really", "fierce", "keen",
+        "acute", "severe", "profound", "light", "soft", "gentle", "dull", "nagging", "growing", "rising",
+        "simmering", "boiling", "stinging", "gnawing", "piercing", "warm", "hot", "cold", "cool", "quiet", "high",
+        "low", "full", "total", "pure", "mere", "bare", "hard", "grave", "dire", "wild", "mounting", "sinking",
+        "bursting", "glowing"
+      ]
+    },
+  "banned_words": [
+      "reactivity",
+      "half-life",
+      "home",
+      "kick",
+      "level",
+      "meter",
+      "gene",
+      "seed",
+      "rating"
+    ]
+  }
+}
