@@ -26,11 +26,6 @@ FIRST_ENTRY = {
 
 # (path under entry/, substring of the offending line, reason). Plan 01-02 removes the entries marked as its own.
 ALLOWED = (
-    ("train/sft_feeling_lines_lora.yaml", "Qwen", "retargeted in plan 01-02 (the Ministral config replaces it)"),
-    ("train/sft_feeling_lines_lora.yaml", "qwen3", "retargeted in plan 01-02 (the Ministral config replaces it)"),
-    ("train/sft_feeling_lines_lora.yaml", "cdbee75f17c0", "retargeted in plan 01-02 (the Ministral config replaces it)"),
-    ("tests/test_train_files.py", "Qwen", "retargeted in plan 01-02 with the training config"),
-    ("tests/test_train_files.py", "qwen3", "retargeted in plan 01-02 with the training config"),
     ("eval/eval_settings.json", "Qwen", "retargeted in plan 01-02 with the generation settings"),
     ("train/smoke.sh", "qwen3_5.md", "retargeted in plan 01-02 with the smoke run"),
     ("eval/judge.py", "Qwen3-style", "describes a family of chat templates the judge handles, not this entry's model"),

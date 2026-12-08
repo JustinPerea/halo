@@ -1,6 +1,6 @@
 """Check a training dataset against the SFT config before any GPU run (local, no network, no spend).
 
-  python check_dataset.py DATASET.jsonl [--config sft_feeling_lines_lora.yaml] [--tokenizer PATH_OR_ID]
+  python check_dataset.py DATASET.jsonl [--config sft_feeling_lines_lora_ministral3.yaml] [--tokenizer PATH_OR_ID]
 
 The checks follow what Halo 1.3.0's SFT does with a chat row (halo/data/pipeline/text_rows.py, rejected_rows.py,
 configs/sft.py):
@@ -31,7 +31,7 @@ from collections import Counter
 import yaml
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-CONFIG = os.path.join(HERE, "sft_feeling_lines_lora.yaml")
+CONFIG = os.path.join(HERE, "sft_feeling_lines_lora_ministral3.yaml")
 ROLES = ["system", "user", "assistant"]
 
 

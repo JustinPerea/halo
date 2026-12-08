@@ -39,7 +39,7 @@ class CardsTest(unittest.TestCase):
                            capture_output=True, text=True)
         assert p.returncode == 0, p.stderr[-2000:]
         # The shipped config with its model and revision set to BASE, so the cards test does not depend on which model it trains.
-        cfg = yaml.safe_load(open(os.path.join(ENTRY, "train", "sft_feeling_lines_lora.yaml")))
+        cfg = yaml.safe_load(open(os.path.join(ENTRY, "train", "sft_feeling_lines_lora_ministral3.yaml")))
         cfg["model_name_or_path"] = BASE
         cfg["model_revision"] = TP["models"][BASE]["revision"]
         cls.train_config = os.path.join(cls.tmp.name, "train.yaml")

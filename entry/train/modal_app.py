@@ -13,7 +13,7 @@
 
 `check_images` prints the installed Halo package version in each image and fails unless it is 1.3.0 (the
 training image must have it; the eval image is checked only if Halo is installed there). `smoke` runs entry/train/smoke.sh: the import check, 5 training steps and the Triton warning check. `train` runs
-the full LoRA SFT of entry/train/sft_feeling_lines_lora.yaml. The dataset file is copied to the volume under
+the full LoRA SFT of entry/train/sft_feeling_lines_lora_ministral3.yaml. The dataset file is copied to the volume under
 inputs/<sha256 prefix>-<name>, so a run names the exact data it read; checkpoints and logs go to runs/<NAME>/.
 `general_parity` scores the base model's general check twice, through transformers in the training image and
 through vLLM in the eval image, and serves a zero-initialised LoRA (made with peft in the training image, so
@@ -202,7 +202,7 @@ def smoke_remote(data_rel: str, run: str) -> int:
 
 
 # The training config (a file in entry/train). train --config names another file there, for a variant run.
-TRAIN_CONFIG = "sft_feeling_lines_lora.yaml"
+TRAIN_CONFIG = "sft_feeling_lines_lora_ministral3.yaml"
 
 
 @app.function(image=train_image, gpu=GPU, volumes={MNT: volume}, timeout=TIMEOUTS["train_remote"])
@@ -234,7 +234,7 @@ def make_zero_adapter() -> int:
     code = ("import yaml, torch\n"
             "from transformers import AutoModelForCausalLM\n"
             "from peft import LoraConfig, get_peft_model\n"
-            f"c = yaml.safe_load(open('{CODE}/sft_feeling_lines_lora.yaml'))\n"
+            f"c = yaml.safe_load(open('{CODE}/sft_feeling_lines_lora_ministral3.yaml'))\n"
             f"m = AutoModelForCausalLM.from_pretrained('{BASE_MODEL}', revision='{BASE_REVISION}', dtype=torch.bfloat16)\n"
             "cfg = LoraConfig(r=c['lora_r'], lora_alpha=c['lora_alpha'], target_modules=c['lora_target_modules'],"
             " task_type='CAUSAL_LM')\n"

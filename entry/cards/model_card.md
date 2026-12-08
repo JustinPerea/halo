@@ -27,7 +27,7 @@ For the White Circle Halo Competition. Trained with Halo.
 | Training data | {{dataset_repo}} |
 | Training data file sha256 | {{train_file_sha256}} |
 | Training rows | {{rows}} |
-| Training config | `entry/train/sft_feeling_lines_lora.yaml`, sha256 {{config_sha256}} |
+| Training config | `entry/train/sft_feeling_lines_lora_ministral3.yaml`, sha256 {{config_sha256}} |
 
 ## Training settings
 

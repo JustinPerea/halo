@@ -1,6 +1,7 @@
 """The training files (entry/train): the config, the dataset rewrite and the smoke script."""
 import ast
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -10,12 +11,11 @@ import yaml
 
 ENTRY = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TRAIN = os.path.join(ENTRY, "train")
-CONFIG = os.path.join(TRAIN, "sft_feeling_lines_lora.yaml")
-EXAMPLE = os.path.join(ENTRY, "..", "..", "..", "halo-private", "examples", "sft", "qwen3",
-                       "qwen3-4b-ultrachat-lora.yaml")
+CONFIG = os.path.join(TRAIN, "sft_feeling_lines_lora_ministral3.yaml")
+EXAMPLE = os.path.join(ENTRY, "..", "examples", "sft", "ministral3", "ministral3-14b-ultrachat-lora.yaml")
 NOTES = os.path.join(ENTRY, "..", "implementation-notes.md")
 # Standard trainer arguments added to the example's keys (trl's SFTConfig extends transformers' TrainingArguments).
-ADDED = {"seed", "data_seed", "model_revision", "full_determinism"}  # model_revision: trl's ModelConfig
+ADDED = {"seed", "data_seed", "model_revision", "full_determinism", "save_strategy", "save_steps"}  # model_revision: trl's ModelConfig
 
 
 class ConfigTests(unittest.TestCase):
@@ -25,20 +25,33 @@ class ConfigTests(unittest.TestCase):
 
     def test_settings_from_the_brief(self):
         c = self.cfg
-        self.assertEqual(c["model_name_or_path"], "Qwen/Qwen3-4B-Instruct-2507")
+        self.assertEqual(c["model_name_or_path"], "mistralai/Ministral-3-8B-Instruct-2512-BF16")
         self.assertEqual((c["lora_r"], c["lora_alpha"], c["learning_rate"]), (64, 128, 1e-4))
-        self.assertEqual(c["assistant_message_template"], "<|im_start|>assistant\n")
+        self.assertEqual(c["assistant_message_template"], "[/INST]")
+        self.assertIs(c["use_liger_kernel"], False)
+        self.assertNotIn("text_only_model", c)  # refused for mistral3
         self.assertEqual(c["conversation_field"], "messages")
         self.assertEqual((c["eval_strategy"], c["report_to"]), ("no", "none"))
         self.assertNotIn("test_size", c)
         self.assertTrue(c["packing"])
+        self.assertEqual(c["max_length"], 4096)
         # Halo merges a packed batch above 1 into one row; 1 x 2 keeps 2 packs of max_length a step (about 60 rows),
         # 2 epochs (Halo coordinator, 7 December).
         self.assertEqual(c["per_device_train_batch_size"], 1)
+        self.assertEqual(c["gradient_accumulation_steps"], 2)
         self.assertEqual(c["per_device_train_batch_size"] * c["gradient_accumulation_steps"] * c["max_length"], 8192)
         self.assertEqual(c["num_train_epochs"], 2.0)
+        self.assertEqual(c["seed"], 42)
+        self.assertEqual(c["data_seed"], 42)
         tp = yaml.safe_load(open(os.path.join(ENTRY, "cards", "third_party.json")))
         self.assertEqual(c["model_revision"], tp["models"][c["model_name_or_path"]]["revision"])
+
+    def test_every_checkpoint_is_kept(self):
+        c = self.cfg
+        self.assertEqual(c["save_strategy"], "steps")
+        self.assertIsInstance(c["save_steps"], int)
+        self.assertGreater(c["save_steps"], 0)
+        self.assertNotIn("save_total_limit", c)
 
     @unittest.skipUnless(os.path.exists(EXAMPLE), "the private Halo copy is not next to this worktree")
     def test_keys_are_the_examples_or_standard(self):
@@ -89,21 +102,14 @@ class ConfigTests(unittest.TestCase):
 
 
 class SmokeScriptTests(unittest.TestCase):
-    def test_parses_and_checks_the_noted_warning(self):
-        path = os.path.join(TRAIN, "smoke.sh")
-        self.assertEqual(subprocess.run(["bash", "-n", path]).returncode, 0)
-        with open(path, encoding="utf-8") as f:
-            script = f.read()
-        warning = "miscompiles fla's gated delta-rule chunk backward"
-        self.assertIn(warning, script)
-        if os.path.exists(NOTES):  # the notes are in the private repository only
-            with open(NOTES, encoding="utf-8") as f:
-                self.assertIn(warning, f.read())
-        self.assertIn("import halo.model_loading.model_preparation, halo.model_loading.finalization", script)
-        self.assertIn("--max_steps=5", script)
+    def setUp(self):
+        self.path = os.path.join(TRAIN, "smoke.sh")
+        with open(self.path, encoding="utf-8") as f:
+            self.script = f.read()
 
-
-
+    def test_parses(self):
+        self.assertEqual(subprocess.run(["bash", "-n", self.path]).returncode, 0)
+        self.assertIn("import halo.model_loading.model_preparation, halo.model_loading.finalization", self.script)
 
 
 class HaloVersionCheckTests(unittest.TestCase):

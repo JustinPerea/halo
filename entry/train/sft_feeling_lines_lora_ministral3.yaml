@@ -1,0 +1,73 @@
+# LoRA SFT of Ministral-3-8B-Instruct-2512-BF16 on the feeling-lines dataset (entry/datagen, dataset/halo_train.jsonl).
+# Started from Halo's examples/sft/ministral3/ministral3-14b-ultrachat-lora.yaml (the recipe) and from the first
+# entry's hyper-parameters (batch, epochs, warmup, seeds, determinism). Changed from the example: the model; the
+# dataset; no held-out split and no eval during training (the entry's eval runs on its own seeds afterwards); no
+# logging service; packing on (Halo measured packed documents staying apart on a ministral3 tower); fixed seeds and
+# full_determinism; a checkpoint every save_steps steps, none deleted.
+# Launch (inside the Halo image, from /workspace):
+#   PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True python scripts/training/sft.py <this config>
+# The dataset line is rewritten by entry/train/with_dataset.py for a run on a local copy; the command line
+# cannot set it.
+
+# --- Model ---
+model_name_or_path: mistralai/Ministral-3-8B-Instruct-2512-BF16
+model_revision: fb3313d27dd71163eb24636a1845883489b542f2
+use_liger_kernel: false               # Liger has no applier for this class; on, the run only warns
+
+# --- Dataset ---
+dataset:
+- DATASET_PLACEHOLDER
+conversation_field: messages
+
+# --- LoRA ---
+use_peft: true
+lora_r: 64
+lora_alpha: 128
+# The language model's projections only. A name list (q_proj, ..., down_proj) also matches Pixtral's attention and
+# feed-forward, and all-linear adapts the tower and the projector too.
+lora_target_modules: '.*language_model\.layers\.\d+\.(self_attn\.(q_proj|k_proj|v_proj|o_proj)|mlp\.(gate_proj|up_proj|down_proj))'
+
+# --- Training ---
+# One packed row of max_length per micro-batch, 2 per optimizer step: 2 x 4,096 = 8,192 token slots a step, about
+# 60 of our rows (about 130 tokens each, train/check_dataset.py). Halo merges a packed batch above 1 into one row
+# of up to batch x max_length (halo/data/collators/collator_rules.py), so batch 1 states the packs directly.
+# warmup_steps is set from the built dataset: check_dataset.py prints warmup_at_5_percent.
+per_device_train_batch_size: 1
+gradient_accumulation_steps: 2
+num_train_epochs: 2.0
+gradient_checkpointing_kwargs:
+  use_reentrant: false
+learning_rate: 1.0e-04
+lr_scheduler_type: cosine
+warmup_steps: 6  # estimate for about 4,000 rows (about 128 steps); reset from the built dataset
+seed: 42
+# Deterministic kernels and cuBLAS workspace (a standard trainer argument; Halo's script entry point also sets
+# FLASH_ATTENTION_DETERMINISTIC).
+full_determinism: true
+data_seed: 42
+
+# --- Sequence Length & Packing ---
+max_length: 4096
+packing: true
+
+# --- Output ---
+output_dir: checkpoints/sft-feeling-lines-ministral3-lora
+eval_strategy: "no"
+# A checkpoint every 8 optimizer steps (about 124 steps on data-4 gives about 15) and none deleted. Phase 2 reads
+# the epoch length the trainer prints and records the actual count.
+save_strategy: steps
+save_steps: 8
+save_only_model: true
+
+# --- Logging ---
+logging_steps: 1
+logging_first_step: true
+report_to: none
+
+# --- Data ---
+dataloader_num_workers: 4
+
+# --- Tokens & chat template ---
+# [/INST] immediately precedes the assistant content, so it is the completions marker; the span ends at </s>.
+# The hub template adds its default system prompt to every conversation without one; our rows carry their own.
+assistant_message_template: "[/INST]"

@@ -58,7 +58,7 @@ EVAL_SERVER_NOTE = ("Leave `VLLM_SERVER_URL` unset: the eval starts its own vLLM
                     "loads, and prints each launch line. On our runs it printed these, with the port it picked written as PORT and "
                     "the adapter written as the Hub repository it was uploaded to (our runs read the same files from "
                     "the training volume):")
-TRAIN_CONFIG = os.path.join(ENTRY, "train", "sft_feeling_lines_lora.yaml")
+TRAIN_CONFIG = os.path.join(ENTRY, "train", "sft_feeling_lines_lora_ministral3.yaml")
 SETTABLE = {  # settings.json key -> manifest key
     "track": "track", "partner_tracks": "partner_tracks", "title": "title", "description": "description",
     "run_command": "run.command", "run_config": "run.config", "run_gpus": "run.gpus",

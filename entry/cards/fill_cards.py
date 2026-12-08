@@ -394,7 +394,7 @@ def main(argv=None) -> int:
     ap.add_argument("--base-score")
     ap.add_argument("--tuned-score")
     ap.add_argument("--base-revision", help="the base model revision the training run loaded (default: the config's model_revision)")
-    ap.add_argument("--train-config", default=os.path.join(ENTRY, "train", "sft_feeling_lines_lora.yaml"))
+    ap.add_argument("--train-config", default=os.path.join(ENTRY, "train", "sft_feeling_lines_lora_ministral3.yaml"))
     ap.add_argument("--allow-mock", action="store_true")
     ap.add_argument("--general", nargs="*", default=[], help="general_check/run_general.py reports, one per run")
     ap.add_argument("--dev-lines", help="eval/line_checks.py --json output for the dev lines")
