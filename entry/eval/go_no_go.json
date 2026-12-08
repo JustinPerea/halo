@@ -1,0 +1,8 @@
+{
+  "about": "The go/no-go criterion for the Ministral track, decided on 2026-12-08 before any Ministral score was seen. The base model's order score on the first entry's 300 dev pairs, 3 samples per item, judged by the frozen judge, must be below go_below for the track to go on. At or above it, the track goes back to the coordinator with the score. go_no_go.py computes the verdict from score.json and reads the threshold only from this file.",
+  "measure": "summary.all.score",
+  "go_below": 0.70,
+  "pairs": 300,
+  "samples_per_item": 3,
+  "references": {"qwen3_4b_base_dev": 0.5089, "first_entry_tuned_dev": 0.745}
+}

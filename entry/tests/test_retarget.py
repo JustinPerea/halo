@@ -27,6 +27,7 @@ FIRST_ENTRY = {
 # (path under entry/, substring of the offending line, reason). Plan 01-02 removes the entries marked as its own.
 ALLOWED = (
     ("eval/eval_settings.json", "Qwen", "names the first entry's base as the source of the sampling values"),
+    ("eval/go_no_go.json", "qwen3_4b_base_dev", "names the first entry's base as the source of a reference score"),
     ("eval/judge.py", "Qwen3-style", "describes a family of chat templates the judge handles, not this entry's model"),
     ("general_check/scorers.py", "Qwen and others", "names a tool-call format some models emit, not this entry's model"),
 )
