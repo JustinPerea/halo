@@ -1,7 +1,7 @@
 {
-  "about": "Values of the cards that no run records. The licences of our adapter and dataset are our own choice (apache-2.0 is the base model's licence and the one datagen/build.py's card already states); to be confirmed before anything is published. The repository names are placeholders until the Hub repositories exist.",
+  "about": "Values of the cards that no run records. The licences of our adapter and dataset are apache-2.0, the base model's licence and the one datagen/build.py's card already states; the team lead confirmed them on 8 December, and each Hub repository holds the Apache 2.0 LICENSE. The repository names are the ones he approved; the repositories exist and stay private until he confirms making them public.",
   "model_licence": "apache-2.0",
   "dataset_licence": "apache-2.0",
-  "model_repo": "PENDING/model-repo",
-  "dataset_repo": "PENDING/dataset-repo"
+  "model_repo": "JustinGoodMachines/qwen3-4b-feeling-lines-lora",
+  "dataset_repo": "JustinGoodMachines/feeling-lines-sft"
 }

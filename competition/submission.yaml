@@ -57,7 +57,7 @@ run:
   command: ""       # ONE command that reproduces your result
   config: ""        # path of the configuration it uses, if any
   gpus: 1           # GPUs it needs, 1 to 8, on one node
-  hardware: ""      # GPU type you measured on: H100 | H200 | B200 | B300 | RTX 6000 PRO. You are ranked per type.
+  hardware: "H100"  # GPU type you measured on: H100 | H200 | B200 | B300 | RTX 6000 PRO. You are ranked per type.
   minutes: null     # how long the command takes on that hardware
 
 # ------------------------------------------------------------------------------------------------------------
@@ -68,12 +68,12 @@ run:
 # and the same data. With a reference row, python scripts/benchmarks/reference/compare.py run measures both,
 # and compare.py report prints the block for this section (README, "Measuring an optimization").
 result:
-  metric: ""        # what you measured, for example "tokens per second per GPU" or "task success"
-  unit: ""
+  metric: "reactivity pair score: the share of pairs whose high-reactivity line the judge reads as the stronger, a tie counting half"  # what you measured, for example "tokens per second per GPU" or "task success"
+  unit: "share of pairs"
   baseline: null    # headline number WITHOUT your change (base commit, or the base model)
   value: null       # the same WITH it
   repeats: null     # how many times you measured each side. At least 3.
-  seed: null
+  seed: 42
   conditions: ""    # anything else that fixes the measurement: batch size, context length, sampling settings
   # Every point you measured, slowdowns included, and every point your category requires. A submission that
   # leaves one out isn't judged. For SFT step time the required points are sequence lengths 1k, 2k, 4k, 8k,
@@ -102,12 +102,12 @@ optimization:
 # 5. Post-training tracks                                                                         (ft-* only)
 # ------------------------------------------------------------------------------------------------------------
 finetune:
-  checkpoint: ""        # HuggingFace repo with your checkpoint or adapter. Private while you work;
+  checkpoint: "JustinGoodMachines/qwen3-4b-feeling-lines-lora"  # HuggingFace repo with your checkpoint or adapter. Private while you work;
                         # make it public for your final submission.
-  recipe: ""            # path of the Halo config you trained with
+  recipe: "entry/train/sft_feeling_lines_lora.yaml"  # path of the Halo config you trained with
   command: ""           # the training command you ran. Its seed goes in result.seed.
-  dataset: ""           # where your FULL training dataset is, on HuggingFace
-  dataset_code: ""      # path of the code that generated it
+  dataset: "JustinGoodMachines/feeling-lines-sft"  # where your FULL training dataset is, on HuggingFace
+  dataset_code: "entry/datagen/run.py"  # path of the code that generated it
   generated_with: []    # models that generated the data, each as "<service>: <model>"
   eval_command: ""      # ONE command that scores a model. We run it on the base model and on yours, 3 seeds.
   eval_data: ""         # where your eval data is. Scores for the base model and yours go in result.baseline/.value
@@ -149,7 +149,7 @@ final_review: false
 #      https://huggingface.co/ address here. An archive under 10 MB can be committed instead: list its path,
 #      for example trajectories.tar.gz.
 trajectories: []
-builds_on: []       # anyone else's published work you reused. You only get credit for what you add on top.
+builds_on: ["Qwen/Qwen3-4B-Instruct-2507 (base model), revision cdbee75f17c0, licence apache-2.0", "google/gemma-4-12B-it (judge of the eval (strength of each line)), revision 43c9d014b231, licence apache-2.0", "reflection/Beam-1.0 (data generator: bank sections (the teacher; settings.json teacher.use)), revision c44fcf32af10, licence apache-2.0", "zai-org/GLM-5.3 (data generator: candidate lines (the writer; settings.json teacher.lines_use)), revision ba32f8c19c87, licence other (GLM-5.3 License)", "reflection/beam (data generator: bank sections, if the teacher switch is set to Nebius (settings.json teacher.use); the same model as reflection/Beam-1.0), revision c44fcf32af10, licence apache-2.0", "deepseek-ai/DeepSeek-V4.1-Flash-1017 (data filter: strength reading of candidate lines), revision 08c8657f0229, licence mit", "google/IFEval (general check), revision 966cd89545d6, licence apache-2.0", "openai/gsm8k (general check), revision 740312add88f, licence mit", "TIGER-Lab/MMLU-Pro (general check), revision b189ec765aa7, licence mit", "gorilla-llm/Berkeley-Function-Calling-Leaderboard (general check), revision 61fc0608cfd8, licence apache-2.0"]  # anyone else's published work you reused. You only get credit for what you add on top.
 writeup: ""         # address of your writeup on your HuggingFace Space or on Lovable, open to anyone
                     # without signing in. Required with final_review: true. Keep it online until results
                     # are out. Cover: what you did and why, method, results, how to
