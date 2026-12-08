@@ -55,7 +55,9 @@ from submission.manifest import ManifestError, load, set_values  # noqa: E402
 SETTINGS_PATH = os.path.join(HERE, "settings.json")
 # Fixed text with the launch lines the eval printed (fill.launch_lines); check.py looks for both.
 EVAL_SERVER_NOTE = ("Leave `VLLM_SERVER_URL` unset: the eval starts its own vLLM server, stops it before the judge "
-                    "loads, and prints each launch line. On our runs it printed these, with the port it picked written as PORT:")
+                    "loads, and prints each launch line. On our runs it printed these, with the port it picked written as PORT and "
+                    "the adapter written as the Hub repository it was uploaded to (our runs read the same files from "
+                    "the training volume):")
 TRAIN_CONFIG = os.path.join(ENTRY, "train", "sft_feeling_lines_lora.yaml")
 SETTABLE = {  # settings.json key -> manifest key
     "track": "track", "partner_tracks": "partner_tracks", "title": "title", "description": "description",
@@ -270,10 +272,12 @@ def description(md: str, m: dict, settings: dict, launch: list | None = None) ->
     return md
 
 
-def launch_lines(run_dirs: list) -> list:
+def launch_lines(run_dirs: list, adapter: str | None = None) -> list:
     """The vLLM launch lines the eval command printed on its first run (the generation server's, then the general
-    check's), from score.json's timing, with the port written as PORT (each run picks a free one). A run that
-    used a server at VLLM_SERVER_URL printed none and is refused."""
+    check's), from score.json's timing, with the port written as PORT (each run picks a free one). With adapter
+    (the eval command's --lora), the adapter path the run served is written as that adapter: the scored run read
+    a copy on the training volume, and the published command reads the Hub repository. A run that used a server
+    at VLLM_SERVER_URL printed none and is refused."""
     if not run_dirs:
         return []
     timing = read_json(os.path.join(run_dirs[0], "score.json")).get("timing") or {}
@@ -281,13 +285,17 @@ def launch_lines(run_dirs: list) -> list:
     if not all(lines):
         raise FillError(f"{run_dirs[0]} records no launch line for the generation server and the general check: "
                         "run the eval with VLLM_SERVER_URL unset, as the manifest's eval command does")
-    return [re.sub(r"--port \d+", "--port PORT", x) for x in lines]
+    lines = [re.sub(r"--port \d+", "--port PORT", x) for x in lines]
+    if adapter:
+        lines = [re.sub(r"(--lora-modules tuned=)\S+", lambda m: m.group(1) + adapter, x) for x in lines]
+    return lines
 
 
 def fill(manifest_text: str, md_text: str, template_text: str, settings: dict, args) -> tuple:
     values = manifest_values(settings, args, load(manifest_text))
     new_manifest = set_values(manifest_text, values)
-    launch = launch_lines(args.eval_tuned or args.eval_base or [])
+    lora = re.search(r"--lora (\S+)", settings.get("eval_command") or "")
+    launch = launch_lines(args.eval_tuned or args.eval_base or [], lora.group(1) if lora else None)
     new_md = description(md_text, load(new_manifest), settings, launch)
     report = checker.check(new_manifest, new_md, template_text, args.repo_root, settings.get("track") or "ft-hf",
                            load(new_manifest)["extra"]["model"])

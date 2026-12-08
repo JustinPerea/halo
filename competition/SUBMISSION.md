@@ -15,7 +15,7 @@ update this file in the same commit as the manifest, and state no number here th
 
 ## What changed and why
 
-<!-- Three to six sentences: what you changed, where in Halo, and why it is better. -->
+A dataset and a training recipe, in `entry/`; Halo's own code is unchanged. A game character gets a short note: who they are talking to, what happened to them, and how strongly they feel each feeling, in words that rules set from seeded events and the character's reactivity. The model answers with one line of speech, which should sound stronger when the note's word is stronger and should not name the feeling. `entry/datagen/` builds the data: Baseten models write scene banks and candidate lines, a model on Nebius Token Factory reads each line's strength, and only lines whose reading fits the note are kept. `entry/train/sft_feeling_lines_lora.yaml` trains a LoRA adapter on Qwen3-4B-Instruct-2507 with Halo's `scripts/training/sft.py`, with full determinism set so a rerun gives the same adapter. The base model's lines barely follow the note's strength by the eval's judge; the fine-tuned model's follow it far more often, with the judge not validated (Result).
 
 ## Result
 
@@ -29,10 +29,23 @@ update this file in the same commit as the manifest, and state no number here th
 ## How to reproduce
 
 ```bash
-# the one command from run.command in submission.yaml
+python entry/train/with_dataset.py entry/train/sft_feeling_lines_lora.yaml JustinGoodMachines/feeling-lines-sft::halo_train.jsonl /tmp/sft_feeling_lines.yaml && PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True python scripts/training/sft.py /tmp/sft_feeling_lines.yaml
 ```
 
-<!-- GPUs it needs, the GPU type you measured on, and how many minutes it takes. -->
+1 × H100.
+
+The eval, `finetune.eval_command` (the pinned install first):
+
+```bash
+python -m pip install -r entry/eval/requirements.txt && python entry/eval/run_eval.py --bank entry/eval/heldout_bank.json --role tuned --model Qwen/Qwen3-4B-Instruct-2507 --revision cdbee75f17c01a7cc42f958dc650907174af0554 --lora JustinGoodMachines/qwen3-4b-feeling-lines-lora --seed 0 --out runs/tuned-s0
+```
+
+Leave `VLLM_SERVER_URL` unset: the eval starts its own vLLM server, stops it before the judge loads, and prints each launch line. On our runs it printed these, with the port it picked written as PORT and the adapter written as the Hub repository it was uploaded to (our runs read the same files from the training volume):
+
+```bash
+vllm serve Qwen/Qwen3-4B-Instruct-2507 --host 127.0.0.1 --port PORT --seed 0 --max-model-len 4096 --gpu-memory-utilization 0.85 --max-logprobs 20 --revision cdbee75f17c01a7cc42f958dc650907174af0554 --enable-lora --lora-modules tuned=JustinGoodMachines/qwen3-4b-feeling-lines-lora --max-lora-rank 64
+vllm serve Qwen/Qwen3-4B-Instruct-2507 --host 127.0.0.1 --port PORT --seed 0 --max-model-len 4096 --gpu-memory-utilization 0.85 --max-logprobs 20 --revision cdbee75f17c01a7cc42f958dc650907174af0554 --enable-lora --lora-modules tuned=JustinGoodMachines/qwen3-4b-feeling-lines-lora --max-lora-rank 64
+```
 
 ## What it builds on
 
@@ -49,7 +62,7 @@ update this file in the same commit as the manifest, and state no number here th
 
 ## Limits
 
-<!-- Where it does not help, what it costs, what you did not test. -->
+The eval's judge is not validated: against the team lead's labels it scored 48 of 63 (0.762) on decided pairs, under the pass mark of 0.8, and under it for both writers (teacher lines 0.776, base model lines 0.714). The order score is this judge's reading of the lines, checked against one labeller. The base model's score sits near half mostly because the judge reads its two lines as equally strong. The general check fell slightly on IFEval, MMLU-Pro and BFCL in every eval run, inside each run's interval. The fine-tuned model still names the feeling more often than the base model, mostly in apologies, which the data keeps by choice. White Circle's audit verdicts were not fully repeatable. One base model, one training seed, English only.
 
 ## Acknowledgment
 

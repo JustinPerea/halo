@@ -54,8 +54,8 @@ base_commit: "2e91de0e3aab1387d608845ecc3ec119c7924775"
 # With a reference row, this is its `compare.py measure` command at one point, or the trainer's launch line of
 # an rl or weight-sync row (README, "Measuring an optimization").
 run:
-  command: ""       # ONE command that reproduces your result
-  config: ""        # path of the configuration it uses, if any
+  command: "python entry/train/with_dataset.py entry/train/sft_feeling_lines_lora.yaml JustinGoodMachines/feeling-lines-sft::halo_train.jsonl /tmp/sft_feeling_lines.yaml && PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True python scripts/training/sft.py /tmp/sft_feeling_lines.yaml"  # ONE command that reproduces your result
+  config: "entry/train/sft_feeling_lines_lora.yaml"  # path of the configuration it uses, if any
   gpus: 1           # GPUs it needs, 1 to 8, on one node
   hardware: "H100"  # GPU type you measured on: H100 | H200 | B200 | B300 | RTX 6000 PRO. You are ranked per type.
   minutes: null     # how long the command takes on that hardware
@@ -105,11 +105,11 @@ finetune:
   checkpoint: "JustinGoodMachines/qwen3-4b-feeling-lines-lora"  # HuggingFace repo with your checkpoint or adapter. Private while you work;
                         # make it public for your final submission.
   recipe: "entry/train/sft_feeling_lines_lora.yaml"  # path of the Halo config you trained with
-  command: ""           # the training command you ran. Its seed goes in result.seed.
+  command: "python entry/train/with_dataset.py entry/train/sft_feeling_lines_lora.yaml JustinGoodMachines/feeling-lines-sft::halo_train.jsonl /tmp/sft_feeling_lines.yaml && PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True python scripts/training/sft.py /tmp/sft_feeling_lines.yaml"  # the training command you ran. Its seed goes in result.seed.
   dataset: "JustinGoodMachines/feeling-lines-sft"  # where your FULL training dataset is, on HuggingFace
   dataset_code: "entry/datagen/run.py"  # path of the code that generated it
   generated_with: ["Baseten: reflection/Beam-1.0", "Baseten: zai-org/GLM-5.3", "Nebius Token Factory: deepseek-ai/DeepSeek-V4.1-Flash-1017"]  # models that generated the data, each as "<service>: <model>"
-  eval_command: ""      # ONE command that scores a model. We run it on the base model and on yours, 3 seeds.
+  eval_command: "python -m pip install -r entry/eval/requirements.txt && python entry/eval/run_eval.py --bank entry/eval/heldout_bank.json --role tuned --model Qwen/Qwen3-4B-Instruct-2507 --revision cdbee75f17c01a7cc42f958dc650907174af0554 --lora JustinGoodMachines/qwen3-4b-feeling-lines-lora --seed 0 --out runs/tuned-s0"  # ONE command that scores a model. We run it on the base model and on yours, 3 seeds.
   eval_data: "entry/eval/heldout_bank.json"  # where your eval data is. Scores for the base model and yours go in result.baseline/.value
   post: ""              # FOR YOUR FINAL SUBMISSION: address of your post on X (https://x.com/<you>/status/<number>)
                         # about what you fine-tuned with Halo, with a link to your writeup
@@ -158,7 +158,7 @@ writeup: ""         # address of your writeup on your HuggingFace Space or on Lo
 artifacts: []       # paths with logs, traces or profiles
 agents: []          # coding agents used: - {name: "Claude Code", model: "..."}
 notes: ""           # free form: anything else the judges should know
-limitations: ""     # free form: where it does not help, what it costs, what you did not test
+limitations: "The eval's judge is not validated: against the team lead's labels it scored 48 of 63 (0.762) on decided pairs, under the pass mark of 0.8, and under it for both writers (teacher lines 0.776, base model lines 0.714). The order score is this judge's reading of the lines, checked against one labeller. The base model's score sits near half mostly because the judge reads its two lines as equally strong. The general check fell slightly on IFEval, MMLU-Pro and BFCL in every eval run, inside each run's interval. The fine-tuned model still names the feeling more often than the base model, mostly in apologies, which the data keeps by choice. White Circle's audit verdicts were not fully repeatable. One base model, one training seed, English only."  # free form: where it does not help, what it costs, what you did not test
 # Name the exact model you worked on as `model` under `extra`, by its Hub ID: submissions are compared on the same
 # model and GPU type. If you measured with a reference row, also name it as `reference_row`.
 # Every value under `extra` is a quoted string.

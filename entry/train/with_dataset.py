@@ -2,8 +2,11 @@
 
   python with_dataset.py CONFIG.yaml DATASET OUT.yaml
 
-DATASET is a local file or folder (written as an absolute path, since a bare org/name is read as a Hub id) or
-a Hub id with an optional @split. The copy's sha256 is printed so a run's log names the exact config.
+DATASET is a local file or folder (written as an absolute path, since a bare org/name is read as a Hub id), a
+Hub id with an optional @split, or ORG/NAME::FILE: one file of a Hub dataset repository, downloaded first and
+written as its local path, with its sha256 printed (the published reproduce command takes halo_train.jsonl this
+way, the exact file the adapter was trained on). The copy's sha256 is printed so a run's log names the exact
+config.
 """
 from __future__ import annotations
 
@@ -22,6 +25,12 @@ def main(argv=None) -> int:
     src, dataset, out = argv
     with open(src, encoding="utf-8") as f:
         cfg = yaml.safe_load(f)
+    if "::" in dataset:
+        from huggingface_hub import hf_hub_download
+        repo, name = dataset.split("::", 1)
+        dataset = hf_hub_download(repo, name, repo_type="dataset")
+        with open(dataset, "rb") as f:
+            print(f"dataset {repo}::{name} sha256 {hashlib.sha256(f.read()).hexdigest()}")
     if os.path.exists(dataset):
         dataset = os.path.abspath(dataset)
     cfg["dataset"] = [dataset]

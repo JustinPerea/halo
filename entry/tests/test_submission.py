@@ -307,6 +307,14 @@ class FillTests(Case):
         r = self.runs(tuned_0={"timing": {"launch_lines": None, "launch_general": None}})
         with self.assertRaisesRegex(fill.FillError, "VLLM_SERVER_URL unset"):
             fill.launch_lines(r["tuned"])
+        with tempfile.TemporaryDirectory() as d:
+            os.makedirs(os.path.join(d, "r"))
+            with open(os.path.join(d, "r", "score.json"), "w") as f:
+                json.dump({"timing": {"launch_lines": "vllm serve M --port 4 --lora-modules tuned=/mnt/v/ck-1 --x 1",
+                                      "launch_general": "vllm serve M --port 5"}}, f)
+            got = fill.launch_lines([os.path.join(d, "r")], "org/adapter")
+        self.assertEqual(got, ["vllm serve M --port PORT --lora-modules tuned=org/adapter --x 1",
+                               "vllm serve M --port PORT"])
         self.assertEqual(fill.main(self.fill_argv({"tracks": "ft-hf"})), 2)  # an unknown settings key
         self.assertEqual(fill.main(self.fill_argv(base_commit="ABC")), 2)
         argv = self.fill_argv()

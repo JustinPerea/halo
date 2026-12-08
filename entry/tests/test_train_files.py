@@ -65,6 +65,28 @@ class ConfigTests(unittest.TestCase):
             self.assertEqual({k: v for k, v in new.items() if k != "dataset"},
                              {k: v for k, v in self.cfg.items() if k != "dataset"})
 
+    def test_with_dataset_fetches_one_hub_file(self):
+        """ORG/NAME::FILE downloads that file of a dataset repository and writes its local path (no network here:
+        a stand-in huggingface_hub module)."""
+        with tempfile.TemporaryDirectory() as d:
+            data = os.path.join(d, "halo_train.jsonl")
+            with open(data, "w") as f:
+                f.write("{}\n")
+            stub = os.path.join(d, "stub", "huggingface_hub")
+            os.makedirs(stub)
+            with open(os.path.join(stub, "__init__.py"), "w") as f:
+                f.write(f"def hf_hub_download(repo, name, repo_type=None):\n"
+                        f"    assert (repo, name, repo_type) == ('org/set', 'halo_train.jsonl', 'dataset')\n"
+                        f"    return {data!r}\n")
+            out = os.path.join(d, "c.yaml")
+            env = dict(os.environ, PYTHONPATH=os.path.join(d, "stub"))
+            r = subprocess.run([sys.executable, os.path.join(TRAIN, "with_dataset.py"), CONFIG,
+                                "org/set::halo_train.jsonl", out], capture_output=True, text=True, env=env)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn("org/set::halo_train.jsonl sha256 ", r.stdout)
+            with open(out, encoding="utf-8") as f:
+                self.assertEqual(yaml.safe_load(f)["dataset"], [os.path.abspath(data)])
+
 
 class SmokeScriptTests(unittest.TestCase):
     def test_parses_and_checks_the_noted_warning(self):
