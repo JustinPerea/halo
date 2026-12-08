@@ -54,7 +54,7 @@ def make_exec(path, text):
 
 
 class RehearsalTests(unittest.TestCase):
-    def rehearse(self, d, eval_command):
+    def rehearse(self, d, eval_command, track="", run="echo run-ok", prefetch="echo prefetch-ok"):
         """A throwaway fork with a manifest holding eval_command, rehearsed with VLLM_SERVER_URL set on the host."""
         fork = os.path.join(d, "fork")
         os.makedirs(os.path.join(fork, "competition"))
@@ -66,7 +66,7 @@ class RehearsalTests(unittest.TestCase):
         base = subprocess.run(["git", "-C", fork, "rev-parse", "HEAD"], capture_output=True, text=True,
                               check=True).stdout.strip()
         with open(os.path.join(fork, "competition", "submission.yaml"), "w") as f:
-            f.write(f'base_commit: "{base}"\nrun:\n  command: "echo run-ok"\n'
+            f.write((f'track: "{track}"\n' if track else "") + f'base_commit: "{base}"\nrun:\n  command: "{run}"\n'
                     f'finetune:\n  command: "echo train-ok"\n  eval_command: "{eval_command}"\n')
         subprocess.run(git + ["add", "competition"], check=True)
         subprocess.run(git + ["commit", "-q", "-m", "ours"], check=True)
@@ -76,7 +76,9 @@ class RehearsalTests(unittest.TestCase):
         make_exec(os.path.join(bin_dir, "nvidia-smi"), NVIDIA_SMI)
         env = dict(os.environ, PATH=bin_dir + os.pathsep + os.environ["PATH"], PY=sys.executable,
                    DOCKER_LOG=os.path.join(d, "docker.log"), EVAL_REPEATS="2",
-                   PREFETCH_COMMAND="echo prefetch-ok", VLLM_SERVER_URL="http://127.0.0.1:9")
+                   VLLM_SERVER_URL="http://127.0.0.1:9")
+        if prefetch:
+            env["PREFETCH_COMMAND"] = prefetch
         work = os.path.join(d, "work")
         r = subprocess.run(["bash", SCRIPT, fork, "main", work], env=env, capture_output=True, text=True)
         return r, work
@@ -109,12 +111,88 @@ class RehearsalTests(unittest.TestCase):
             # The base side ran at the base commit, where the manifest does not exist yet.
             self.assertFalse(os.path.exists(os.path.join(work, "base", "competition")))
 
+    def test_post_training_runs_the_training_once_and_derives_the_downloads(self):
+        """On an ft- track run.command is the training run: once, on ours, never at the base commit; the downloads
+        step is the eval command's install and run_eval.py with --prefetch and the same model flags."""
+        ev = "echo install-ok && echo run_eval.py --bank b.json --role tuned --model base/m --revision abc --lora org/ad --seed 0 --out runs/t"
+        with tempfile.TemporaryDirectory() as d:
+            r, work = self.rehearse(d, ev, track="ft-hf", run="echo train-ok", prefetch="")
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            summary = open(os.path.join(work, "results", "summary.txt")).read()
+            self.assertNotIn("run_command_base", summary)
+            self.assertNotIn("run_command_ours", summary)
+            self.assertEqual(summary.count("train_command"), 1)
+            self.assertRegex(summary, r"downloads\s+\d+\s+0\s+\S+\s+ok")
+            log = open(os.path.join(d, "docker.log")).read()
+            self.assertEqual(log.count("| echo train-ok"), 1)
+            self.assertIn("halo:vllm-0.32.0-1.3.0 | echo install-ok && echo run_eval.py --prefetch --model base/m "
+                          "--revision abc --lora org/ad", log)
+            self.assertFalse(os.path.exists(os.path.join(work, "base")))
+
     def test_an_eval_command_that_sets_the_server_url_is_refused(self):
         with tempfile.TemporaryDirectory() as d:
             r, work = self.rehearse(d, "VLLM_SERVER_URL=http://h:8000 echo eval-ok")
             self.assertEqual(r.returncode, 1)
             self.assertIn("sets VLLM_SERVER_URL", r.stdout)
             self.assertFalse(os.path.exists(os.path.join(work, "results", "eval_command_1.log")))
+
+
+GO = os.path.join(ENTRY, "rehearsal", "go.sh")
+
+
+class GoTests(unittest.TestCase):
+    """go.sh's checks, with stand-in brev, curl and brev_rehearsal.sh, on a throwaway copy laid out like the fork."""
+
+    def go(self, d, code, dirty=False):
+        top = os.path.join(d, "top")
+        os.makedirs(os.path.join(top, "competition"))
+        os.makedirs(os.path.join(top, "entry", "rehearsal"))
+        with open(GO) as f:
+            make_exec(os.path.join(top, "entry", "rehearsal", "go.sh"), f.read())
+        make_exec(os.path.join(top, "entry", "rehearsal", "brev_rehearsal.sh"),
+                  'echo "args: $*" > "$CALLS"; test -s "$2" && echo bundle-ok >> "$CALLS"\n')
+        with open(os.path.join(top, "competition", "submission.yaml"), "w") as f:
+            f.write('run:\n  command: "python t.py"\nfinetune:\n  checkpoint: "org/ad"  # note\n'
+                    '  command: "python t.py"\n  dataset: "org/set"\n  dataset_code: "x"\n'
+                    '  eval_command: "python e.py"\n')
+        git = ["git", "-C", top, "-c", "user.name=t", "-c", "user.email=t@t"]
+        subprocess.run(["git", "init", "-q", "-b", "work", top], check=True)
+        subprocess.run(git + ["add", "."], check=True)
+        subprocess.run(git + ["commit", "-q", "-m", "c"], check=True)
+        if dirty:
+            open(os.path.join(top, "new"), "w").close()
+        bin_dir = os.path.join(d, "bin")
+        os.makedirs(bin_dir)
+        make_exec(os.path.join(bin_dir, "brev"), "#!/usr/bin/env bash\necho 'NAME STATUS'; echo 'h100-a RUNNING'\n")
+        make_exec(os.path.join(bin_dir, "curl"), '#!/usr/bin/env bash\necho "$*" >> "$CURLS"; printf %s "$CODE"\n')
+        env = dict(os.environ, PATH=bin_dir + os.pathsep + os.environ["PATH"], CODE=code,
+                   CALLS=os.path.join(d, "calls"), CURLS=os.path.join(d, "curls"))
+        r = subprocess.run(["bash", os.path.join(top, "entry", "rehearsal", "go.sh"), "h100-a"], env=env,
+                           capture_output=True, text=True)
+        return r, d
+
+    def test_private_hub_repos_stop_it_before_anything_runs(self):
+        with tempfile.TemporaryDirectory() as d:
+            r, _ = self.go(d, "401")
+            self.assertEqual(r.returncode, 1)
+            self.assertIn("models repository org/ad is not public", r.stdout)
+            self.assertIn("datasets repository org/set is not public", r.stdout)
+            self.assertFalse(os.path.exists(os.path.join(d, "calls")))
+
+    def test_a_dirty_tree_stops_it(self):
+        with tempfile.TemporaryDirectory() as d:
+            r, _ = self.go(d, "200", dirty=True)
+            self.assertEqual(r.returncode, 1)
+            self.assertIn("uncommitted changes", r.stdout)
+
+    def test_ready_runs_the_rehearsal_on_a_bundle_of_the_branch(self):
+        with tempfile.TemporaryDirectory() as d:
+            r, _ = self.go(d, "200")
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            calls = open(os.path.join(d, "calls")).read()
+            self.assertRegex(calls, r"args: h100-a \S+/fork.bundle work")
+            self.assertIn("bundle-ok", calls)
+            self.assertIn("api/models/org/ad", open(os.path.join(d, "curls")).read())
 
 
 if __name__ == "__main__":

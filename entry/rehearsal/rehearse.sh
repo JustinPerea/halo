@@ -12,7 +12,14 @@
 #   RUN_REPEATS   times run.command runs on each commit        (default 2, as the manifest says)
 #   PREFETCH_COMMAND  a command run in EVAL_IMAGE before the eval that only downloads what the eval reads (for
 #                 ours: the eval command with --prefetch). Its time counts toward the 30 minutes, the strict
-#                 reading of the rules, and the eval runs after it with the downloads in place.
+#                 reading of the rules, and the eval runs after it with the downloads in place. On a post-training
+#                 track it defaults to the eval command's install and run_eval.py with --prefetch and the same
+#                 --model, --revision and --lora.
+# On a post-training track (track ft-*), run.command is the fine-tuning run (the organisers' Discord FAQ): it runs
+# once, on ours, as the training step, and not on the base commit, where the entry's files do not exist. Other
+# tracks run it RUN_REPEATS times on each commit, as before.
+# REPO_URL may be a git bundle file: brev_rehearsal.sh copies one over, so a private branch can be rehearsed with
+# no token on the machine.
 # The eval runs as the manifest writes it, with VLLM_SERVER_URL unset (on the host, and never passed into the
 # container), so it starts, prints and stops its own vLLM servers. Before each eval run the GPU's memory is read
 # with nvidia-smi; afterwards the eval's own log lines on memory (free GiB as the judge loads, the judge's peak)
@@ -74,20 +81,35 @@ timed pull_eval_image 0 docker pull "$EVAL_IMAGE" || exit 1
 docker run --rm -v "$work/fork:/workspace" -w /workspace "$TRAIN_IMAGE" python -c '
 import json, yaml
 m = yaml.safe_load(open("competition/submission.yaml"))
+import re, shlex
+ev = (m.get("finetune") or {}).get("eval_command") or ""
+prefetch = ""
+if str(m.get("track") or "").startswith("ft-") and "run_eval.py" in ev:
+    head, _, call = ev.rpartition("&&") if "&&" in ev else ("", "", ev)
+    words = shlex.split(call)
+    keep = [words[0], words[1], "--prefetch"]
+    for flag in ("--model", "--revision", "--lora"):
+        if flag in words:
+            keep += [flag, words[words.index(flag) + 1]]
+    prefetch = (head.strip() + " && " if head.strip() else "") + " ".join(shlex.quote(w) for w in keep)
 print(json.dumps({"base_commit": m.get("base_commit"), "run_command": (m.get("run") or {}).get("command"),
-                  "train_command": (m.get("finetune") or {}).get("command"),
-                  "eval_command": (m.get("finetune") or {}).get("eval_command")}))
+                  "train_command": (m.get("finetune") or {}).get("command"), "eval_command": ev,
+                  "track": m.get("track") or "", "prefetch_command": prefetch}))
 ' > "$res/commands.json" 2> "$res/manifest.err" || { echo "the manifest could not be read"; exit 1; }
 field() { python3 -c "import json,sys; print(json.load(open(sys.argv[1]))[sys.argv[2]] or '')" "$res/commands.json" "$1"; }
 base_commit="$(field base_commit)"
 run_command="$(field run_command)"
 train_command="$(field train_command)"
 eval_command="$(field eval_command)"
+track="$(field track)"
+if [ -z "$PREFETCH_COMMAND" ]; then PREFETCH_COMMAND="$(field prefetch_command)"; fi
 {
+    echo "track:         $track"
     echo "base_commit:   $base_commit"
     echo "run.command:   $run_command"
     echo "train command: $train_command"
     echo "eval command:  $eval_command"
+    echo "downloads:     ${PREFETCH_COMMAND:-none}"
     echo "VLLM_SERVER_URL: unset (the eval starts its own server)"
 } | tee "$res/commands.txt"
 case "$eval_command" in
@@ -96,7 +118,16 @@ esac
 
 # run.command: at least twice on the base commit and twice on ours, within the 30 minutes everything apart from
 # training and eval has (the sum of these runs is what counts).
-if [ -n "$run_command" ]; then
+post_training=0
+case "$track" in ft-*) post_training=1 ;; esac
+if [ "$post_training" = "1" ]; then
+    # run.command is the training run: once, on ours, timed as training (no stated limit). finetune.command
+    # runs as well only when it differs from run.command.
+    if [ "$SKIP_TRAIN" != "1" ] && [ -n "$run_command" ]; then
+        timed train_command 0 in_image "$TRAIN_IMAGE" "$work/fork" "$run_command"
+    fi
+    if [ "$train_command" = "$run_command" ]; then train_command=""; fi  # already ran as train_command
+elif [ -n "$run_command" ]; then
     git clone --quiet "$work/fork" "$work/base" && git -C "$work/base" checkout --quiet "$base_commit"
     for i in $(seq 1 "$RUN_REPEATS"); do
         timed "run_command_base_$i" 1800 in_image "$TRAIN_IMAGE" "$work/base" "$run_command"

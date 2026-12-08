@@ -12,9 +12,9 @@ instance at the end. Paths here are relative to the entry folder (`entry/` in th
 - [ ] Gates: the coordinator has named Brev for this session (no GPU run otherwise).
 - [ ] Brev credit seen in the console, and the offer's hourly price noted. The cheapest H100 offers say "No
       stop/start": they are deleted, not stopped, and lose their disk. A zero balance can delete instances.
-- [ ] The fork, or the stand-in branch until the public fork exists, is pushed and its `competition/submission.yaml`
-      holds the commands to rehearse (`run.command`, `finetune.command`, `finetune.eval_command`). Note the
-      commit.
+- [ ] The branch to rehearse is committed (go.sh bundles it; the public fork is not needed) and its
+      `competition/submission.yaml` holds the commands to rehearse. Note the commit.
+- [ ] Both Hub repositories are public (go.sh checks this; making them public is the team lead's step).
 - [ ] The Brev CLI is installed and signed in (`brev login` opens the browser, so the account owner does it).
 - [ ] Choose the images for the GPU: Hopper (H100, H200) `halo:hopper-1.3.0`, Blackwell (B200, B300)
       `halo:blackwell-1.3.0`, passed as `TRAIN_IMAGE`. The eval image is `halo:vllm-0.32.0-1.3.0` unless
@@ -25,16 +25,25 @@ instance at the end. Paths here are relative to the entry folder (`entry/` in th
 1. Create one instance by hand in the Brev console: one H100, an offer with Docker and the NVIDIA runtime, a
    disk of at least 300 GB (two images of about 45 GB each, the model, the judge and checkpoints). Write down
    its name and start time.
-2. From this machine, in the entry folder:
+2. From this machine, in the private copy's entry folder, with its branch checked out and committed:
 
    ```bash
-   TRAIN_IMAGE=public.ecr.aws/whitecircle/halo:hopper-1.3.0 \
-     bash rehearsal/brev_rehearsal.sh <instance> <public fork URL> <branch>
+   bash rehearsal/go.sh <instance>
    ```
 
-   For a run without training, add `SKIP_TRAIN=1`. To time the eval three times, add `EVAL_REPEATS=3`. To time
-   the downloads as their own step, add `PREFETCH_COMMAND='<the eval command> --prefetch'`, with the eval
-   command's `--model`, `--revision` and `--lora` (`eval/USAGE.md`).
+   `go.sh` first checks that the rehearsal can pass, and stops with a NOT READY line for each gap: the Brev CLI
+   is installed and signed in, the instance exists, the working tree is clean, the manifest holds `run.command`,
+   `finetune.command` and `finetune.eval_command`, and the Hub repositories in `finetune.checkpoint` and
+   `finetune.dataset` answer without a token (the judges' rerun has none). `CHECK_ONLY=1` runs only the checks.
+   It then bundles the branch with `git bundle` and runs `brev_rehearsal.sh` on the bundle, so nothing is pushed
+   to the public fork and no token goes onto the machine. The Hopper image is the default (`TRAIN_IMAGE`);
+   `SKIP_TRAIN=1` leaves out training and `EVAL_REPEATS=3` times the eval three times.
+
+   On a post-training track (`track: ft-*`), `rehearse.sh` reads `run.command` as the fine-tuning run (the
+   organisers' FAQ): it runs once, on ours, as the training step, not at the base commit. The downloads step is
+   the eval command's install and `run_eval.py --prefetch` with the same `--model`, `--revision` and `--lora`,
+   unless `PREFETCH_COMMAND` is set. `brev_rehearsal.sh <instance> <fork URL or bundle> <branch>` still works on
+   its own.
 3. The script deletes the instance when it ends, on success, failure or interruption. If it says
    `DELETE FAILED`, delete the instance in the console at once.
 
@@ -44,7 +53,7 @@ instance at the end. Paths here are relative to the entry folder (`entry/` in th
 
 | Step | Limit |
 | --- | --- |
-| `run.command`, twice on the base commit and twice on ours, and the downloads step | 30 minutes in all, for everything apart from training and eval |
+| `run.command`, twice on the base commit and twice on ours, and the downloads step (on an ft- track, `run.command` is training and only the downloads count here) | 30 minutes in all, for everything apart from training and eval |
 | `finetune.command` | none stated (the judges retrain the top five; record the time) |
 | `finetune.eval_command`, each run | 2 hours on vLLM |
 
