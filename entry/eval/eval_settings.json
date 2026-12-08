@@ -1,6 +1,6 @@
 {
   "about": "Settings of the eval command (eval/run_eval.py). The scoring rule comes from halo/pilot/order_protocol.json (eval_measure, judge.order). Pair counts, sampling settings and samples per item are our own draft choices until this file is frozen (PLAN piece 8), before any fine-tuned output exists. The command refuses to generate with the fine-tuned model while frozen is false.",
-  "frozen": false,
+  "frozen": true,
   "pairs": {
     "about": "Pairs per namespace, drawn by eval.pairs.draw_pairs on the held-out bank. per_word: per note word, the count split evenly over the high copy's words strong, moderate and mild (word_quotas). shown_only: only pairs whose two notes both show the asked feeling. feeling_cap: no feeling takes more than this share of a word's pairs. All three from amendment 5 (Halo coordinator, 7 December), so the judge is validated on the mix the eval scores.",
     "eval": 300,
