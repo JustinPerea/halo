@@ -214,7 +214,8 @@ class FillTests(Case):
         # the template's comments stay
         self.assertEqual(open(self.manifest).read().count("#"), self.t.count("#"))
         md = open(self.md).read()
-        self.assertIn("- Best-use tracks: none", md)
+        tracks = json.load(open(fill.SETTINGS_PATH))["partner_tracks"] or []
+        self.assertIn("- Best-use tracks: " + (", ".join(tracks) or "none"), md)
         self.assertIn("- eval seed 1: 0.52 base, 0.6 fine-tuned.", md)
         self.assertIn("Rules read and accepted by", md)
         out = check.check(open(self.manifest).read(), md, self.t, self.repo, "ft-hf", MODEL)

@@ -1,0 +1,50 @@
+{
+  "about": "What each platform did, for the writeup's Platforms used section (submission/platforms.py). The figures are not written here: platforms.py takes them from the spend ledger each time it runs. Every partner in settings.json partner_tracks needs an entry, keyed as check.py spells it; ledger is the provider name the ledger records. code lists paths in the competition fork, which platforms.py refuses if they do not exist there. Platforms the entry used without a best-use track go under others.",
+  "partners": [
+    {
+      "key": "modal",
+      "ledger": "modal",
+      "name": "Modal",
+      "what": "Every GPU job ran on Modal: Halo's SFT training of the LoRA adapter (one H100 per run), generating both models' lines on the dev pairs, the Gemma judge, and the general check (IFEval, GSM8K, MMLU-Pro and BFCL, served with vLLM). One run on a B200 tried the recipe on Halo's Blackwell image.",
+      "code": [
+        "entry/train/modal_app.py",
+        "entry/train/modal_blackwell.py"
+      ]
+    },
+    {
+      "key": "baseten",
+      "ledger": "baseten",
+      "name": "Baseten (Model APIs)",
+      "what": "Baseten's Model APIs wrote all of the training and held-out text. reflection/Beam-1.0 drafted the scene banks, and zai-org/GLM-5.3 wrote the candidate lines. Before that, a trial of five models on Baseten fed the team lead's blind pick of the teacher.",
+      "code": [
+        "entry/datagen/",
+        "entry/providers/client.py"
+      ]
+    },
+    {
+      "key": "nebius",
+      "ledger": "nebius",
+      "name": "Nebius Token Factory",
+      "what": "deepseek-ai/DeepSeek-V4.1-Flash-1017 on Token Factory was the data filter. It read the strength of every candidate line, and that reading decided whether the line was kept. It did no judging of base against tuned lines; the eval's judge is Gemma on Modal.",
+      "code": [
+        "entry/datagen/filter.py",
+        "entry/providers/client.py"
+      ]
+    },
+    {
+      "key": "white-circle",
+      "ledger": "whitecircle",
+      "name": "White Circle",
+      "what": "An audit, not a reward. One policy with four rules checked each line alone: names the feeling outright, states a number or meter name, steps out of character, narrates. It read the lines that the base model and two fine-tuned candidates wrote on the dev pairs (1,800 lines a pass), and control lines written to break each rule. Nothing in training read its results, and it was not used as an RL reward: the entry runs no RL. Its verdicts were not fully repeatable over two passes on the same lines.",
+      "code": [
+        "entry/wc_audit/"
+      ]
+    }
+  ],
+  "others": [
+    {
+      "name": "Hugging Face",
+      "what": "Hosts the adapter, the training dataset and the writeup Space. It has no best-use track."
+    }
+  ]
+}
