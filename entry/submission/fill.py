@@ -137,6 +137,29 @@ def generated_with(run: str, allow_mock: bool) -> list:
     return sources
 
 
+NOT_VALIDATED = "judge not validated"
+
+
+def judge_note(settings: dict) -> str:
+    """The judge's check against the team lead's labels (settings.json judge_check, from score_order's report), as
+    one clause for every order figure. Empty when the judge passed; refuses a check that is incomplete."""
+    jc = settings.get("judge_check")
+    if not jc:
+        return ""
+    need = {"verdict", "agreed", "decided", "pass_mark", "per_writer"}
+    if not need <= set(jc) or jc["verdict"] not in ("PASS", "FAIL"):
+        raise FillError(f"settings.json judge_check needs {sorted(need)} with verdict PASS or FAIL")
+    if jc["verdict"] == "PASS":
+        return ""
+    share = lambda a, n: f"{a:g} of {n} ({a / n:.3f})"  # noqa: E731
+    out = (f"{NOT_VALIDATED}: against the team lead's labels the judge scored {share(jc['agreed'], jc['decided'])} "
+           f"on decided pairs, a tie counting half, under the pass mark of {jc['pass_mark']:g}")
+    flagged = [f"{w} lines {share(a, n)}" for w, (a, n) in jc["per_writer"].items() if a / n < jc["pass_mark"]]
+    if flagged:
+        out += f"; under {jc['pass_mark']:g} by writer: {', '.join(flagged)}"
+    return out
+
+
 def builds_on_from_third_party(tp: dict) -> list:
     """builds_on from cards/third_party.json: every model and dataset the entry uses, with its role, revision and
     licence, so the manifest and the cards name the same versions."""
@@ -149,7 +172,7 @@ def builds_on_from_third_party(tp: dict) -> list:
 
 
 def manifest_values(settings: dict, args, template_values: dict) -> dict:
-    unknown = sorted(set(settings) - set(SETTABLE) - {"about", "recipe", "branch", "what_changed"})
+    unknown = sorted(set(settings) - set(SETTABLE) - {"about", "recipe", "branch", "what_changed", "judge_check"})
     if unknown:
         raise FillError(f"settings.json: unknown keys {unknown}")
     v = {}
@@ -171,6 +194,11 @@ def manifest_values(settings: dict, args, template_values: dict) -> dict:
         raise FillError(f"the training config trains {cfg['model_name_or_path']}, the manifest names {model}")
     if args.eval_base or args.eval_tuned:
         v.update(result_from_runs(args.eval_base or [], args.eval_tuned or [], model))
+        note = judge_note(settings)
+        if note:  # every order figure carries the judge's check against the team lead's labels
+            v["result.conditions"] += f"; {note}"
+            for p in v["result.points"]:
+                p["label"] += f" ({NOT_VALIDATED})"
     if args.run:
         v["finetune.generated_with"] = generated_with(args.run, args.allow_mock)
     if args.base_commit:
@@ -210,8 +238,10 @@ def description(md: str, m: dict, settings: dict, launch: list | None = None) ->
         md = _replace_section(md, "What changed and why", settings["what_changed"])
     r, run = m["result"], m["run"]
     if r["baseline"] is not None and r["value"] is not None:
+        note = judge_note(settings)
         lines = [f"- {r['metric']} ({r['unit']}): {fmt(r['baseline'])} for the base model, {fmt(r['value'])} "
-                 f"fine-tuned; mean of {r['repeats']} eval seeds each; training seed {r['seed']}."]
+                 f"fine-tuned; mean of {r['repeats']} eval seeds each; training seed {r['seed']}."
+                 + (f" {note[0].upper()}{note[1:]}." if note else "")]
         if r["conditions"]:
             lines.append(f"- Conditions: {r['conditions']}.")
         if run["hardware"]:

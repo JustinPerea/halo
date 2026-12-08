@@ -227,6 +227,17 @@ def training_settings(config_path: str) -> tuple:
     return cfg, table(("Setting", "Value"), rows)
 
 
+def eval_lead(score: dict) -> str:
+    """The line above the eval table: which eval seed it shows, and the judge's check against the team lead's
+    labels when it failed (submission/fill.judge_note, the same words as the manifest)."""
+    sys.path.insert(0, ENTRY)
+    from submission import fill  # here, not at the top: fill imports this module
+    seed = score.get("settings", {}).get("generation", {}).get("seed")
+    note = fill.judge_note(read_json(fill.SETTINGS_PATH))
+    lead = f"Eval seed {seed}; the manifest's result gives every seed." if seed is not None else ""
+    return (lead + (f" {note[0].upper()}{note[1:]}." if note else "")).strip()
+
+
 def eval_table(base: dict | None, tuned: dict | None) -> str | None:
     if not base and not tuned:
         return None
@@ -365,6 +376,8 @@ def model_values(args, tp: dict, card_data_sha256: str | None = None) -> dict:
     if base_s and tuned_s and base_s.get("pairs_sha256") != tuned_s.get("pairs_sha256"):
         raise FillError("the base and tuned runs read different pairs (pairs_sha256 differs)")
     v["eval_table"] = eval_table(base_s, tuned_s)
+    if v["eval_table"]:
+        v["eval_table"] = eval_lead(base_s or tuned_s) + "\n\n" + v["eval_table"]
     v["general_table"] = general_table_runs(args.general) or general_table(tuned_s)
     v["dev_lines_table"] = dev_lines_table(args.dev_lines, args.dev_columns)
     v["repro_text"] = repro_text(args.repro, card_data_sha256)

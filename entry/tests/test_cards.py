@@ -239,3 +239,15 @@ class NewSectionTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class EvalLead(unittest.TestCase):
+    """The line above the model card's eval table names the seed and carries the judge note when it failed."""
+
+    def test_seed_and_judge_note(self):
+        import json as _json
+        from submission import fill as _fill
+        lead = fill_cards.eval_lead({"settings": {"generation": {"seed": 0}}})
+        self.assertTrue(lead.startswith("Eval seed 0; the manifest's result gives every seed."))
+        failed = (_json.load(open(_fill.SETTINGS_PATH)).get("judge_check") or {}).get("verdict") == "FAIL"
+        self.assertEqual("Judge not validated:" in lead, failed)

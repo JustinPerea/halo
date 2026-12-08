@@ -204,8 +204,9 @@ class FillTests(Case):
         self.assertEqual(r["baseline"], 0.51)
         self.assertEqual(r["value"], 0.61)
         self.assertEqual((r["repeats"], r["seed"]), (3, 42))
-        self.assertEqual([p["label"] for p in r["points"]], ["eval seed 0", "eval seed 1", "eval seed 2"])
-        self.assertEqual(r["points"][1], {"label": "eval seed 1", "baseline": 0.52, "value": 0.6})
+        mark = " (judge not validated)" if fill.judge_note(json.load(open(fill.SETTINGS_PATH))) else ""
+        self.assertEqual([p["label"] for p in r["points"]], [f"eval seed {i}{mark}" for i in range(3)])
+        self.assertEqual(r["points"][1], {"label": f"eval seed 1{mark}", "baseline": 0.52, "value": 0.6})
         self.assertIn("600 pairs (300 eval, 300 fresh)", r["conditions"])
         self.assertEqual(m["finetune"]["generated_with"], ["mock: mock/filter", "mock: mock/teacher"])
         self.assertEqual((m["track"], m["run"]["hardware"], m["final_review"]), ("ft-hf", "H100", False))
@@ -216,7 +217,7 @@ class FillTests(Case):
         md = open(self.md).read()
         tracks = json.load(open(fill.SETTINGS_PATH))["partner_tracks"] or []
         self.assertIn("- Best-use tracks: " + (", ".join(tracks) or "none"), md)
-        self.assertIn("- eval seed 1: 0.52 base, 0.6 fine-tuned.", md)
+        self.assertIn(f"- eval seed 1{mark}: 0.52 base, 0.6 fine-tuned.", md)
         self.assertIn("Rules read and accepted by", md)
         out = check.check(open(self.manifest).read(), md, self.t, self.repo, "ft-hf", MODEL)
         self.assertEqual(out["errors"], [])
@@ -315,3 +316,34 @@ class FillTests(Case):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class JudgeNote(unittest.TestCase):
+    """The judge's check against the team lead's labels goes beside every order figure when it failed."""
+    FAIL = {"verdict": "FAIL", "agreed": 48, "decided": 63, "pass_mark": 0.8,
+            "per_writer": {"teacher": [38, 49], "base model": [10, 14]}}
+
+    def test_fail_gives_the_figures_and_the_writers_under_the_mark(self):
+        note = fill.judge_note({"judge_check": self.FAIL})
+        self.assertTrue(note.startswith("judge not validated: "))
+        self.assertIn("48 of 63 (0.762)", note)
+        self.assertIn("a tie counting half", note)
+        self.assertIn("teacher lines 38 of 49 (0.776)", note)
+        self.assertIn("base model lines 10 of 14 (0.714)", note)
+
+    def test_writer_at_the_mark_is_not_flagged(self):
+        jc = dict(self.FAIL, per_writer={"teacher": [40, 50], "base model": [10, 14]})
+        self.assertNotIn("teacher lines", fill.judge_note({"judge_check": jc}))
+
+    def test_pass_or_absent_adds_nothing(self):
+        self.assertEqual(fill.judge_note({}), "")
+        self.assertEqual(fill.judge_note({"judge_check": dict(self.FAIL, verdict="PASS")}), "")
+
+    def test_incomplete_check_is_refused(self):
+        with self.assertRaises(fill.FillError):
+            fill.judge_note({"judge_check": {"verdict": "FAIL"}})
+
+    def test_shipped_settings_mark_every_figure(self):
+        settings = json.load(open(fill.SETTINGS_PATH))
+        if (settings.get("judge_check") or {}).get("verdict") == "FAIL":
+            self.assertIn("judge not validated", fill.judge_note(settings))

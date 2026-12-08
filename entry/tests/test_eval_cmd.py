@@ -109,6 +109,7 @@ class FakeVLLM:
 def settings(**changes):
     s = run_eval.read_json(run_eval.SETTINGS_PATH)
     s = copy.deepcopy(s)
+    s["frozen"] = False  # the tests start unfrozen whatever the shipped file holds (frozen since 8 December)
     s["pairs"] = {"eval": 4, "fresh": 2}
     s["generation"]["samples_per_item"] = 2
     s["bootstrap"]["resamples"] = 200
