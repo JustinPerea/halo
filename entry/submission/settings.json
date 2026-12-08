@@ -7,8 +7,8 @@
     "nebius",
     "white-circle"
   ],
-  "title": null,
-  "description": null,
+  "title": "Teaching a 4B model to speak in step with a character's feeling strength",
+  "description": "A rule-labelled dataset (entry/datagen/) and a LoRA recipe (entry/train/) teach Qwen3-4B-Instruct-2507 to say one in-character line that sounds stronger when the character's feeling is stronger, without naming the feeling. A Gemma judge orders the fine-tuned model's pairs correctly far more often than the base model's; the judge is not validated (48 of 63 against the team lead's labels, pass mark 0.8).",
   "run_command": "python entry/train/with_dataset.py entry/train/sft_feeling_lines_lora.yaml JustinGoodMachines/feeling-lines-sft::halo_train.jsonl /tmp/sft_feeling_lines.yaml && PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True python scripts/training/sft.py /tmp/sft_feeling_lines.yaml",
   "run_config": "entry/train/sft_feeling_lines_lora.yaml",
   "run_gpus": 1,
@@ -34,7 +34,7 @@
   "agents": null,
   "notes": null,
   "limitations": "The eval's judge is not validated: against the team lead's labels it scored 48 of 63 (0.762) on decided pairs, under the pass mark of 0.8, and under it for both writers (teacher lines 0.776, base model lines 0.714). The order score is this judge's reading of the lines, checked against one labeller. The base model's score sits near half mostly because the judge reads its two lines as equally strong. The general check fell slightly on IFEval, MMLU-Pro and BFCL in every eval run, inside each run's interval. The fine-tuned model still names the feeling more often than the base model, mostly in apologies, which the data keeps by choice. White Circle's audit verdicts were not fully repeatable. One base model, one training seed, English only.",
-  "branch": null,
+  "branch": "feeling-lines",
   "what_changed": "A dataset and a training recipe, in `entry/`; Halo's own code is unchanged. A game character gets a short note: who they are talking to, what happened to them, and how strongly they feel each feeling, in words that rules set from seeded events and the character's reactivity. The model answers with one line of speech, which should sound stronger when the note's word is stronger and should not name the feeling. `entry/datagen/` builds the data: Baseten models write scene banks and candidate lines, a model on Nebius Token Factory reads each line's strength, and only lines whose reading fits the note are kept. `entry/train/sft_feeling_lines_lora.yaml` trains a LoRA adapter on Qwen3-4B-Instruct-2507 with Halo's `scripts/training/sft.py`, with full determinism set so a rerun gives the same adapter. The base model's lines barely follow the note's strength by the eval's judge; the fine-tuned model's follow it far more often, with the judge not validated (Result).",
   "judge_check": {
     "verdict": "FAIL",

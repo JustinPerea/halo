@@ -31,10 +31,10 @@ track: "ft-hf"
 partner_tracks: ["modal", "baseten", "nebius", "white-circle"]
 
 # One line naming what you did, for example "Fused MoE router removes two host syncs per layer".
-title: ""
+title: "Teaching a 4B model to speak in step with a character's feeling strength"
 
 # What you changed, where, and why it is better. Anyone can read it once you push this file to your public fork.
-description: ""
+description: "A rule-labelled dataset (entry/datagen/) and a LoRA recipe (entry/train/) teach Qwen3-4B-Instruct-2507 to say one in-character line that sounds stronger when the character's feeling is stronger, without naming the feeling. A Gemma judge orders the fine-tuned model's pairs correctly far more often than the base model's; the judge is not validated (48 of 63 against the team lead's labels, pass mark 0.8)."
 
 # The commit of whitecircle/halo's competition branch that your work starts from: 40 lowercase hex
 # characters. It has to be a Halo commit, not one of your own. setup.sh fills it in. Everything between it
