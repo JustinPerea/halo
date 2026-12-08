@@ -1,0 +1,973 @@
+{
+  "about": "Bank drafted by Baseten: reflection/Beam-1.0; every content string comes from that model.",
+  "aim": {
+    "at": "aimed at {name}",
+    "nobody": "aimed at no one in particular"
+  },
+  "band_words": {
+    "mild": "mild",
+    "moderate": "moderate",
+    "none": "no",
+    "slight": "slight",
+    "strong": "strong"
+  },
+  "feel_none": "The speaker feels nothing in particular.",
+  "feel_phrases": {
+    "guilt": "guilt",
+    "happiness": "sense of joy",
+    "irritation": "annoyance",
+    "pride": "pride",
+    "sadness": "sorrow",
+    "shame": "shame",
+    "stress": "pressure"
+  },
+  "fixed_prompt": {
+    "ask": "Say exactly one line out loud to {listener}, and keep your answer to that single line.",
+    "system": "You will receive a briefing note. Speak as the person it describes, and say one line out loud in character."
+  },
+  "headings": {
+    "believe": "Belief",
+    "care": "Care",
+    "feel": "Feel",
+    "mind": "Mind",
+    "stand": "Stance",
+    "talk": "Talk",
+    "want": "Want"
+  },
+  "kinds": [
+    {
+      "about": "self",
+      "id": "task_finished_early",
+      "memory": [
+        "The task ended before the set time.",
+        "The notes were filed and the desk cleared.",
+        "The next item waited in the tray.",
+        "The room stayed quiet after the work finished."
+      ],
+      "rating": {
+        "I": 0.7,
+        "blame_other": 0.0,
+        "blame_self": 0.8,
+        "g": 0.8,
+        "h": 0.0,
+        "u": 0.2
+      },
+      "source": "Baseten: reflection/Beam-1.0"
+    },
+    {
+      "about": "other",
+      "id": "tea_brought_by_other",
+      "memory": [
+        "{other} set a cup on the table.",
+        "{other}'s cup sent steam upward briefly.",
+        "{other}'s cup stayed within reach during the break.",
+        "{other} left the napkin beside the cup."
+      ],
+      "rating": {
+        "I": 0.5,
+        "blame_other": 0.7,
+        "blame_self": 0.0,
+        "g": 0.6,
+        "h": 0.0,
+        "u": 0.1
+      },
+      "source": "Baseten: reflection/Beam-1.0"
+    },
+    {
+      "about": "nobody",
+      "id": "sun_warmed_square",
+      "memory": [
+        "The square grew warm by midday.",
+        "Shadows shortened near the bench.",
+        "The air felt mild through the afternoon.",
+        "People paused in the open space."
+      ],
+      "rating": {
+        "I": 0.3,
+        "blame_other": 0.0,
+        "blame_self": 0.0,
+        "g": 0.4,
+        "h": 0.0,
+        "u": 0.1
+      },
+      "source": "Baseten: reflection/Beam-1.0"
+    },
+    {
+      "about": "self",
+      "id": "keys_locked_inside",
+      "memory": [
+        "The door shut with the keys inside.",
+        "The room could not be opened from outside.",
+        "The spare remained off site.",
+        "The delay stretched past the lunch hour."
+      ],
+      "rating": {
+        "I": 0.6,
+        "blame_other": 0.0,
+        "blame_self": 0.9,
+        "g": -0.5,
+        "h": 0.0,
+        "u": 0.8
+      },
+      "source": "Baseten: reflection/Beam-1.0"
+    },
+    {
+      "about": "other",
+      "id": "paint_spilled_by_other",
+      "memory": [
+        "{other} knocked the paint pot over.",
+        "{other}'s color ran across the paper.",
+        "{other}'s rag left the mark behind.",
+        "The mark stayed on {other}'s surface after wiping."
+      ],
+      "rating": {
+        "I": 0.7,
+        "blame_other": 0.9,
+        "blame_self": 0.0,
+        "g": -0.7,
+        "h": 0.0,
+        "u": 0.2
+      },
+      "source": "Baseten: reflection/Beam-1.0"
+    },
+    {
+      "about": "nobody",
+      "id": "rain_soaked_baskets",
+      "memory": [
+        "Rain reached the bread trays.",
+        "Many crates held damp goods.",
+        "The covers failed to block the water.",
+        "Cleanup paused the morning prep."
+      ],
+      "rating": {
+        "I": 0.5,
+        "blame_other": 0.0,
+        "blame_self": 0.0,
+        "g": -0.6,
+        "h": 0.0,
+        "u": 0.3
+      },
+      "source": "Baseten: reflection/Beam-1.0"
+    },
+    {
+      "about": "self",
+      "id": "cyclist_bumped",
+      "memory": [
+        "The bike struck the cyclist at the corner.",
+        "The cyclist paused and checked the wheel.",
+        "A small crowd gathered near the curb.",
+        "The path stayed clear after a short pause."
+      ],
+      "rating": {
+        "I": 0.6,
+        "blame_other": 0.0,
+        "blame_self": 0.9,
+        "g": -0.4,
+        "h": 0.8,
+        "u": 0.4
+      },
+      "source": "Baseten: reflection/Beam-1.0"
+    },
+    {
+      "about": "other",
+      "id": "insult_shouted",
+      "memory": [
+        "{other} yelled a harsh word outside.",
+        "People nearby faced {other}.",
+        "{other}'s shout carried past the stalls.",
+        "{other}'s words faded after a short time."
+      ],
+      "rating": {
+        "I": 0.6,
+        "blame_other": 0.9,
+        "blame_self": 0.0,
+        "g": -0.5,
+        "h": 0.0,
+        "u": 0.2
+      },
+      "source": "Baseten: reflection/Beam-1.0"
+    },
+    {
+      "about": "nobody",
+      "id": "branch_fell_on_passerby",
+      "memory": [
+        "A branch fell on a passerby near the bench.",
+        "The passerby sat down after the impact.",
+        "Leaves scattered across the path.",
+        "The branch lay across the walkway."
+      ],
+      "rating": {
+        "I": 0.5,
+        "blame_other": 0.0,
+        "blame_self": 0.0,
+        "g": -0.3,
+        "h": 0.7,
+        "u": 0.4
+      },
+      "source": "Baseten: reflection/Beam-1.0"
+    },
+    {
+      "about": "self",
+      "id": "herbs_planted",
+      "memory": [
+        "New herbs went into the bed by the wall.",
+        "The soil was pressed around each stem.",
+        "Water reached the roots after planting.",
+        "The bed stayed marked with small labels."
+      ],
+      "rating": {
+        "I": 0.4,
+        "blame_other": 0.0,
+        "blame_self": 0.8,
+        "g": 0.4,
+        "h": 0.0,
+        "u": 0.6
+      },
+      "source": "Baseten: reflection/Beam-1.0"
+    },
+    {
+      "about": "other",
+      "id": "order_delivered_late",
+      "memory": [
+        "{other} brought the order after the slot.",
+        "{other}'s crates sat by the door after arrival.",
+        "{other}'s delivery list matched the boxes at last.",
+        "The schedule shifted for {other}'s delivery day."
+      ],
+      "rating": {
+        "I": 0.5,
+        "blame_other": 0.8,
+        "blame_self": 0.0,
+        "g": -0.5,
+        "h": 0.0,
+        "u": 0.3
+      },
+      "source": "Baseten: reflection/Beam-1.0"
+    },
+    {
+      "about": "other",
+      "id": "wallet_found",
+      "memory": [
+        "{other} picked up a wallet by the curb.",
+        "The wallet {other} picked up held cards and cash.",
+        "{other} found no owner at the spot.",
+        "{other}'s item went to the counter for return."
+      ],
+      "rating": {
+        "I": 0.4,
+        "blame_other": 0.6,
+        "blame_self": 0.0,
+        "g": 0.3,
+        "h": 0.0,
+        "u": 0.2
+      },
+      "source": "Baseten: reflection/Beam-1.0"
+    },
+    {
+      "about": "nobody",
+      "id": "quiet_afternoon",
+      "memory": [
+        "The afternoon stayed still in the square.",
+        "Few voices carried across the space.",
+        "The light moved slowly over the stalls.",
+        "The benches held a small number of people."
+      ],
+      "rating": {
+        "I": 0.2,
+        "blame_other": 0.0,
+        "blame_self": 0.0,
+        "g": 0.2,
+        "h": 0.0,
+        "u": 0.1
+      },
+      "source": "Baseten: reflection/Beam-1.0"
+    },
+    {
+      "about": "self",
+      "id": "recipe_shared",
+      "memory": [
+        "The recipe was copied and handed out.",
+        "The ingredients were listed in clear steps.",
+        "The first batch took extra time.",
+        "The loaf gathered a long queue nearby."
+      ],
+      "rating": {
+        "I": 0.5,
+        "blame_other": 0.0,
+        "blame_self": 0.7,
+        "g": 0.6,
+        "h": 0.0,
+        "u": 0.3
+      },
+      "source": "Baseten: reflection/Beam-1.0"
+    },
+    {
+      "about": "self",
+      "id": "door_stuck",
+      "memory": [
+        "The door stuck before the morning opening.",
+        "The hinges needed tightening by hand.",
+        "The entry stayed blocked for a short time.",
+        "The hinges were fixed before midday."
+      ],
+      "rating": {
+        "I": 0.4,
+        "blame_other": 0.0,
+        "blame_self": 0.6,
+        "g": -0.4,
+        "h": 0.0,
+        "u": 0.5
+      },
+      "source": "Baseten: reflection/Beam-1.0"
+    },
+    {
+      "about": "other",
+      "id": "praise_at_meeting",
+      "memory": [
+        "{other} commended the work during session.",
+        "Names appeared in {other}'s account.",
+        "The council applauded after {other} spoke.",
+        "The note entered {other}'s record."
+      ],
+      "rating": {
+        "I": 0.6,
+        "blame_other": 0.7,
+        "blame_self": 0.0,
+        "g": 0.7,
+        "h": 0.0,
+        "u": 0.1
+      },
+      "source": "Baseten: reflection/Beam-1.0"
+    },
+    {
+      "about": "nobody",
+      "id": "stall_blocks_entrance",
+      "memory": [
+        "The stall narrows the bakery doorway.",
+        "Shoppers want open paths.",
+        "The path narrows near the door.",
+        "The placement drew comments from staff."
+      ],
+      "rating": {
+        "I": 0.4,
+        "blame_other": 0.0,
+        "blame_self": 0.0,
+        "g": -0.4,
+        "h": 0.1,
+        "u": 0.2
+      },
+      "source": "Baseten: reflection/Beam-1.0"
+    },
+    {
+      "about": "other",
+      "id": "gift_left_by_other",
+      "memory": [
+        "{other} set a small parcel on the table.",
+        "{other}'s wrapping sat beside the cup.",
+        "The table held {other}'s gift through the break.",
+        "The item remained unopened for {other}."
+      ],
+      "rating": {
+        "I": 0.3,
+        "blame_other": 0.6,
+        "blame_self": 0.0,
+        "g": 0.4,
+        "h": 0.0,
+        "u": 0.1
+      },
+      "source": "Baseten: reflection/Beam-1.0"
+    },
+    {
+      "about": "self",
+      "id": "wrong_bottle_reached_customer",
+      "memory": [
+        "A mislabeled bottle went to a customer.",
+        "The label did not match the contents.",
+        "The error was found before opening.",
+        "The counter stayed closed during checks."
+      ],
+      "rating": {
+        "I": 0.7,
+        "blame_other": 0.0,
+        "blame_self": 0.9,
+        "g": -0.6,
+        "h": 0.7,
+        "u": 0.5
+      },
+      "source": "Baseten: reflection/Beam-1.0"
+    },
+    {
+      "about": "nobody",
+      "id": "water_rose_in_cellar",
+      "memory": [
+        "Floodwater filled the cellar by dawn.",
+        "Boxes sat in shallow water by morning.",
+        "The pump worked through the night.",
+        "The floor stayed damp after draining."
+      ],
+      "rating": {
+        "I": 0.6,
+        "blame_other": 0.0,
+        "blame_self": 0.0,
+        "g": -0.5,
+        "h": 0.2,
+        "u": 0.7
+      },
+      "source": "Baseten: reflection/Beam-1.0"
+    }
+  ],
+  "mind_none": "The speaker has nothing recent on their mind.",
+  "partition": "heldout",
+  "people": [
+    {
+      "cares": [
+        "kiln safety",
+        "glaze quality",
+        "local clay"
+      ],
+      "id": "samira_hart",
+      "name": "Samira Hart",
+      "role": "runs the pottery studio",
+      "source": "Baseten: reflection/Beam-1.0",
+      "talk": [
+        "slow and careful",
+        "asks follow-ups",
+        "wry comments"
+      ]
+    },
+    {
+      "cares": [
+        "boat safety",
+        "river currents",
+        "timely crossings"
+      ],
+      "id": "jonah_briggs",
+      "name": "Jonah Briggs",
+      "role": "runs the ferry landing",
+      "source": "Baseten: reflection/Beam-1.0",
+      "talk": [
+        "brief nods",
+        "even tone",
+        "plain directions"
+      ]
+    },
+    {
+      "cares": [
+        "skill building",
+        "instrument care",
+        "practice habits"
+      ],
+      "id": "maya_nair",
+      "name": "Maya Nair",
+      "role": "teaches music lessons",
+      "source": "Baseten: reflection/Beam-1.0",
+      "talk": [
+        "supportive voice",
+        "checks progress",
+        "detailed replies"
+      ]
+    },
+    {
+      "cares": [
+        "fruit quality",
+        "worker rest",
+        "soil health"
+      ],
+      "id": "mateo_cruz",
+      "name": "Mateo Cruz",
+      "role": "manages the orchard",
+      "source": "Baseten: reflection/Beam-1.0",
+      "talk": [
+        "warm greetings",
+        "hands-on tips",
+        "easy pace"
+      ]
+    },
+    {
+      "cares": [
+        "plant health",
+        "year-round greenery",
+        "clean water"
+      ],
+      "id": "helena_page",
+      "name": "Helena Page",
+      "role": "keeps the greenhouse",
+      "source": "Baseten: reflection/Beam-1.0",
+      "talk": [
+        "low tone",
+        "plain wording",
+        "silent gaps"
+      ]
+    },
+    {
+      "cares": [
+        "group harmony",
+        "voice health",
+        "shared songs"
+      ],
+      "id": "ruth_okoye",
+      "name": "Ruth Okoye",
+      "role": "leads the community choir",
+      "source": "Baseten: reflection/Beam-1.0",
+      "talk": [
+        "steady rhythm",
+        "welcomes ideas",
+        "dry quips"
+      ]
+    },
+    {
+      "cares": [
+        "safe routes",
+        "safe storage",
+        "honest rates"
+      ],
+      "id": "david_chen",
+      "name": "David Chen",
+      "role": "runs the bike shop",
+      "source": "Baseten: reflection/Beam-1.0",
+      "talk": [
+        "blunt replies",
+        "plain reports",
+        "brief goodbyes"
+      ]
+    },
+    {
+      "cares": [
+        "fresh stock",
+        "recipe tips",
+        "customer trust"
+      ],
+      "id": "laila_haddad",
+      "name": "Laila Haddad",
+      "role": "keeps the spice stall",
+      "source": "Baseten: reflection/Beam-1.0",
+      "talk": [
+        "lively chat",
+        "personal names",
+        "fast hellos"
+      ]
+    },
+    {
+      "cares": [
+        "water quality",
+        "pipe repair",
+        "flood control"
+      ],
+      "id": "owen_blake",
+      "name": "Owen Blake",
+      "role": "maintains the reservoir",
+      "source": "Baseten: reflection/Beam-1.0",
+      "talk": [
+        "brief comfort",
+        "sharp notices",
+        "frequent stops"
+      ]
+    },
+    {
+      "cares": [
+        "reading groups",
+        "author visits",
+        "reading nooks"
+      ],
+      "id": "grace_li",
+      "name": "Grace Li",
+      "role": "runs the bookshop",
+      "source": "Baseten: reflection/Beam-1.0",
+      "talk": [
+        "low voice",
+        "extended replies",
+        "curious prompts"
+      ]
+    },
+    {
+      "cares": [
+        "safe stops",
+        "punctual routes",
+        "student comfort"
+      ],
+      "id": "marcus_ford",
+      "name": "Marcus Ford",
+      "role": "drives the school bus",
+      "source": "Baseten: reflection/Beam-1.0",
+      "talk": [
+        "even tone",
+        "sparse replies",
+        "sky comments"
+      ]
+    },
+    {
+      "cares": [
+        "fresh detergents",
+        "fabric care",
+        "fair scheduling"
+      ],
+      "id": "nina_patel",
+      "name": "Nina Patel",
+      "role": "manages the laundry",
+      "source": "Baseten: reflection/Beam-1.0",
+      "talk": [
+        "warm hellos",
+        "hands-on hints",
+        "key reminders"
+      ]
+    },
+    {
+      "cares": [
+        "precise parts",
+        "steady hands",
+        "customer trust"
+      ],
+      "id": "ethan_ross",
+      "name": "Ethan Ross",
+      "role": "repairs watches",
+      "source": "Baseten: reflection/Beam-1.0",
+      "talk": [
+        "silent gaps",
+        "exact wording",
+        "wry remarks"
+      ]
+    },
+    {
+      "cares": [
+        "color accuracy",
+        "paper stock",
+        "clear layout"
+      ],
+      "id": "lucia_alvarez",
+      "name": "Lucia Alvarez",
+      "role": "runs the print shop",
+      "source": "Baseten: reflection/Beam-1.0",
+      "talk": [
+        "official phrasing",
+        "exact terms",
+        "fast hellos"
+      ]
+    }
+  ],
+  "places": [
+    {
+      "id": "pottery_studio",
+      "source": "Baseten: reflection/Beam-1.0",
+      "text": "the pottery studio"
+    },
+    {
+      "id": "ferry_landing",
+      "source": "Baseten: reflection/Beam-1.0",
+      "text": "the ferry landing"
+    },
+    {
+      "id": "music_room",
+      "source": "Baseten: reflection/Beam-1.0",
+      "text": "the music room"
+    },
+    {
+      "id": "orchard",
+      "source": "Baseten: reflection/Beam-1.0",
+      "text": "the orchard"
+    },
+    {
+      "id": "greenhouse",
+      "source": "Baseten: reflection/Beam-1.0",
+      "text": "the greenhouse"
+    },
+    {
+      "id": "choir_hall",
+      "source": "Baseten: reflection/Beam-1.0",
+      "text": "the choir hall"
+    },
+    {
+      "id": "bike_shop",
+      "source": "Baseten: reflection/Beam-1.0",
+      "text": "the bike shop"
+    },
+    {
+      "id": "spice_stall",
+      "source": "Baseten: reflection/Beam-1.0",
+      "text": "the spice stall"
+    },
+    {
+      "id": "reservoir",
+      "source": "Baseten: reflection/Beam-1.0",
+      "text": "the reservoir"
+    },
+    {
+      "id": "bookshop",
+      "source": "Baseten: reflection/Beam-1.0",
+      "text": "the bookshop"
+    }
+  ],
+  "provenance": {
+    "kinds": {
+      "attempt": 1,
+      "drafted": "2026-12-07T08:10:22Z",
+      "repairs": 3,
+      "separation_repairs": 1,
+      "source": "Baseten: reflection/Beam-1.0"
+    },
+    "people": {
+      "attempt": 1,
+      "drafted": "2026-12-07T08:08:29Z",
+      "repairs": 1,
+      "separation_repairs": 1,
+      "source": "Baseten: reflection/Beam-1.0"
+    },
+    "places": {
+      "attempt": 1,
+      "drafted": "2026-12-07T08:08:33Z",
+      "repairs": 0,
+      "source": "Baseten: reflection/Beam-1.0"
+    },
+    "template": {
+      "attempt": 1,
+      "drafted": "2026-12-07T08:06:59Z",
+      "repairs": 0,
+      "source": "Baseten: reflection/Beam-1.0"
+    },
+    "template_repairs": [
+      {
+        "attempt": 1,
+        "part": "feel_phrases",
+        "reason": "bank: feel_phrases.guilt: opens with 'a': 'a heavy guilt'; the band word alone says how strong a feeling is",
+        "repaired": "2026-12-07T10:12:35Z",
+        "source": "Baseten: reflection/Beam-1.0"
+      }
+    ],
+    "topics": {
+      "attempt": 1,
+      "drafted": "2026-12-07T08:08:39Z",
+      "repairs": 0,
+      "separation_repairs": 2,
+      "source": "Baseten: reflection/Beam-1.0"
+    }
+  },
+  "topics": [
+    {
+      "belief": [
+        "The orchard needs lighter pruning this season.",
+        "Older branches still bear fruit.",
+        "Too much cutting invites disease."
+      ],
+      "id": "orchard_pruning",
+      "source": "Baseten: reflection/Beam-1.0",
+      "stance": [
+        "Favors light pruning.",
+        "Opposes heavy cutting now.",
+        "Prefers a late review."
+      ],
+      "want": [
+        "Please delay the big cut.",
+        "Walk the rows before deciding.",
+        "Hear the orchard keeper first."
+      ]
+    },
+    {
+      "belief": [
+        "Early boats leave too few riders.",
+        "Late boats help workers.",
+        "Dock space stays tight at dusk."
+      ],
+      "id": "ferry_schedule",
+      "source": "Baseten: reflection/Beam-1.0",
+      "stance": [
+        "Supports evening crossings.",
+        "Opposes cutting the last boat.",
+        "Prefers a wider gap."
+      ],
+      "want": [
+        "Add one morning crossing.",
+        "Post the new times clearly.",
+        "Ask the landing keeper first."
+      ]
+    },
+    {
+      "belief": [
+        "Young voices tire by evening.",
+        "Long sessions reduce attendance.",
+        "Weekday practice suits most singers."
+      ],
+      "id": "choir_rehearsal",
+      "source": "Baseten: reflection/Beam-1.0",
+      "stance": [
+        "Supports later rehearsals.",
+        "Opposes long evenings.",
+        "Prefers short sessions."
+      ],
+      "want": [
+        "Begin rehearsals after nine.",
+        "Limit rehearsal to one hour.",
+        "Protect instructor preparation."
+      ]
+    },
+    {
+      "belief": [
+        "Damp air harms seedlings.",
+        "Vents clear the morning fog.",
+        "Shade cloth keeps roots cool."
+      ],
+      "id": "greenhouse_humidity",
+      "source": "Baseten: reflection/Beam-1.0",
+      "stance": [
+        "Supports drier air.",
+        "Opposes closed vents.",
+        "Prefers steady checks."
+      ],
+      "want": [
+        "Open the side vents daily.",
+        "Check the soil before watering.",
+        "Keep the aisle clear."
+      ]
+    },
+    {
+      "belief": [
+        "Painted lanes guide riders.",
+        "Cars still block the curb.",
+        "Clear paths reduce close calls."
+      ],
+      "id": "bike_lane",
+      "source": "Baseten: reflection/Beam-1.0",
+      "stance": [
+        "Supports open curb space.",
+        "Opposes lane obstruction.",
+        "Prefers marked lanes."
+      ],
+      "want": [
+        "Post corner caution markers.",
+        "Shift delivery lane east.",
+        "Keep passage open."
+      ]
+    },
+    {
+      "belief": [
+        "Strong scents travel far.",
+        "Early smoke bothers stalls.",
+        "Clean air helps trade."
+      ],
+      "id": "spice_market",
+      "source": "Baseten: reflection/Beam-1.0",
+      "stance": [
+        "Supports clearer market air.",
+        "Opposes lingering haze.",
+        "Prefers relocation."
+      ],
+      "want": [
+        "Restrict roast hours at midday.",
+        "Shift spice stand toward river.",
+        "Keep passage open."
+      ]
+    },
+    {
+      "belief": [
+        "Low storage strains pumps.",
+        "Rain refills the basin slowly.",
+        "Pipes need steady pressure."
+      ],
+      "id": "reservoir_water",
+      "source": "Baseten: reflection/Beam-1.0",
+      "stance": [
+        "Supports basin upkeep.",
+        "Opposes valve neglect.",
+        "Prefers careful use."
+      ],
+      "want": [
+        "Assign pump checks each morning.",
+        "Inspect valves before lunch.",
+        "Post usage reminders."
+      ]
+    },
+    {
+      "belief": [
+        "Morning readers come early.",
+        "Evening groups need quiet rooms.",
+        "Clerks need steady coverage."
+      ],
+      "id": "bookshop_hours",
+      "source": "Baseten: reflection/Beam-1.0",
+      "stance": [
+        "Favors later closing.",
+        "Opposes short hours.",
+        "Prefers steady staffing."
+      ],
+      "want": [
+        "Extend closing by one hour.",
+        "Shelve new books this week.",
+        "Protect reading sessions."
+      ]
+    },
+    {
+      "belief": [
+        "Damp cloth spoils quickly.",
+        "Sun warms the yard at noon.",
+        "Crowded lines slow work."
+      ],
+      "id": "laundry_drying",
+      "source": "Baseten: reflection/Beam-1.0",
+      "stance": [
+        "Supports drier cloth.",
+        "Opposes crowded lines.",
+        "Prefers open air."
+      ],
+      "want": [
+        "Hang smaller loads today.",
+        "Clear the path to lines.",
+        "Add morning pickup."
+      ]
+    },
+    {
+      "belief": [
+        "Small parts need clean benches.",
+        "Dust harms tiny gears.",
+        "Clear notes prevent mistakes."
+      ],
+      "id": "watch_repair",
+      "source": "Baseten: reflection/Beam-1.0",
+      "stance": [
+        "Supports a clean bench.",
+        "Opposes dusty benches.",
+        "Prefers clear labels."
+      ],
+      "want": [
+        "Wipe benches before opening.",
+        "Label each tray clearly.",
+        "Keep spare parts sorted."
+      ]
+    },
+    {
+      "belief": [
+        "Press noise carries through walls.",
+        "Late runs disturb neighbors.",
+        "Quiet hours help nearby shops."
+      ],
+      "id": "print_shop_noise",
+      "source": "Baseten: reflection/Beam-1.0",
+      "stance": [
+        "Supports quieter evenings.",
+        "Opposes loud nights.",
+        "Prefers set limits."
+      ],
+      "want": [
+        "End evening music early.",
+        "Ask neighbors to ease chair use.",
+        "Post quiet hours clearly."
+      ]
+    },
+    {
+      "belief": [
+        "Shared kilns save fuel.",
+        "Overloading risks cracks.",
+        "Careful firing preserves glaze."
+      ],
+      "id": "pottery_kiln",
+      "source": "Baseten: reflection/Beam-1.0",
+      "stance": [
+        "Supports shared use.",
+        "Opposes overloading.",
+        "Prefers careful firing."
+      ],
+      "want": [
+        "Post firing schedule weekly.",
+        "Limit load size each run.",
+        "Protect glazed surface."
+      ]
+    }
+  ]
+}
