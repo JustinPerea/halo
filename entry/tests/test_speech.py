@@ -123,6 +123,39 @@ class FilterAndBuild(unittest.TestCase):
         self.assertEqual(g("Glad you came by."), {"apology": False, "stated_feeling": True})
         self.assertEqual(g("The bread sold out by nine."), {"apology": False, "stated_feeling": False})
 
+    def test_feeling_groups_are_switched_by_the_filter_settings(self):
+        settings = read_json(FILTER_PATH)
+        self.assertEqual(settings["plain"]["filter_feeling_groups"], [])     # waiting on the team lead
+        item = {"item_id": "x", "listener": "B", "noted": [], "messages": [{}, {"content": "Mind\nx"}]}
+        values, line = load_values(), "I'm sorry, and I still feel bad about it."
+        on = json.loads(json.dumps(settings))
+        self.assertFalse({"apology", "stated_feeling"} & set(flt.plain_problems(line, item, on, values)))
+        on["plain"]["filter_feeling_groups"] = ["stated_feeling"]
+        got = flt.plain_problems(line, item, on, values)
+        self.assertIn("stated_feeling", got)
+        self.assertNotIn("apology", got)
+        on["plain"]["filter_feeling_groups"] = ["apology", "stated_feeling"]
+        self.assertTrue({"apology", "stated_feeling"} <= set(flt.plain_problems(line, item, on, values)))
+        with self.assertRaises(ValueError):
+            speech.feeling_group_problems(line, ["shame"])
+
+    def test_the_build_refuses_a_row_in_a_dropped_feeling_group(self):
+        rows = [{"item_id": "a", "messages": [{}, {}, {"content": "Sorry about the canvas."}]},
+                {"item_id": "b", "messages": [{}, {}, {"content": "The bread sold out by nine."}]}]
+        self.assertEqual(build.feeling_group_rows(rows, []), [])
+        self.assertEqual(build.feeling_group_rows(rows, ["stated_feeling"]), [])
+        self.assertEqual(build.feeling_group_rows(rows, ["apology"]),
+                         ["1 rows use a dropped feeling-word group ['apology'] (first ['a'])"])
+
+    def test_narration_is_retelling_from_the_outside(self):
+        item = {"listener": "Fiona Reed"}
+        self.assertTrue(speech.narrates("Lucas Vane shouted an insult in the street.", item))
+        self.assertTrue(speech.narrates("Fiona, Ida's voice carried all the way down the street.", item))
+        self.assertTrue(speech.narrates("She came in without a word, and that was nice to see.", item))
+        self.assertFalse(speech.narrates("Lucas Vane shouted an insult, and I want it stopped.", item))  # the speaker
+        self.assertFalse(speech.narrates("Fiona stayed late again, thank you.", item))                  # the listener
+        self.assertFalse(speech.narrates("Can someone fix the vent before the rain?", item))
+
     def test_label_lines_fail_a_proverb(self):
         item = {"item_id": "x", "listener": "Fiona Reed", "noted": [], "messages": [{}, {"content": "Say one line."}]}
         self.assertEqual(speech.line_problems("Fiona, the early bird catches the worm.", item), ["proverb_or_saying"])

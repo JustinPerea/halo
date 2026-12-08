@@ -97,6 +97,54 @@ def feeling_word_groups(line: str) -> dict:
     return {"apology": bool(APOLOGY.search(low)), "stated_feeling": bool(STATED_FEELING.search(low))}
 
 
+# A line that retells events from the outside: it opens with a person other than the speaker and the listener (a
+# name, a name's voice or hands, he, she or they) as the subject of a past-tense verb ("Lucas Vane shouted an
+# insult", "Ida's voice carried", "She came in"), and the speaker never refers to themselves. A thing as the
+# subject ("The bread came out well") does not count. Measured for reports, not enforced: on 30 lines White Circle
+# flagged as narration and 30 it did not, it agrees on 45 of 60 (Halo coordinator, 7 December, msg_600e2d1b507a;
+# notes/training/data3-sft-det-1-checks.json round_3).
+_PAST_IRREGULAR = ("was|were|had|did|came|went|left|stood|brought|took|got|gave|made|said|told|ran|sat|saw|found|"
+                   "kept|held|threw|broke|fell|drew|wore|spoke|began|lost|won|sent|spent|built|caught|felt|heard|"
+                   "met|paid|put|set|shut|stuck|swept|tore|turned up|showed up|walked|stayed")
+_NARR_LEAD = re.compile(r"^(?:(?:well|oh|so|hey|hi|hello|look|listen|honestly|anyway|you know)[,!]?\s+)*", re.I)
+_NARR_NOT_NAMES = ("I|I'm|I've|We|You|It|It's|That|This|There|The|A|An|My|Our|Your|But|And|So|Well|Oh|Hey|Hi|"
+                   "Hello|Honestly|Look|Listen|Today|Yesterday|Morning|Evening")
+_NARR_OPENER = re.compile(
+    rf"^(?:(?!(?:{_NARR_NOT_NAMES})\b)[A-Z][a-z]+(?:\s[A-Z][a-z]+)?(?:'s\s+[a-z]+)?|[Hh]e|[Ss]he|[Tt]hey|"
+    rf"[Tt]here\s+(?:she|he|they)\s+was)\s+"
+    rf"(?:(?:just|already|finally|even|never|still|then|really|actually|always|suddenly|only)\s+)?"
+    rf"(?:{_PAST_IRREGULAR}|[a-z]+ed)\b")
+_SPEAKER_SELF = re.compile(r"\b(?:i|i'm|i've|i'd|i'll|me|my|mine|myself|we|we're|we've|we'll|us|our|ours)\b")
+
+
+def narrates(line: str, item: dict) -> bool:
+    """Whether the line retells events from the outside (see above): the opener, after any greeting word and the
+    listener's name as a vocative, is a person other than the listener doing something in the past tense, and the
+    line has no word for the speaker (I, me, my, we, us, our). Measures only."""
+    text = line.replace("\u2019", "'").strip()
+    listener = (item.get("listener") or "").strip()
+    first = listener.split()[0] if listener else ""
+    text = _NARR_LEAD.sub("", text)
+    if first:
+        text = re.sub(rf"^{re.escape(first)}(?:\s+[A-Z][a-z]+)?[,!]\s+", "", text)
+        if re.match(rf"^{re.escape(first)}\b", text):
+            return False
+    return bool(_NARR_OPENER.match(text)) and not _SPEAKER_SELF.search(text.lower())
+
+
+FEELING_GROUPS = ("apology", "stated_feeling")
+
+
+def feeling_group_problems(line: str, groups) -> list:
+    """The feeling-word groups (feeling_word_groups) the line uses, among those given: the filter drops a line for
+    each group its settings list in plain.filter_feeling_groups, and the build refuses such a row."""
+    unknown = set(groups) - set(FEELING_GROUPS)
+    if unknown:
+        raise ValueError(f"unknown feeling-word groups: {sorted(unknown)}")
+    found = feeling_word_groups(line)
+    return [g for g in FEELING_GROUPS if g in groups and found[g]]
+
+
 def proverb_problems(line: str) -> list:
     """["proverb_or_saying"] when the line quotes a stock proverb or frames a saying (proverb_flags), else []."""
     return ["proverb_or_saying"] if proverb_flags(line)["proverb_or_saying"] else []

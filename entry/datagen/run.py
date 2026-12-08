@@ -384,6 +384,7 @@ def _main(argv, make_clients) -> int:
             problems += build.avoid_problems(rows, [train, held], values)
             problems += build.punctuation_rows(rows)
             problems += build.proverb_rows(rows)
+            problems += build.feeling_group_rows(rows, fsettings["plain"].get("filter_feeling_groups"))
             problems += build.addressee_rows(rows)
             problems += build.stated_feeling_rows(rows, fsettings["feeling_nouns"])
             report = {"rechecked": rechecked, "keep_rates": rates, "dropped_as_duplicates": dupes, "overlap": ov,

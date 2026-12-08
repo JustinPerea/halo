@@ -208,6 +208,14 @@ def proverb_rows(rows: list) -> list:
     return [f"{len(bad)} rows quote a proverb or frame a saying (first {bad[:3]})"] if bad else []
 
 
+def feeling_group_rows(rows: list, groups) -> list:
+    """Problems for rows whose spoken line uses a feeling-word group the filter settings drop
+    (plain.filter_feeling_groups; datagen/speech.py feeling_group_problems)."""
+    from .speech import feeling_group_problems
+    bad = [r["item_id"] for r in rows if feeling_group_problems(r["messages"][-1]["content"], groups or [])]
+    return [f"{len(bad)} rows use a dropped feeling-word group {sorted(groups)} (first {bad[:3]})"] if bad else []
+
+
 def stated_feeling_rows(rows: list, nouns: dict) -> list:
     """Problems for rows whose spoken line names a feeling its note states, in any form (datagen/speech.py
     stated_feeling_words), whatever the filter settings say."""

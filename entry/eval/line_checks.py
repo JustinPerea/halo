@@ -8,7 +8,7 @@ listener by name (addresses_other), a word for a feeling the note states in any 
 the filter's word lists), a line opening with the listener's full name (eval/line_names.py), and two or more
 sentences; the median word count; a line cut at the token limit (finish_reason length); and a line that quotes
 a proverb from datagen/proverbs.json, frames a saying, or opens with either (proverb_flags);
-and a line that apologises or says how the speaker feels (feeling_word_groups, two groups measured apart). --sample-from prints
+and a line that apologises or says how the speaker feels (feeling_word_groups, two groups measured apart); and a line that retells events from the outside (narrates). --sample-from prints
 n random lines of that run with the note word, feeling and listener.
 """
 from __future__ import annotations
@@ -24,13 +24,13 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from datagen.common import FILTER_PATH, read_json, read_jsonl  # noqa: E402
-from datagen.speech import (addresses_other, feeling_word_groups, proverb_flags, punctuation_problems, speech_marks,  # noqa: E402
+from datagen.speech import (addresses_other, feeling_word_groups, narrates, proverb_flags, punctuation_problems, speech_marks,  # noqa: E402
                             stated_feeling_words)
 from eval.line_names import opens_with_full_name  # noqa: E402
 
 CHECKS = ("dash", "semicolon", "ellipsis", "addresses_someone_else", "names_a_stated_feeling",
           "opens_with_full_name", "two_or_more_sentences", "cut_at_token_limit", "stock_proverb",
-          "proverb_or_saying", "opens_with_proverb_or_saying", "apology", "stated_feeling")
+          "proverb_or_saying", "opens_with_proverb_or_saying", "apology", "stated_feeling", "narrates")
 def line_flags(row: dict, item: dict, nouns: dict) -> dict:
     line = row.get("line") or ""
     punct = punctuation_problems(line)
@@ -40,7 +40,7 @@ def line_flags(row: dict, item: dict, nouns: dict) -> dict:
             "opens_with_full_name": bool(item.get("listener")) and opens_with_full_name(line, item["listener"]),
             "two_or_more_sentences": speech_marks(line, item)["sentences"] >= 2,
             "cut_at_token_limit": row.get("finish_reason") == "length", **proverb_flags(line),
-            **feeling_word_groups(line)}
+            **feeling_word_groups(line), "narrates": narrates(line, item)}
 
 
 def rates(run_dir: str, nouns: dict) -> dict:
