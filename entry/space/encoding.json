@@ -51,6 +51,13 @@
      "shows": "A short camera move that ends on the reading view. Any key, press, scroll or touch skips it."}
   ],
   "reading_intent": {"dwell_ms": 250, "release_reach": 1.5},
+  "low_power": {
+    "fps_floor": 10, "window_seconds": 3, "windows": 2,
+    "line_off": "This screen draws slowly, so the trails, glows and light are off. Every point and its text is still here.",
+    "line_on": "Trails, glows and light are on. They can slow this screen down.",
+    "turn_on": "Turn on trails and light",
+    "turn_off": "Turn off trails and light"
+  },
   "legend": {
     "position": "Each point sits where its line falls by what it says; points close together say similar things.",
     "hue": "Hue is the feeling the line was written for. The grey is a line with no feeling.",

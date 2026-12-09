@@ -13,6 +13,7 @@ import { buildGlows, buildWaveLight } from './glows.js';
 import { buildDepth } from './depth.js';
 import { peakRegion, stepMovement, waveLight } from './wave.js';
 import { createOpening, openingKeys, openingStepAt } from './opening.js';
+import { isSoftwareRenderer, newFrameWatch } from './lowpower.js';
 
 const params = new URLSearchParams(location.search);
 const FILM_STEP = 1 / 30; // seconds
@@ -134,6 +135,17 @@ function instanced(registry, spec, array, itemSize, dynamic) {
 /* The one node that turns a point's three stored floats into its drawn position; the check kernel evaluates this same function. */
 const dataPosition = (x, y, z) => vec3(x, y, z);
 
+/* Whether the adapter or the GL renderer is a software one: it draws on the processor, so the decoration would stall the page. */
+async function drawsInSoftware(renderer) {
+  if (renderer.backend.isWebGPUBackend) {
+    const info = renderer.backend.device?.adapterInfo ?? (await navigator.gpu.requestAdapter())?.info;
+    return Boolean(info) && (info.isFallbackAdapter === true || [info.vendor, info.architecture, info.device, info.description].some(isSoftwareRenderer));
+  }
+  const gl = renderer.backend.gl;
+  const debug = gl.getExtension('WEBGL_debug_renderer_info');
+  return Boolean(debug) && isSoftwareRenderer(gl.getParameter(debug.UNMASKED_RENDERER_WEBGL));
+}
+
 function pageSeed(query, checking) {
   if (query.has('seed')) return Number(query.get('seed')) >>> 0;
   if (query.get('film') === '1') throw new Error('film mode needs ?seed=');
@@ -183,7 +195,12 @@ function buildPost(renderer, scene, camera, fieldHex) {
   const pipeline = new THREE.RenderPipeline(renderer);
   pipeline.outputColorTransform = false;
   pipeline.outputNode = renderOutput(vec4(composite, 1), THREE.NoToneMapping, THREE.SRGBColorSpace);
-  return { pipeline, bloomNode, dataGain };
+  /* The plain view: the data pass over the field colour, with no decoration pass and no bloom, so nothing of them runs. */
+  const plain = new THREE.RenderPipeline(renderer);
+  plain.outputColorTransform = false;
+  const plainData = pass(scene, camera).setLayers(dataLayers).getTextureNode('output');
+  plain.outputNode = renderOutput(vec4(plainData.rgb.add(vec3(field.r, field.g, field.b).mul(float(1).sub(plainData.a))), 1), THREE.NoToneMapping, THREE.SRGBColorSpace);
+  return { pipeline, plain, bloomNode, dataGain };
 }
 
 /* Check-only: a kernel that evaluates dataPosition over the stored floats and the camera's projection and view, and reads the clip positions back. */
@@ -295,8 +312,12 @@ async function main() {
   const checking = params.get('check') === '1';
   const filming = params.get('film') === '1';
   if (filming) document.body.classList.add('film');
+  const renderer = new THREE.WebGPURenderer({ canvas, antialias: true, forceWebGL: params.get('renderer') === 'webgl' });
+  await renderer.init();
+  renderer.setClearColor(0x000000, 0);
+  const lowStart = !filming && (await drawsInSoftware(renderer));
   const reducedQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
-  const openingOn = !reducedQuery.matches && (!checking || filming || params.get('opening') === '1');
+  const openingOn = !reducedQuery.matches && !lowStart && (!checking || filming || params.get('opening') === '1');
   const startStep = openingOn ? 0 : SHOWN_STEP;
   const state = { ready: false, backend: null, count: data.schema.N, selected: -1, kept: false, step: startStep, target: startStep };
   let paused = reducedQuery.matches;
@@ -314,9 +335,6 @@ async function main() {
   renderJudgeNote(document.getElementById('judge-note'), data.numbers);
   renderAbout(document.getElementById('about'), data.numbers);
 
-  const renderer = new THREE.WebGPURenderer({ canvas, antialias: true, forceWebGL: params.get('renderer') === 'webgl' });
-  await renderer.init();
-  renderer.setClearColor(0x000000, 0);
   state.backend = renderer.backend.isWebGPUBackend ? 'webgpu' : 'webgl2';
   if (checking) backendEl.textContent = state.backend;
 
@@ -369,7 +387,12 @@ async function main() {
   const post = buildPost(renderer, scene, camera, parseInt(data.palette.field.slice(1), 16));
   const decorationOff = checking && params.get('decoration') === 'off';
   let bloomBase = decorationOff ? 0 : BLOOM_LOOK.strength;
-  if (decorationOff) for (const layer of decoration) layer.visible = false;
+  if (decorationOff || lowStart) for (const layer of decoration) layer.visible = false;
+  const lowPower = { active: lowStart, reason: lowStart ? 'software' : null, chosen: false };
+  const work = { tracerSteps: 0, trailDraws: 0 };
+  let decorationOn = !lowStart;
+  const lowPowerCopy = data.encoding.low_power;
+  const lowPowerEls = { root: document.getElementById('low-power'), line: document.getElementById('low-power-line'), toggle: document.getElementById('decoration-toggle') };
   const waveGain = encodingRule('waveLightPosition').wave_gain;
   const lift = { x: 0, v: 0 };
   const intent = newIntent(data.encoding.reading_intent);
@@ -540,6 +563,9 @@ async function main() {
     state.trailCheck = () => tracers.trailCheck(renderer, seededRandom(71));
     state.decorationLevel = () => Object.fromEntries(Object.entries(levels).map(([key, spring]) => [key, spring.x]));
     state.waveLift = () => lift.x;
+    state.lowPower = () => ({
+      active: lowPower.active, reason: lowPower.reason, decoration: decorationOn, work: { ...work }, lineVisible: !lowPowerEls.root.hidden, line: lowPowerEls.line.textContent,
+    });
     state.openingActive = () => Boolean(opening && opening.active);
     state.readingPose = () => ({ view: readingView });
     state.cameraMatrices = () => {
@@ -567,6 +593,33 @@ async function main() {
   function setTarget(i) {
     state.target = Math.max(0, Math.min(lastStep, Math.round(i)));
   }
+
+  /* The plain view stops the work as well as hiding it: no tracer step, no trail draw, no decoration pass and no bloom. */
+  function setDecoration(on) {
+    decorationOn = on;
+    for (const layer of decoration) layer.visible = on && !decorationOff;
+    if (on) Object.assign(intro, { x: 0, v: 0 });
+    lowPowerEls.root.hidden = !lowPower.active;
+    lowPowerEls.line.textContent = on ? lowPowerCopy.line_on : lowPowerCopy.line_off;
+    lowPowerEls.toggle.textContent = on ? lowPowerCopy.turn_off : lowPowerCopy.turn_on;
+    lowPowerEls.toggle.setAttribute('aria-pressed', String(on));
+  }
+
+  function enterLowPower(reason) {
+    lowPower.active = true;
+    lowPower.reason = reason;
+    if (opening && opening.active) {
+      opening = null;
+      placeCamera(camera, frame.reading);
+      setTarget(lastStep);
+    }
+    setDecoration(false);
+  }
+  lowPowerEls.toggle.addEventListener('click', () => {
+    lowPower.chosen = true;
+    setDecoration(!decorationOn);
+  });
+  if (lowStart) setDecoration(false);
 
   /* Any press, scroll, key or touch ends the opening: the camera and the playhead settle on the reading view and the last step. A resting pointer does not. */
   function endOpening() {
@@ -682,7 +735,10 @@ async function main() {
     const reduced = reducedQuery.matches;
     if (opening && opening.active) runOpening(dt);
     if (!paused) {
-      tracers.step(renderer, dt);
+      if (decorationOn) {
+        tracers.step(renderer, dt);
+        work.tracerSteps += 1;
+      }
       if (playing && settled(head, state.target)) {
         hold += dt;
         if (hold >= PLAY_HOLD_SECONDS) {
@@ -693,7 +749,10 @@ async function main() {
         }
       }
     }
-    tracers.drawTrails(renderer);
+    if (decorationOn) {
+      tracers.drawTrails(renderer);
+      work.trailDraws += 1;
+    }
     const before = head.x;
     if (reduced) jumpPlayhead(head, state.target);
     else if (!settled(head, state.target)) advancePlayhead(head, state.target, dt, lastStep);
@@ -816,11 +875,16 @@ async function main() {
     return;
   }
   let last = performance.now();
+  const watch = newFrameWatch(lowPowerCopy);
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') watch.reset();
+  });
   renderer.setAnimationLoop((now) => {
     const dt = Math.min(0.1, (now - last) / 1000);
     last = now;
+    if (state.ready && decorationOn && !lowPower.chosen && watch.frame(now, document.visibilityState === 'visible')) enterLowPower('slow');
     update(dt);
-    post.pipeline.render();
+    (decorationOn ? post.pipeline : post.plain).render();
     if (checking) state.frames += 1;
   });
   await presented();

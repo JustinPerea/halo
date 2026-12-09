@@ -13,6 +13,10 @@
   <canvas id="field" tabindex="0" role="group" aria-label="Field of points, one per line of text. Arrow keys move to the nearest point in that direction, Enter keeps the point, Escape clears it, the bracket keys step the training step, Space pauses or resumes the drift."></canvas>
   <div id="ring"></div>
   <section id="controls" aria-label="Training step">
+    <div id="low-power" class="row" hidden>
+      <p id="low-power-line"></p>
+      <button id="decoration-toggle" type="button" aria-pressed="false"></button>
+    </div>
     <div class="row">
       <button id="play" type="button">Play steps</button>
       <button id="pause" type="button" aria-pressed="false">Pause</button>

@@ -896,6 +896,47 @@ export async function measureFrames(page, seconds = 3, warm = 1500) {
   return Math.round(((b.frames - a.frames) * 1000) / (b.t - a.t) * 10) / 10;
 }
 
+const lowPowerOf = (page) => page.evaluate(() => window.__space.lowPower());
+
+/* A hardware cell: the fallback did not fire, the decoration is on and its work is running, and the notice is not shown. */
+export async function checkNoLowPower(page, name, mode) {
+  const s = await lowPowerOf(page);
+  const ok = !s.active && s.decoration && s.work.tracerSteps > 0 && s.work.trailDraws > 0 && !s.lineVisible;
+  console.log(`${ok ? 'NOLOWPOWER_OK' : 'NOLOWPOWER_FAIL'} ${name} ${mode} ${JSON.stringify(s)}`);
+  return { pass: ok, state: s };
+}
+
+/*
+ * The software cell: the page starts in the plain view with its line and control, no decoration work runs while it is off,
+ * a hovered point shows its text there, and the control turns the decoration on.
+ */
+export async function checkLowPower(page, args, schema, expectedText) {
+  const setOf = readU8(args.export, 'attr_set.u8');
+  const start = await lowPowerOf(page);
+  const control = await page.evaluate(() => {
+    const button = document.getElementById('decoration-toggle');
+    return { visible: Boolean(button) && !button.closest('[hidden]') && button.textContent.length > 0, pressed: button.getAttribute('aria-pressed') };
+  });
+  const fps = await measureFrames(page, 3, 1500);
+  const after = await lowPowerOf(page);
+  const idle = start.work.tracerSteps === 0 && start.work.trailDraws === 0 && after.work.tracerSteps === 0 && after.work.trailDraws === 0;
+  let picked = null;
+  const samples = await sampleOnScreen(page, poolOf(schema, setOf, null, 1, null), seededRandom(20261211));
+  for (const { index, at } of samples) {
+    const got = await hoverAt(page, at);
+    if (got.selected === index && got.shown === expectedText(index)) {
+      picked = { index, text: got.shown.slice(0, 40) };
+      break;
+    }
+  }
+  await page.click('#decoration-toggle');
+  const on = await lowPowerOf(page);
+  const turnedOn = on.decoration === true && (await page.evaluate(() => document.getElementById('decoration-toggle').getAttribute('aria-pressed'))) === 'true';
+  const pass = start.active && !start.decoration && start.lineVisible && start.line.length > 0 && control.visible && control.pressed === 'false' && idle && picked !== null && turnedOn;
+  console.log(`${pass ? 'LOWPOWER_CELL_OK' : 'LOWPOWER_CELL_FAIL'} reason=${start.reason} fps=${fps} idle=${idle} picked=${picked && picked.index} turnedOn=${turnedOn}`);
+  return { pass, reason: start.reason, fps, idle, pick: picked !== null, picked, line: start.lineVisible, control: control.visible, turnedOn };
+}
+
 async function runOne({ pw, name, spec, mode, base, args, schema, seeds, expectedText, inline }) {
   const launcher = pw[spec.launcher];
   const browser = await launcher.launch(launchOptions(spec));

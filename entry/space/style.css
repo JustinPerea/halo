@@ -67,6 +67,9 @@ body {
 
 #controls { flex: 0 0 auto; padding: 12px 24px 16px; background: var(--panel); border-top: 1px solid var(--rule); }
 #controls .row { display: flex; align-items: center; gap: 12px; margin-bottom: 8px; font-size: 14px; }
+#low-power[hidden] { display: none; }
+#low-power p { margin: 0; color: var(--text-2); }
+#low-power button { flex: 0 0 auto; margin-left: auto; }
 #controls label { margin-left: auto; color: var(--text-2); }
 #controls output { color: var(--text); font-weight: 600; }
 #controls button {

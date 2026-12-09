@@ -2,7 +2,8 @@
 //   node run.mjs --builds default,notrain --engines all[,chromium-default] --modes auto,webgl \
 //     --stage-root DIR --export-root DIR --out FILE --shots DIR [--inline-engines chrome,firefox]
 // Per cell: ready, backend, motion, pause, channels, copy, keys, hover (filtered), tap, pickNearest (unfiltered),
-// frame rate, reduced motion, ring on every set (decoration off and on), drawnAtPick, bloom, advectExact, drawnExact, dataColour (off, on and dim), trailExact, opening, dim, and for inline cells no request outside the page.
+// frame rate, noLowPower (the fallback did not fire), reduced motion, ring on every set (decoration off and on), drawnAtPick, bloom, advectExact, drawnExact, dataColour (off, on and dim), trailExact, opening, dim, and for inline cells no request outside the page.
+// The chromium-default cell (a software renderer) is not judged; it records lowPower: plain view at ready, the notice and its control, no decoration work, a hovered point read, the control turning decoration on.
 // Prints CHECKS_OK <cells> only if every judged cell passes with at least 30 frames per second.
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
@@ -11,7 +12,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
   allowedPath, checkAdvectExact, checkBloom, checkChannels, checkCopy, checkDataColour, checkDim, checkDrawnAtPick, checkDrawnExact, checkHover, checkKeys, checkMotion, checkOpening, checkPause, checkPickNearest,
-  checkReduced, checkRing, checkTap, checkTrailExact, expectedTextReader, freePort, launchOptions, measureFrames, readBackend, setShotDir,
+  checkLowPower, checkNoLowPower, checkReduced, checkRing, checkTap, checkTrailExact, expectedTextReader, freePort, launchOptions, measureFrames, readBackend, setShotDir,
   waitForServer, waitReady,
 } from './probe.mjs';
 
@@ -78,6 +79,8 @@ async function runCell({ pw, engineName, spec, mode, build, base, args, schema, 
       cell.fps = await measureFrames(page);
       await page.screenshot({ path: path.join(args.shots, `${tag}.png`), timeout: SOFTWARE_SHOT_MS });
       console.log(`CELL ${tag} version=${cell.version} backend=${cell.backend} fps=${cell.fps} load=${cell.load.toFixed(2)} (not judged)`);
+      const lowPower = await checkLowPower(page, checkArgs, schema, expectedText);
+      record(cell, 'lowPower', lowPower.pass, lowPower);
       return cell;
     }
     const channels = JSON.parse(fs.readFileSync(path.join(here, '..', 'encoding.json'), 'utf8'));
@@ -97,6 +100,8 @@ async function runCell({ pw, engineName, spec, mode, build, base, args, schema, 
     cell.fps = await measureFrames(page);
     record(cell, 'fps', cell.fps >= MIN_FPS, { fps: cell.fps, load: cell.load });
     await page.screenshot({ path: path.join(args.shots, `${tag}.png`) });
+    const noLowPower = await checkNoLowPower(page, engineName, mode);
+    record(cell, 'noLowPower', noLowPower.pass, { state: noLowPower.state });
     record(cell, 'reduced', await checkReduced(browser, base, query, engineName, mode));
     const openingResult = await checkOpening(browser, base, query, engineName, mode);
     record(cell, 'opening', openingResult.pass, openingResult);

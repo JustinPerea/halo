@@ -14,6 +14,7 @@ import {
 import { newIntent, newLevels, offsetsOf, readingIntent, stepLevels } from '../reading.js';
 import { peakRegion, stepMovement, waveLight } from '../wave.js';
 import { ARROWS, neighbour, pick, projectPoint } from '../pick.js';
+import { isSoftwareRenderer, newFrameWatch } from '../lowpower.js';
 import { clipDiff, decodePng } from './probe.mjs';
 
 const stage = process.env.HALO_SPACE_STAGE || path.join(os.homedir(), '.cache/halo-vis/viz/space-build/default');
@@ -476,4 +477,36 @@ test('on the film clock (1/30 s steps, 435 frames) the pose and wave-light seque
   assert.deepEqual(first.waves, second.waves);
   assert.ok(!first.active, 'the opening has landed before the last frame');
   assert.equal(JSON.stringify(first.last), JSON.stringify(reading));
+});
+
+const WATCH = { fps_floor: 10, window_seconds: 3, windows: 2 };
+const feed = (watch, hz, seconds, from = 0, visible = true) => {
+  let fired = false;
+  for (let t = from; t <= from + seconds * 1000; t += 1000 / hz) fired = watch.frame(t, visible) || fired;
+  return fired;
+};
+
+test('isSoftwareRenderer names the software renderers and not a GPU', () => {
+  for (const name of ['ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero)), SwiftShader driver)', 'llvmpipe (LLVM 15)', 'softpipe', 'Apple Software Renderer', 'Microsoft Basic Render Driver']) assert.equal(isSoftwareRenderer(name), true, name);
+  for (const name of ['ANGLE (Apple, ANGLE Metal Renderer: Apple M2 Max, Unspecified Version)', 'NVIDIA GeForce RTX 4090', '', undefined]) assert.equal(isSoftwareRenderer(name), false, String(name));
+});
+
+test('newFrameWatch fires on a sustained slow rate, and not on a fast one, a brief stall or the 30 fps the matrix has read', () => {
+  assert.equal(feed(newFrameWatch(WATCH), 5, 8), true);
+  assert.equal(feed(newFrameWatch(WATCH), 60, 20), false);
+  assert.equal(feed(newFrameWatch(WATCH), 30, 20), false);
+  const stalled = newFrameWatch(WATCH);
+  assert.equal(feed(stalled, 2, 3.2), false, 'one slow window is not sustained');
+  assert.equal(feed(stalled, 60, 10, 3200), false);
+  assert.equal(feed(stalled, 2, 3.2, 14000), false, 'a fast window in between clears the count');
+});
+
+test('newFrameWatch ignores hidden frames and restarts its window when the page is visible again', () => {
+  const watch = newFrameWatch(WATCH);
+  assert.equal(feed(watch, 1, 30, 0, false), false);
+  assert.equal(feed(watch, 4, 3.2, 40000), false);
+  watch.reset();
+  assert.equal(watch.frame(100000, true), false, 'the first frame after a reset only starts a window');
+  assert.equal(feed(watch, 5, 5, 100100), false, 'a restarted window needs its own two slow windows');
+  assert.equal(feed(watch, 5, 4, 105200), true);
 });
