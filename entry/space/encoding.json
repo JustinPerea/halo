@@ -58,6 +58,6 @@
     "shape": "Shape and brightness show the set: a small dim disc is a training row, a ring is a base model line, a bright disc is a tuned model line, a diamond is a checkpoint line.",
     "step": "The step control shows one training checkpoint at a time. The steps either side stay faint and cannot be picked.",
     "drift": "The drift follows where the tuned model's lines moved, on average, from the base model's lines for the same items; speed is the size of that move. A base line and its tuned line are different texts, so this is an average over a region, not a path any one line took.",
-    "decoration": "Light, trails and colour clouds are decoration: they show where the field flows and where each feeling's lines sit. They dim while you read a line, and the points themselves never change."
+    "decoration": "Trails, glows, the step wave, the light halo and the opening camera are decoration: they show where the field flows and where each feeling's lines sit, and they dim while you read a line. The points themselves never change."
   }
 }
