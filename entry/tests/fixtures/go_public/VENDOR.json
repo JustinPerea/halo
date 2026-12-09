@@ -1,0 +1,10 @@
+{
+ "package": "three",
+ "version": "0.0.0",
+ "files": {
+  "package/build/three.core.js": {
+   "bytes": 22,
+   "sha256": "c5d2efc67c6a193c0fb1dde8666b96a32acb9c035fd5e04a63054f1a4cb7516c"
+  }
+ }
+}
