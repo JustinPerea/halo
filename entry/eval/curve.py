@@ -172,6 +172,7 @@ def run_lines(args) -> int:
 
 def run_judge(args) -> int:
     settings = run_eval.read_json(args.settings)
+    one = one_sample_settings(settings)
     prompt = judge.load_prompt()
     run_eval.check_settings(settings, prompt, "base")
     rule = run_eval.read_json(args.rule)
@@ -189,7 +190,7 @@ def run_judge(args) -> int:
         for name, (items, pairs) in folders.items():
             if name == "dev" and label == BASE:
                 continue
-            gen = settings["generation"] if name == "dev" else one_sample_settings(settings)["generation"]
+            gen = (settings if name == "dev" else one)["generation"]
             lines_path = os.path.join(args.out, label, name, "lines.jsonl")
             if not lines_complete(lines_path, items, gen):
                 raise SystemExit(f"curve: {lines_path} does not hold every line; run the lines step first")
@@ -199,7 +200,7 @@ def run_judge(args) -> int:
             questions = run_eval.judge_questions(items, run_eval.read_jsonl(lines_path))
             c, _ = run_eval.transformers_judge_step(None, settings, prompt, questions, grid_path, backend)
             record = score_record(label, {**spec, "model": args.model, "revision": args.revision}, items, pairs,
-                                  run_eval.read_jsonl(grid_path), settings)
+                                  run_eval.read_jsonl(grid_path), settings if name == "dev" else one)
             run_eval.write_json(os.path.join(folder, "score.json"), record)
             log(f"{label} {name}: judged {c['asked']} lines, {c['already']} already there")
         replies = run_eval.read_jsonl(os.path.join(args.out, label, "ifeval", "replies.jsonl"))

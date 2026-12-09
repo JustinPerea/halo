@@ -37,13 +37,13 @@ def _shares(sizes: dict, total: int) -> dict:
 def build_evalsub(pairs: dict, items: list, seed: int = SEED, per_namespace: int = PER_NAMESPACE) -> dict:
     """{"pairs": sorted pair ids, "items": sorted ids of both items of each pair}."""
     chosen = []
+    rng = random.Random(seed)
     for ns in run_eval.NAMESPACES:
         strata = {}
         for pid in sorted(p for p, v in pairs.items() if v["namespace"] == ns):
             strata.setdefault((pairs[pid]["feeling"], pairs[pid]["high_word"]), []).append(pid)
         if sum(map(len, strata.values())) < per_namespace:
             raise ValueError(f"namespace {ns} has fewer than {per_namespace} pairs")
-        rng = random.Random(f"{seed}|{ns}")
         want = _shares({k: len(v) for k, v in strata.items()}, per_namespace)
         for key in sorted(strata):
             chosen += rng.sample(strata[key], want[key])
