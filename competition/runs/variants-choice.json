@@ -1,0 +1,128 @@
+{
+ "rule": "notes/training/variants-rule.json",
+ "rule_commit": "e431670119b197d4d9208ebbcd67c26470fb8008",
+ "incumbent": {
+  "dev": {
+   "score": 0.745,
+   "per_sample": [
+    0.6983,
+    0.795,
+    0.7417
+   ],
+   "range": 0.0967
+  },
+  "dev_rejudged": {
+   "score": 0.745,
+   "per_sample": [
+    0.6983,
+    0.795,
+    0.7417
+   ],
+   "range": 0.0967
+  },
+  "general": {
+   "G": 0.0169,
+   "clear_drops": [],
+   "per_task_mean_delta": {
+    "ifeval": -0.0389,
+    "gsm8k": 0.013,
+    "mmlu_pro": -0.025,
+    "bfcl": -0.0167
+   }
+  }
+ },
+ "variants": {
+  "v1-rank16": {
+   "dev": {
+    "score": 0.7022,
+    "per_sample": [
+     0.6983,
+     0.7233,
+     0.685
+    ],
+    "range": 0.0383
+   },
+   "general": {
+    "G": -0.01,
+    "clear_drops": [],
+    "per_task_mean_delta": {
+     "ifeval": 0.0084,
+     "gsm8k": 0.0495,
+     "mmlu_pro": -0.0095,
+     "bfcl": -0.0083
+    }
+   }
+  },
+  "v2-lr5e5": {
+   "dev": {
+    "score": 0.7272,
+    "per_sample": [
+     0.7383,
+     0.7283,
+     0.715
+    ],
+    "range": 0.0233
+   },
+   "general": {
+    "G": -0.0021,
+    "clear_drops": [],
+    "per_task_mean_delta": {
+     "ifeval": 0.0083,
+     "gsm8k": 0.0364,
+     "mmlu_pro": -0.0226,
+     "bfcl": -0.0139
+    }
+   }
+  },
+  "v3-human10": {
+   "dev": {
+    "score": 0.7239,
+    "per_sample": [
+     0.725,
+     0.765,
+     0.6817
+    ],
+    "range": 0.0833
+   },
+   "general": {
+    "G": 0.0392,
+    "clear_drops": [
+     "seed0 ifeval",
+     "seed1 ifeval",
+     "seed2 ifeval"
+    ],
+    "per_task_mean_delta": {
+     "ifeval": -0.1083,
+     "gsm8k": 0.0026,
+     "mmlu_pro": -0.0345,
+     "bfcl": -0.0167
+    }
+   }
+  }
+ },
+ "kept": [
+  "v1-rank16",
+  "v2-lr5e5"
+ ],
+ "why": {
+  "v1-rank16": {
+   "spread": 0.0967,
+   "dev_holds": true,
+   "drops_less": true
+  },
+  "v2-lr5e5": {
+   "spread": 0.0967,
+   "dev_holds": true,
+   "drops_less": true
+  },
+  "v3-human10": {
+   "spread": 0.0967,
+   "dev_holds": true,
+   "drops_less": false
+  }
+ },
+ "chosen": "v1-rank16",
+ "marks": [
+  "judge not validated"
+ ]
+}

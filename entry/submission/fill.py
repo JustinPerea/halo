@@ -174,7 +174,8 @@ def builds_on_from_third_party(tp: dict) -> list:
 
 
 def manifest_values(settings: dict, args, template_values: dict) -> dict:
-    unknown = sorted(set(settings) - set(SETTABLE) - {"about", "recipe", "branch", "what_changed", "judge_check"})
+    extra = {"about", "recipe", "branch", "what_changed", "judge_check", "images"}
+    unknown = sorted(set(settings) - set(SETTABLE) - extra)
     if unknown:
         raise FillError(f"settings.json: unknown keys {unknown}")
     v = {}
@@ -258,11 +259,14 @@ def description(md: str, m: dict, settings: dict, launch: list | None = None) ->
             after.append(f"about {fmt(run['minutes'])} minutes")
         tail = ("\n\n" + ", ".join(after) + ".") if after else ""
         body = f"```bash\n{run['command']}\n```{tail}"
+        if image_line(settings, "run"):
+            body += "\n\n" + image_line(settings, "run")
         ev = (m.get("finetune") or {}).get("eval_command")
         if ev and launch:
             body += ("\n\nThe eval, `finetune.eval_command` (the pinned install first):\n\n"
                      f"```bash\n{ev}\n```\n\n"
-                     f"{EVAL_SERVER_NOTE}\n\n```bash\n" + "\n".join(launch) + "\n```")
+                     + (image_line(settings, "eval") + "\n\n" if image_line(settings, "eval") else "")
+                     + f"{EVAL_SERVER_NOTE}\n\n```bash\n" + "\n".join(launch) + "\n```")
         md = _replace_section(md, "How to reproduce", body)
     if settings.get("builds_on") is not None:
         md = _replace_section(md, "What it builds on",
@@ -270,6 +274,21 @@ def description(md: str, m: dict, settings: dict, launch: list | None = None) ->
     if m["limitations"]:
         md = _replace_section(md, "Limits", m["limitations"])
     return md
+
+
+def image_line(settings: dict, which: str) -> str:
+    """The image a command runs in, from settings.json "images" (with the Halo release), or "" when unset.
+    Upstream names the image only for run.command (the release base_commit is on), so the eval's image is ours."""
+    images = settings.get("images") or {}
+    image, release = images.get(which), images.get("release")
+    if not image:
+        return ""
+    if which == "run":
+        return (f"Run it in `{image}` with `whitehalo=={release}`: base_commit is on Halo {release}, so this is the "
+                "image the rerun uses, and the adapter was trained in it.")
+    return (f"Run the eval in `{image}`, Halo {release}'s vLLM image, where our runs scored it (upstream names an "
+            "image only for run.command). "
+            + (images.get("eval_note") or ""))
 
 
 def launch_lines(run_dirs: list, adapter: str | None = None) -> list:

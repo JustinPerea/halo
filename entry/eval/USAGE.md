@@ -5,7 +5,7 @@ Paths here are relative to the entry folder (`entry/` in the competition fork), 
 
 ```bash
 # once per machine, in Halo's vLLM image: the general check's parquet reader (eval/requirements.txt)
-python -m pip install -r eval/requirements.txt
+python3 -m pip install -r eval/requirements.txt
 # the base model
 python eval/run_eval.py --bank BANK.json --role base \
     --model Qwen/Qwen3-4B-Instruct-2507 --seed 0 --out runs/base-s0

@@ -280,6 +280,30 @@ class FillTests(Case):
         self.assertEqual(rc, 1)
         self.assertEqual((open(self.manifest).read(), open(self.md).read()), before)
 
+    def test_images_are_named_in_how_to_reproduce(self):
+        images = {"release": "1.3.0", "run": "example/halo:train-1.3.0", "eval": "example/halo:vllm-1.3.0",
+                  "eval_note": "It installs one pinned package."}
+        self.assertEqual(fill.main(self.fill_argv({"run_command": "python scripts/training/sft.py c.yaml",
+                                                   "eval_command": PIN + "python3 entry/eval/run_eval.py --out ../e",
+                                                   "images": images})), 0)
+        md = open(self.md).read()
+        self.assertIn("Run it in `example/halo:train-1.3.0` with `whitehalo==1.3.0`", md)
+        self.assertIn("Run the eval in `example/halo:vllm-1.3.0`, Halo 1.3.0's vLLM image", md)
+        self.assertIn("It installs one pinned package.", md)
+        self.assertLess(md.index("Run the eval in"), md.index(fill.EVAL_SERVER_NOTE))
+
+    def test_shipped_commands_follow_the_rerun_rules(self):
+        """The 1.3.0 vLLM image has python3 but no python (checked 9 December), and a rerun command writes its
+        outputs outside the checkout (AGENTS.md)."""
+        shipped = json.load(open(os.path.join(ENTRY, "submission", "settings.json")))
+        ev = shipped["eval_command"]
+        self.assertTrue(ev.startswith("python3 -m pip install -r entry/eval/requirements.txt && python3 "), ev)
+        self.assertNotRegex(ev, r"(^|&&\s*)python\s")
+        self.assertRegex(ev, r"--out /tmp/\S+$")
+        for key in ("run_command", "train_command"):
+            self.assertRegex(shipped[key], r"scripts/training/sft\.py \S+ --output_dir=/tmp/\S+$", key)
+        self.assertEqual(shipped["images"]["release"], "1.3.0")
+
     def test_a_number_in_the_description_that_the_manifest_lacks(self):
         md = open(self.md).read().replace("<!-- Three to six sentences: what you changed, where in Halo, and why "
                                           "it is better. -->", "It is 17 times better.")

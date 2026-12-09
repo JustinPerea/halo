@@ -9,7 +9,7 @@
   ],
   "title": "Teaching a 4B model to speak in step with a character's feeling strength",
   "description": "A rule-labelled dataset (entry/datagen/) and a LoRA recipe (entry/train/) teach Qwen3-4B-Instruct-2507 to say one in-character line that sounds stronger when the character's feeling is stronger, without naming the feeling. A Gemma judge orders the fine-tuned model's pairs correctly far more often than the base model's; the judge is not validated (48 of 63 against the team lead's labels, pass mark 0.8).",
-  "run_command": "python entry/train/with_dataset.py entry/train/sft_feeling_lines_lora.yaml JustinGoodMachines/feeling-lines-sft::halo_train.jsonl /tmp/sft_feeling_lines.yaml && PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True python scripts/training/sft.py /tmp/sft_feeling_lines.yaml",
+  "run_command": "python entry/train/with_dataset.py entry/train/sft_feeling_lines_lora.yaml JustinGoodMachines/feeling-lines-sft::halo_train.jsonl /tmp/sft_feeling_lines.yaml && PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True python scripts/training/sft.py /tmp/sft_feeling_lines.yaml --output_dir=/tmp/feeling-lines-lora",
   "run_config": "entry/train/sft_feeling_lines_lora.yaml",
   "run_gpus": 1,
   "run_hardware": "H100",
@@ -18,10 +18,16 @@
   "unit": "share of pairs",
   "checkpoint": "JustinGoodMachines/qwen3-4b-feeling-lines-lora",
   "recipe": "entry/train/sft_feeling_lines_lora.yaml",
-  "train_command": "python entry/train/with_dataset.py entry/train/sft_feeling_lines_lora.yaml JustinGoodMachines/feeling-lines-sft::halo_train.jsonl /tmp/sft_feeling_lines.yaml && PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True python scripts/training/sft.py /tmp/sft_feeling_lines.yaml",
+  "images": {
+    "release": "1.3.0",
+    "run": "public.ecr.aws/whitecircle/halo:hopper-1.3.0",
+    "eval": "public.ecr.aws/whitecircle/halo:vllm-0.32.0-1.3.0",
+    "eval_note": "That image has `python3` but no `python` and no parquet reader, so the command calls `python3` and first installs the one pinned package in entry/eval/requirements.txt; it needs network for that and for the Hub downloads, and no token."
+  },
+  "train_command": "python entry/train/with_dataset.py entry/train/sft_feeling_lines_lora.yaml JustinGoodMachines/feeling-lines-sft::halo_train.jsonl /tmp/sft_feeling_lines.yaml && PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True python scripts/training/sft.py /tmp/sft_feeling_lines.yaml --output_dir=/tmp/feeling-lines-lora",
   "dataset": "JustinGoodMachines/feeling-lines-sft",
   "dataset_code": "entry/datagen/run.py",
-  "eval_command": "python -m pip install -r entry/eval/requirements.txt && python entry/eval/run_eval.py --bank entry/eval/heldout_bank.json --role tuned --model Qwen/Qwen3-4B-Instruct-2507 --revision cdbee75f17c01a7cc42f958dc650907174af0554 --lora JustinGoodMachines/qwen3-4b-feeling-lines-lora --seed 0 --out runs/tuned-s0",
+  "eval_command": "python3 -m pip install -r entry/eval/requirements.txt && python3 entry/eval/run_eval.py --bank entry/eval/heldout_bank.json --role tuned --model Qwen/Qwen3-4B-Instruct-2507 --revision cdbee75f17c01a7cc42f958dc650907174af0554 --lora JustinGoodMachines/qwen3-4b-feeling-lines-lora --seed 0 --out /tmp/feeling-eval/tuned-s0",
   "eval_data": "entry/eval/heldout_bank.json",
   "post": null,
   "partner_used": "Modal: every GPU job, including Halo's SFT training of the adapter, the eval's line generation and Gemma judge, and the general check. Baseten Model APIs: wrote all training and held-out text (reflection/Beam-1.0 drafted the scene banks, zai-org/GLM-5.3 wrote the candidate lines). Nebius Token Factory: deepseek-ai/DeepSeek-V4.1-Flash-1017 read the strength of every candidate line, which decided which lines were kept. White Circle: an audit only, not an RL reward (the entry runs no RL) and not read by training; one policy with four rules checked the submitted dataset's 3,885 training rows, a sample of held-out eval lines from the base model, data4-sft-det-1 and the submitted V1 (600 each), and the dev-pair lines of the base model and two candidates, with control lines. Figures and code links: the writeup's Platforms used section.",
@@ -30,8 +36,33 @@
   "trajectories": null,
   "builds_on": "third_party",
   "writeup": null,
-  "artifacts": null,
-  "agents": null,
+  "artifacts": [
+    "competition/runs/README.md",
+    "competition/runs/eval-v1/base-seed0/score.json",
+    "competition/runs/eval-v1/base-seed1/score.json",
+    "competition/runs/eval-v1/base-seed2/score.json",
+    "competition/runs/eval-v1/summary.json",
+    "competition/runs/eval-v1/tuned-seed0/score.json",
+    "competition/runs/eval-v1/tuned-seed1/score.json",
+    "competition/runs/eval-v1/tuned-seed2/score.json",
+    "competition/runs/train-v1/v1-rank16-det2-train.log",
+    "competition/runs/train-v1/v1-rank16-train.log",
+    "competition/runs/variants-choice.json"
+  ],
+  "agents": [
+    {
+      "name": "Claude Code",
+      "model": "claude-opus-5-5"
+    },
+    {
+      "name": "Claude Code",
+      "model": "claude-sonnet-5-5"
+    },
+    {
+      "name": "Claude Code",
+      "model": "claude-fable-5-2"
+    }
+  ],
   "notes": null,
   "limitations": "The eval's judge is not validated: against the team lead's labels it scored 48 of 63 (0.762) on decided pairs, under the pass mark of 0.8, and under it for both writers (teacher lines 0.776, base model lines 0.714). The order score is this judge's reading of the lines, checked against one labeller. The base model's score sits near half mostly because the judge reads its two lines as equally strong. The general check fell slightly on IFEval, MMLU-Pro and BFCL in every eval run, inside each run's interval. The fine-tuned model still names the feeling more often than the base model, mostly in apologies, which the data keeps by choice. White Circle's audit verdicts were not fully repeatable. One base model, one training seed, English only.",
   "branch": "feeling-lines",

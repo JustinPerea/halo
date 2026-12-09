@@ -1,4 +1,4 @@
-# Installed at the start of the eval command in Halo's vLLM image (python -m pip install -r eval/requirements.txt).
+# Installed at the start of the eval command in Halo's vLLM image (python3 -m pip install -r eval/requirements.txt; the 1.3.0 image has no `python`).
 # The image has no parquet reader, and the general check's GSM8K and MMLU-Pro subsets are parquet files
 # (general_check/sets.py). 24.0.0 is the version in Halo's 1.3.0 training image.
 pyarrow==24.0.0
