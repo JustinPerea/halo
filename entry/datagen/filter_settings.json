@@ -4,6 +4,8 @@
   "none_item_keep_up_to": "slight",
   "pair_rule": "Both lines of a pair are kept only if each is within `within` words of its own copy's word for the pair's feeling and the filter reads the high copy's line at least as strong as the low copy's.",
   "keep_per_item": 1,
+  "phrase_cap": {"words": 4, "max_lines": 10},
+  "phrase_cap_change": "2026-12-08 (Halo coordinator, task_f0b62d025061): added after the fine-tuned models were seen to repeat a feeling formula ('I keep / can't stop thinking about it') in about 16% of dev lines, against 7.3% of data-4's rows and 5.5% of the teacher's candidates (notes/training/v4-phrase-cap-rule.json). A 4-word phrase of a kept line that the item's note does not contain may appear in at most max_lines kept lines; select takes each item's first passing candidate within the cap and leaves out an item with none. Without this key select is unchanged: data-4's build replayed through the new code gives its 3,885 rows byte for byte. data-5 is built with it for variant V4; if V4 is not kept, this key is removed so the settings again rebuild data-4.",
   "plain": {
     "max_words": 30,
     "one_line": true,

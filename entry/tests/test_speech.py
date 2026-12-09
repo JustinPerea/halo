@@ -336,3 +336,46 @@ class OnePromptPerFile(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PhraseCap(unittest.TestCase):
+    """filter.select with phrase_cap: a phrase the note does not contain may appear in at most max_lines kept lines."""
+
+    def item(self, iid, note="Feel\nstrong guilt aimed at no one in particular\n\nMind\nThe cart was late.", **kw):
+        return dict({"item_id": iid, "messages": [{"role": "system", "content": "s"}, {"role": "user", "content": note}]},
+                    **kw)
+
+    def dec(self, iid, cand, line, word="strong", passes=True):
+        return {"item_id": iid, "candidate": cand, "line": line, "passes": passes, "filter_word": word}
+
+    def settings(self, k):
+        return {"keep_per_item": 1, "phrase_cap": {"words": 4, "max_lines": k}}
+
+    def test_off_by_default(self):
+        items = [self.item(f"i{i}") for i in range(3)]
+        decs = [self.dec(f"i{i}", 0, "I keep thinking about it.") for i in range(3)]
+        self.assertEqual(len(flt.select(items, decs, {"keep_per_item": 1})), 3)
+
+    def test_next_candidate_then_left_out(self):
+        items = [self.item(f"i{i}") for i in range(4)]
+        decs = [self.dec(f"i{i}", 0, f"I keep thinking about it, {w}.") for i, w in enumerate(["one", "two", "three", "four"])]
+        decs.append(self.dec("i2", 1, "The cart came late and it is on me."))
+        kept = flt.select(items, decs, self.settings(2))
+        self.assertEqual([(k[0]["item_id"], k[1]) for k in kept],
+                         [("i0", "I keep thinking about it, one."), ("i1", "I keep thinking about it, two."),
+                          ("i2", "The cart came late and it is on me.")])
+
+    def test_phrases_from_the_note_are_free(self):
+        items = [self.item(f"i{i}") for i in range(3)]
+        decs = [self.dec(f"i{i}", 0, "Well, the cart was late.") for i in range(3)]
+        self.assertEqual(flt.new_phrases("Well, the cart was late.", items[0], 4), {("well", "the", "cart", "was")})
+        self.assertEqual(len(flt.select(items, decs, self.settings(1))), 1)
+        decs = [self.dec(f"i{i}", 0, "The cart was late.") for i in range(3)]
+        self.assertEqual(len(flt.select(items, decs, self.settings(1))), 3)
+
+    def test_a_pair_counts_both_lines(self):
+        lo = self.item("p-lo", pair_id="p", pair_side="low")
+        hi = self.item("p-hi", pair_id="p", pair_side="high")
+        decs = [self.dec("p-lo", 0, "I keep thinking about it.", "mild"), self.dec("p-hi", 0, "I keep thinking about it all.")]
+        self.assertEqual(flt.select([lo, hi], decs, self.settings(1)), [])
+        self.assertEqual(len(flt.select([lo, hi], decs, self.settings(2))), 2)

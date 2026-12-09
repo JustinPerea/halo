@@ -13,6 +13,7 @@ Every decision is written to the decisions file, so keep rates can be counted pe
 from __future__ import annotations
 
 import re
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 
 from .common import append_jsonl, read_jsonl, source_name
@@ -196,14 +197,46 @@ def run_filter(items: list, lines_path: str, client, settings: dict, values: dic
     return len(todo)
 
 
+PHRASE_WORD = re.compile(r"[a-z0-9']+")
+
+
+def phrase_words(text: str) -> list:
+    return PHRASE_WORD.findall(text.lower().replace("\u2019", "'"))
+
+
+def new_phrases(line: str, item: dict, n: int) -> set:
+    """The n-word phrases of LINE that the item's note (its user messages) does not contain."""
+    note = phrase_words(" ".join(m.get("content", "") for m in item.get("messages", []) if m.get("role") == "user"))
+    words = phrase_words(line)
+    return set(zip(*[words[i:] for i in range(n)])) - set(zip(*[note[i:] for i in range(n)]))
+
+
 def select(items: list, decisions: list, settings: dict) -> list:
     """The kept (item, line, decision) triples: the first passing candidates per single item, and for each pair
-    the first passing combination whose high line reads at least as strong as the low one."""
+    the first passing combination whose high line reads at least as strong as the low one.
+
+    With `phrase_cap` set ({"words": n, "max_lines": k}), a phrase of n words that the item's note does not contain
+    may appear in at most k kept lines: each item takes its first passing candidate (each pair its first passing
+    combination) that keeps every such phrase within the cap, and an item with none is left out. Items are taken
+    in the same order as without the cap (single items, then pairs)."""
     by_item = {}
     for d in decisions:
         by_item.setdefault(d["item_id"], []).append(d)
     for rows in by_item.values():
         rows.sort(key=lambda d: d["candidate"])
+    cap = settings.get("phrase_cap")
+    used = Counter()
+
+    def fits(*chosen):
+        if not cap:
+            return True
+        add = Counter(p for it, d in chosen for p in new_phrases(d["line"], it, cap["words"]))
+        return all(used[p] + c <= cap["max_lines"] for p, c in add.items())
+
+    def take(*chosen):
+        if cap:
+            used.update(p for it, d in chosen for p in new_phrases(d["line"], it, cap["words"]))
+
     kept = []
     pairs = {}
     for it in items:
@@ -211,8 +244,14 @@ def select(items: list, decisions: list, settings: dict) -> list:
         if it.get("pair_id"):
             pairs.setdefault(it["pair_id"], {})[it["pair_side"]] = (it, rows)
             continue
-        for d in [d for d in rows if d["passes"]][:settings["keep_per_item"]]:
-            kept.append((it, d["line"], d))
+        n = 0
+        for d in [d for d in rows if d["passes"]]:
+            if n == settings["keep_per_item"]:
+                break
+            if fits((it, d)):
+                take((it, d))
+                kept.append((it, d["line"], d))
+                n += 1
     for pid, sides in pairs.items():
         if set(sides) != {"low", "high"}:
             continue
@@ -220,7 +259,8 @@ def select(items: list, decisions: list, settings: dict) -> list:
         done = False
         for dl in [d for d in lo_rows if d["passes"]]:
             for dh in [d for d in hi_rows if d["passes"]]:
-                if band_index(dh["filter_word"]) >= band_index(dl["filter_word"]):
+                if band_index(dh["filter_word"]) >= band_index(dl["filter_word"]) and fits((lo_it, dl), (hi_it, dh)):
+                    take((lo_it, dl), (hi_it, dh))
                     kept += [(lo_it, dl["line"], dl), (hi_it, dh["line"], dh)]
                     done = True
                     break
