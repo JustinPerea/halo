@@ -103,6 +103,8 @@ TIMEOUTS = {
     "dev_judge_remote": 60 * 60,
     "eval_seed_remote": 45 * 60,
     "rescore_remote": 20 * 60,
+    "curve_lines_remote": 45 * 60,
+    "curve_judge_remote": 25 * 60,
 }
 
 app = modal.App("feeling-lines-ministral")
@@ -225,6 +227,20 @@ def train_remote(data_rel: str, run: str, config: str = TRAIN_CONFIG) -> int:
                    f"--output_dir={out / 'checkpoints'} --report_to=none"], out / "train.log")
     volume.commit()
     return _result(rc)
+
+
+def _run_committing(cmd: list, log_path: Path, marker: str) -> int:
+    """_run, committing the volume each time the command prints the marker, so a timeout loses at most the
+    label in progress."""
+    log_path.parent.mkdir(parents=True, exist_ok=True)
+    with open(log_path, "ab") as log:
+        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        for line in proc.stdout:
+            log.write(line)
+            print(line.decode("utf-8", "replace"), end="")
+            if line.startswith(marker.encode()):
+                volume.commit()
+        return proc.wait()
 
 
 ZERO_ADAPTER = "adapters/zero-r64"
@@ -409,6 +425,51 @@ def rescore_remote(bank_rel: str, settings_rel: str, run: str, label: str, role:
         if role == "tuned":
             cmd += f" --lora {MNT}/{adapter_rel}"
         rc = _run(["bash", "-c", cmd], log)
+    volume.commit()
+    return _result(rc)
+
+
+def _curve_inputs(evalsub_items_rel: str, evalsub_pairs_rel: str, dev_items_rel: str, dev_pairs_rel: str,
+                  ifeval_rel: str) -> list:
+    return ["--evalsub-items", f"{MNT}/{evalsub_items_rel}", "--evalsub-pairs", f"{MNT}/{evalsub_pairs_rel}",
+            "--dev-items", f"{MNT}/{dev_items_rel}", "--dev-pairs", f"{MNT}/{dev_pairs_rel}",
+            "--ifeval-dir", f"{MNT}/{ifeval_rel}"]
+
+
+@app.function(image=eval_image, gpu=GPU, volumes={MNT: volume}, timeout=TIMEOUTS["curve_lines_remote"])
+def curve_lines_remote(labels: str, route_flags: str, evalsub_items_rel: str, evalsub_pairs_rel: str,
+                       dev_items_rel: str, dev_pairs_rel: str, ifeval_rel: str, run: str, ifeval_limit: int) -> int:
+    """entry/eval/curve.py lines: one server holding the base and the labelled adapters, the eval subset, dev-1 and
+    the held-apart IFEval replies per label into runs/<run>/<label>/. labels is a JSON list of {label,
+    adapter_path} with paths inside the container."""
+    _dirs()
+    out = Path(MNT) / "runs" / run
+    log = out / "lines.log"
+    rc = _run(["python", "-m", "pip", "install", "--no-cache-dir", "-r", f"{ENTRY_CODE}/eval/requirements.txt"], log)
+    if rc == 0:
+        rc = _run_committing(["python", f"{ENTRY_CODE}/eval/curve.py", "lines", "--labels", labels, "--route-flags",
+                              route_flags, "--model", BASE_MODEL, "--revision", BASE_REVISION, "--out", str(out),
+                              "--ifeval-limit", str(ifeval_limit),
+                              *_curve_inputs(evalsub_items_rel, evalsub_pairs_rel, dev_items_rel, dev_pairs_rel,
+                                             ifeval_rel)], log, "CURVE_LABEL_DONE")
+    volume.commit()
+    return _result(rc)
+
+
+@app.function(image=eval_image, gpu=GPU, volumes={MNT: volume}, timeout=TIMEOUTS["curve_judge_remote"])
+def curve_judge_remote(labels: str, evalsub_items_rel: str, evalsub_pairs_rel: str, dev_items_rel: str,
+                       dev_pairs_rel: str, ifeval_rel: str, run: str) -> int:
+    """entry/eval/curve.py judge: the judge loaded once, then dev and eval-subset scores and the IFEval pass rate
+    of each label into runs/<run>/judge-j0/."""
+    _dirs()
+    out = Path(MNT) / "runs" / run
+    log = out / "judge.log"
+    rc = _run(["python", "-m", "pip", "install", "--no-cache-dir", "-r", f"{ENTRY_CODE}/eval/requirements.txt"], log)
+    if rc == 0:
+        rc = _run_committing(["python", f"{ENTRY_CODE}/eval/curve.py", "judge", "--labels", labels, "--model",
+                              BASE_MODEL, "--revision", BASE_REVISION, "--out", str(out),
+                              *_curve_inputs(evalsub_items_rel, evalsub_pairs_rel, dev_items_rel, dev_pairs_rel,
+                                             ifeval_rel)], log, "CURVE_LABEL_DONE")
     volume.commit()
     return _result(rc)
 
@@ -639,6 +700,84 @@ def rescore(run: str, label: str, settings: str, bank: str, adapter_run: str = "
     print(f"rescore: exit codes {codes}; scores at {VOLUME}:/runs/{run}/rescore-{label}-*-seed*/score.json")
     if any(codes.values()):
         raise SystemExit(1)
+
+
+def _checkpoint_rel(step: str, adapter_run: str = "train-1") -> str:
+    """The volume path of checkpoint-<step> of a run, checked to exist."""
+    rel = _last_checkpoint(adapter_run, f"checkpoint-{step}")
+    if not any(e.path.endswith("adapter_config.json") for e in volume.listdir(rel)):
+        raise SystemExit(f"no adapter at {VOLUME}:/{rel}")
+    return rel
+
+
+def _curve_labels(labels: str) -> str:
+    """The JSON label list curve.py takes, from `base,ck8,ck116`; adapter paths are inside the container."""
+    out = []
+    for label in [x for x in labels.split(",") if x]:
+        if label == "base":
+            out.append({"label": label, "adapter_path": ""})
+        elif label.startswith("ck") and label[2:].isdigit():
+            out.append({"label": label, "adapter_path": f"{MNT}/{_checkpoint_rel(label[2:])}"})
+        else:
+            raise SystemExit(f"label {label!r}: use base or ck<step>")
+    if not out:
+        raise SystemExit("--labels is empty")
+    return json.dumps(out)
+
+
+def _curve_uploads() -> list:
+    """Put the eval subset, dev-1 and the IFEval file on the volume; returns the five relative paths."""
+    if str(HERE.parent) not in sys.path:
+        sys.path.insert(0, str(HERE.parent))
+    from viz import evalsub  # lazily: the containers never import it
+    spec_path = HERE.parent / "viz" / "evalsub.json"
+    spec = json.loads(spec_path.read_text())
+    src = Path.home() / ".cache" / "halo-vis" / "runs" / "eval-1" / "eval-base-seed0"
+    pairs = json.loads((src / "pairs.json").read_text())
+    got = hashlib.sha256(json.dumps(pairs, sort_keys=True).encode()).hexdigest()
+    if got != spec["source"]["pairs_sha256"]:
+        raise SystemExit("evalsub.json was drawn from other pairs than eval-base-seed0's")
+    items = [json.loads(x) for x in (src / "items.jsonl").read_text().splitlines() if x.strip()]
+    sub_items, sub_pairs = evalsub.filter_subset(spec, items, pairs)
+    sub_dir = Path.home() / ".cache" / "halo-vis" / "inputs" / "evalsub-1"
+    sub_dir.mkdir(parents=True, exist_ok=True)
+    (sub_dir / "items.jsonl").write_text("".join(json.dumps(it, ensure_ascii=False, sort_keys=True) + "\n"
+                                                 for it in sub_items), encoding="utf-8")
+    (sub_dir / "pairs.json").write_text(json.dumps(sub_pairs, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
+    dev = Path.home() / ".cache" / "halo-vis" / "inputs" / "dev-1"
+    ifeval = Path.home() / ".cache" / "halo-vis" / "inputs" / "ifeval" / "ifeval_input_data.jsonl"
+    ifeval_dir = "inputs/ifeval"
+    with volume.batch_upload(force=True) as batch:
+        batch.put_file(str(ifeval), f"/{ifeval_dir}/{ifeval.name}")
+    return [_upload(str(sub_dir / "items.jsonl")), _upload(str(sub_dir / "pairs.json")),
+            _upload(str(dev / "items.jsonl")), _upload(str(dev / "pairs.json")), ifeval_dir]
+
+
+@app.local_entrypoint()
+def curve_lines(labels: str, run: str = "curve-1", route: str = "", ifeval_limit: int = 0, purpose: str = "") -> None:
+    """Lines for the labelled checkpoints (base, ck<step>) on one server and one container, into runs/<run>/<label>/.
+    --route names a route of eval/serve_routes.json (else its chosen route)."""
+    route_name, flags = _route_flags(route)
+    label_json = _curve_labels(labels)
+    inputs = _curve_uploads()
+    purpose = purpose or f"curve lines {run}: {labels} on route {route_name}"
+    rc = _recorded(curve_lines_remote, "curve_lines_remote", GPU, purpose, label_json, json.dumps(flags), *inputs, run,
+                   ifeval_limit)
+    print(f"curve lines: exit code {rc}; lines at {VOLUME}:/runs/{run}/<label>/")
+    if rc:
+        raise SystemExit(rc)
+
+
+@app.local_entrypoint()
+def curve_judge(labels: str, run: str = "curve-1", purpose: str = "") -> None:
+    """Judge and IFEval-score the labels' saved lines with the judge loaded once, into runs/<run>/judge-j0/."""
+    label_json = _curve_labels(labels)
+    inputs = _curve_uploads()
+    rc = _recorded(curve_judge_remote, "curve_judge_remote", GPU, purpose or f"curve judge {run}: {labels}",
+                   label_json, *inputs, run)
+    print(f"curve judge: exit code {rc}; scores at {VOLUME}:/runs/{run}/judge-j0/")
+    if rc:
+        raise SystemExit(rc)
 
 
 @app.local_entrypoint()

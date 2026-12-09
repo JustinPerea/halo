@@ -50,14 +50,19 @@ BOOTSTRAP = 2000
 
 
 # ------------------------------------------------------------------ items
+def ifeval_items(keys, local_dir=None):
+    """The IFEval items of the given keys, in the order given."""
+    rows = {r["key"]: r for r in sets.read_rows(sets.fetch("ifeval", local_dir)["data"])}
+    return [{"id": f"ifeval/{k}", "kind": "generate", "prompt": rows[k]["prompt"],
+             "instruction_id_list": rows[k]["instruction_id_list"], "kwargs": rows[k]["kwargs"],
+             "messages": [{"role": "user", "content": rows[k]["prompt"]}]} for k in keys]
+
+
 def load_items(names=SET_NAMES, local_dir=None, limit=None):
     sub = sets.load_subsets()
     out = {}
     if "ifeval" in names:
-        rows = {r["key"]: r for r in sets.read_rows(sets.fetch("ifeval", local_dir)["data"])}
-        out["ifeval"] = [{"id": f"ifeval/{k}", "kind": "generate", "prompt": rows[k]["prompt"],
-                          "instruction_id_list": rows[k]["instruction_id_list"], "kwargs": rows[k]["kwargs"],
-                          "messages": [{"role": "user", "content": rows[k]["prompt"]}]} for k in sub["ifeval"]]
+        out["ifeval"] = ifeval_items(sub["ifeval"], local_dir)
     if "gsm8k" in names:
         rows = sets.read_rows(sets.fetch("gsm8k", local_dir)["data"])
         out["gsm8k"] = scorers.gsm8k_items([{**rows[i], "_idx": i} for i in sub["gsm8k"]])
