@@ -297,12 +297,9 @@ def general_table(tuned: dict | None) -> str | None:
     return table(("Set", "Items", "Base", "Fine-tuned", "Difference", "95% interval"), rows)
 
 
-def general_table_runs(paths: list) -> str | None:
-    """The general check from several runs of general_check/run_general.py (each run scores the base and the
-    adapter): per set the means over the runs, each run's difference, and whether any run flagged a clear drop."""
-    if not paths:
-        return None
-    reports = [read_json(p) for p in paths]
+def general_rows(reports: list) -> list:
+    """The general check from several runs' reports (each run scores the base and the adapter): per set, in report
+    order, the items, the means over the runs, each run's difference and whether any run flagged a clear drop."""
     by_set: dict = {}
     for rep in reports:
         for r in rep["sets"]:
@@ -312,8 +309,19 @@ def general_table_runs(paths: list) -> str | None:
         if len(rs) != len(reports) or len({r["n"] for r in rs}) != 1:
             raise FillError(f"the general-check reports do not all hold set {name} with the same items")
         mean = lambda k: round(sum(r[k] for r in rs) / len(rs), 4)  # noqa: E731
-        rows.append((name, rs[0]["n"], mean("base"), mean("adapter"), f"{mean('delta'):+.4f}",
-                     ", ".join(f"{r['delta']:+.4f}" for r in rs), "yes" if any(r.get("clear_drop") for r in rs) else "no"))
+        rows.append({"set": name, "n": rs[0]["n"], "base": mean("base"), "adapter": mean("adapter"),
+                     "delta": mean("delta"), "deltas": [r["delta"] for r in rs],
+                     "drop": any(r.get("clear_drop") for r in rs)})
+    return rows
+
+
+def general_table_runs(paths: list) -> str | None:
+    """The general check from several runs of general_check/run_general.py as a table."""
+    if not paths:
+        return None
+    reports = [read_json(p) for p in paths]
+    rows = [(r["set"], r["n"], r["base"], r["adapter"], f"{r['delta']:+.4f}",
+             ", ".join(f"{d:+.4f}" for d in r["deltas"]), "yes" if r["drop"] else "no") for r in general_rows(reports)]
     return f"Means of {len(reports)} runs; each run scores the base and the adapter on the same items.\n\n" + table(
         ("Set", "Items", "Base", "Fine-tuned", "Difference", "Difference by run", "Clear drop in a run"), rows)
 

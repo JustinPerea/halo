@@ -2,6 +2,7 @@ import * as THREE from './vendor/three/three.webgpu.js';
 import { abs, float, instancedBufferAttribute, select, smoothstep, uv, vec3 } from './vendor/three/three.tsl.js';
 import { loadData } from './loader.js';
 import { renderLegend } from './legend.js';
+import { renderAbout } from './about.js';
 import { advancePlayhead, jumpPlayhead, settled } from './playhead.js';
 import { advect, makeField, makeTracers, seededRandom } from './field.js';
 
@@ -313,6 +314,7 @@ async function main() {
   placeLines(data, attrs, head.x);
   const controls = wireControls(data);
   renderLegend(document.getElementById('legend'), data.encoding, data.palette, data.schema);
+  renderAbout(document.getElementById('about'), data.numbers);
 
   const renderer = new THREE.WebGPURenderer({ canvas, antialias: true, forceWebGL: params.get('renderer') === 'webgl' });
   await renderer.init();

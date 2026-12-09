@@ -18,7 +18,7 @@ const shotDir = path.join(home, '.cache/halo-vis/viz/shots');
 const HELD = 'The training text is held until the dataset is public.';
 const SHOWN_STEP = 15;
 
-const FLAGS = new Set(['motion', 'reduced', 'pause', 'channels']);
+const FLAGS = new Set(['motion', 'reduced', 'pause', 'channels', 'copy', 'hover', 'keys']);
 
 function parseArgs(argv) {
   const out = { engines: 'all', modes: 'auto,webgl', tag: 'probe' };
@@ -158,6 +158,48 @@ async function checkChannels(page, args, schema, encoding, name, mode) {
   return true;
 }
 
+const DIGITS = /\d+(?:\.\d+)?/g;
+
+function leaves(node, out) {
+  if (node === null || node === undefined) return out;
+  if (typeof node === 'object') Object.values(node).forEach((v) => leaves(v, out));
+  else out.push(String(node));
+  return out;
+}
+
+function stagedJson(stage, name) {
+  const inline = path.join(stage, 'data.js');
+  if (fs.existsSync(inline)) {
+    const text = fs.readFileSync(inline, 'utf8');
+    const payload = JSON.parse(text.slice(text.indexOf('{'), text.lastIndexOf('}') + 1));
+    return JSON.parse(payload[name].data);
+  }
+  return JSON.parse(fs.readFileSync(path.join(stage, 'data', name), 'utf8'));
+}
+
+/* Every digit run in the rendered about panel must be one that numbers.json (displays, values, clause) or schema.json holds. */
+async function checkCopy(page, args, name, mode) {
+  const allowed = new Set();
+  const numbers = stagedJson(args.stage, 'numbers.json');
+  const schema = JSON.parse(fs.readFileSync(path.join(args.export, 'schema.json'), 'utf8'));
+  const pool = leaves(numbers, []).concat(leaves(schema, []));
+  for (const s of pool) for (const t of s.match(DIGITS) || []) allowed.add(t);
+  const shown = await page.evaluate(() => {
+    const walker = document.createTreeWalker(document.getElementById('about'), NodeFilter.SHOW_TEXT);
+    const parts = [];
+    while (walker.nextNode()) parts.push(walker.currentNode.textContent);
+    return parts.join(' ');
+  });
+  const tokens = shown.match(DIGITS) || [];
+  const stray = tokens.filter((t) => !allowed.has(t));
+  if (tokens.length === 0 || stray.length) {
+    console.log(`DATA_COPY_FAIL ${name} ${mode} tokens=${tokens.length} not in numbers.json or schema.json: ${[...new Set(stray)].join(' ')}`);
+    return false;
+  }
+  console.log(`DATA_COPY_OK ${name} ${mode} tokens=${tokens.length}`);
+  return true;
+}
+
 function launchOptions(spec) {
   const options = {};
   if (spec.args) options.args = spec.args;
@@ -255,6 +297,7 @@ async function runOne({ pw, name, spec, mode, base, args, schema, seeds, expecte
       const encoding = JSON.parse(fs.readFileSync(path.join(here, '..', 'encoding.json'), 'utf8'));
       if (!(await checkChannels(page, args, schema, encoding, name, mode))) result.noChannels = true;
     }
+    if (args.copy && !(await checkCopy(page, args, name, mode))) result.noCopy = true;
     result.fps = await measureFps(page);
     const shot = path.join(shotDir, `${args.tag}-${name}-${mode}.png`);
     const png = await page.screenshot({ path: shot });
@@ -283,7 +326,7 @@ async function runOne({ pw, name, spec, mode, base, args, schema, seeds, expecte
     }
     if (args.reduced && !(await checkReduced(browser, base, query, name, mode))) result.noReduced = true;
     result.stray = stray;
-    result.ok = !result.noMotion && !result.noChannels && !result.noPause && !result.noReduced && hits === seeds.length && png.length > 15000 && stray.length === 0 && result.count === schema.N;
+    result.ok = !result.noCopy && !result.noMotion && !result.noChannels && !result.noPause && !result.noReduced && hits === seeds.length && png.length > 15000 && stray.length === 0 && result.count === schema.N;
   } finally {
     await browser.close();
   }

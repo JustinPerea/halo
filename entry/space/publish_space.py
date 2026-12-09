@@ -1,6 +1,7 @@
 """Stage the Space folder, publish it to the private Space, and read it back from the Space host.
 
   publish_space.py stage --out DIR [--no-train-text] [--inline-data] [--export DIR | --export-root DIR]
+                         [--runs DIR --pin FILE --hub FILE --choice FILE --projection-meta FILE --settings FILE]
   publish_space.py publish --stage DIR --record PATH
   publish_space.py readback --stage DIR --record PATH
 
@@ -20,6 +21,7 @@ import shutil
 import subprocess
 import sys
 import tarfile
+import tempfile
 import time
 import urllib.request
 from urllib.parse import urlsplit
@@ -31,7 +33,9 @@ from huggingface_hub.errors import RepositoryNotFoundError
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 import build_field  # noqa: E402
+import build_numbers  # noqa: E402
 from cards.publish_adapter import PublishError, read_json  # noqa: E402
+from submission import fill  # noqa: E402
 
 REPO = "JustinGoodMachines/feeling-lines-field"
 CACHE = os.path.expanduser("~/.cache/halo-vis")
@@ -184,6 +188,18 @@ def write_file(root: str, rel: str, blob: bytes) -> None:
         f.write(blob)
 
 
+def numbers_bytes(args, export_dir: str) -> bytes:
+    """numbers.json built from the run files named by the stage options (no Hub call)."""
+    with tempfile.TemporaryDirectory() as tmp:
+        target = os.path.join(tmp, "numbers.json")
+        try:
+            build_numbers.build(export_dir, args.runs, args.pin, args.hub, args.choice, args.projection_meta, target, args.settings)
+        except build_numbers.NumbersError as e:
+            raise PublishError(f"numbers.json was not built: {e}") from e
+        with open(target, "rb") as f:
+            return f.read()
+
+
 def stage(args) -> dict:
     """Build the Space folder; raises PublishError (and leaves no upload-ready claim) on any mismatch or scan hit."""
     out = os.path.abspath(args.out)
@@ -200,6 +216,7 @@ def stage(args) -> dict:
         export.update(build_field.build_from(json.loads(export["schema.json"]), export["positions.f32"], export["attr_set.u8"]))
     except build_field.FieldError as e:
         raise PublishError(f"the flow field was not built: {e}") from e
+    export["numbers.json"] = numbers_bytes(args, export_folder(args))
     prepare_out(out)
     page = {}
     for name in sorted(os.listdir(args.source)):
@@ -408,6 +425,12 @@ def main(argv=None, api=None, client=None) -> int:
     s.add_argument("--vendor-pin", default=os.path.join(HERE, "VENDOR.json"))
     s.add_argument("--vendor-cache", default=os.path.join(CACHE, "browsers", "vendor-cache"))
     s.add_argument("--names", default=os.path.join(CACHE, "forbidden-names.txt"))
+    s.add_argument("--runs", default=os.path.join(CACHE, "runs", "eval-1"))
+    s.add_argument("--pin", default=os.path.join(CACHE, "inputs", "feeling-lines-sft", "PIN.json"))
+    s.add_argument("--hub", default=os.path.join(CACHE, "runs", "train-1", "hub.json"))
+    s.add_argument("--choice", default=os.path.join(CACHE, "runs", "curve-1", "choice.json"))
+    s.add_argument("--projection-meta", default=os.path.join(CACHE, "viz", "projection-v1", "meta.json"))
+    s.add_argument("--settings", default=fill.SETTINGS_PATH)
     for name in ("publish", "readback"):
         p = sub.add_parser(name)
         p.add_argument("--stage", required=True)

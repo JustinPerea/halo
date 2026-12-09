@@ -1,6 +1,6 @@
 /* The one place the page reads its data from: ./data/ files, or the payload a staged data.js sets. */
 
-const EXTRA_FILES = ['field.json', 'field.f32', 'field_weight.f32', 'palette.json', 'encoding.json'];
+const EXTRA_FILES = ['field.json', 'field.f32', 'field_weight.f32', 'palette.json', 'encoding.json', 'numbers.json'];
 const TYPED = { f32: Float32Array, u8: Uint8Array, u16: Uint16Array };
 
 function decodeBase64(text) {
@@ -50,6 +50,7 @@ export async function loadData() {
     ids: files['ids.json'],
     palette: files['palette.json'],
     encoding: files['encoding.json'],
+    numbers: files['numbers.json'],
     field: { meta: files['field.json'], data: files['field.f32'], weight: files['field_weight.f32'] },
     texts: {
       train: files['text_train.json'] ? files['text_train.json'].lines : null,

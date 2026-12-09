@@ -20,8 +20,9 @@ sys.path.insert(0, SPACE)
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import publish_space as ps  # noqa: E402
 from test_space_vendor import MEMBERS, synthetic_tarball  # noqa: E402
+import fixture_numbers as fx  # noqa: E402
 
-FIELD_FILES = ("field.f32", "field_weight.f32", "field.json", "palette.json", "encoding.json")
+FIELD_FILES = ("field.f32", "field_weight.f32", "field.json", "palette.json", "encoding.json", "numbers.json")
 PAGE_SCRIPT = b'<script type="module" src="./app.js"></script>'
 FIXTURE_PAGE = {
     "index.html": b"<!doctype html><meta charset=utf-8><link rel=stylesheet href=./style.css>" + PAGE_SCRIPT,
@@ -37,11 +38,11 @@ def fixture_export(tmp, with_train=True, name="export"):
     os.makedirs(folder)
     positions = struct.pack("<15f", 1, 2, 3, 2, 3, 4, 3, 4, 5, 2.5, 3.5, 4.5, 3.5, 4.5, 5.5)
     files = {"positions.f32": positions, "attr_set.u8": b"\x00\x01\x01\x02\x02",
-             "ids.json": b'{"items":["a"],"subset":["a"]}',
+             "ids.json": fx.ids_json(),
              "text_eval.json": b'{"lines":["x"]}', "text_checkpoints.json": b'{"lines":["y"]}'}
     if with_train:
         files["text_train.json"] = b'{"lines":["z"]}'
-    schema = {"N": 5, "counts": {"train": 1, "base": 2, "tuned": 2}, "files": {n: {"dtype": "x", "shape": None, "bytes": len(b),
+    schema = {"N": 5, "counts": {"train": 1, "base": 2, "tuned": 2}, **fx.schema_extras(), "files": {n: {"dtype": "x", "shape": None, "bytes": len(b),
                                     "sha256": hashlib.sha256(b).hexdigest()} for n, b in files.items()}}
     for n, b in files.items():
         with open(os.path.join(folder, n), "wb") as f:
@@ -82,12 +83,14 @@ class StageCase(unittest.TestCase):
         with open(self.names, "w") as f:
             f.write("zzforbiddenzz\n")
         self.export, self.export_files = fixture_export(self.t)
+        self.opts = fx.write_runs(os.path.join(self.t, "numbers-sources"))
         self.out = os.path.join(self.t, "stage")
 
     def run_stage(self, *extra, export=None):
         err = io.StringIO()
         argv = ["stage", "--out", self.out, "--export", export or self.export, "--source", self.source,
-                "--vendor-pin", self.pin, "--vendor-cache", self.cache, "--names", self.names, *extra]
+                "--vendor-pin", self.pin, "--vendor-cache", self.cache, "--names", self.names,
+                *fx.stage_argv(self.opts), *extra]
         with contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
             code = ps.main(argv)
         return code, err.getvalue()
@@ -132,6 +135,16 @@ class StageTests(StageCase):
         code, err = self.run_stage()
         self.assertNotEqual(code, 0)
         self.assertIn("encoding.json", err)
+
+    def test_the_stage_carries_numbers_built_from_the_run_files_and_refuses_when_one_is_missing(self):
+        self.assertEqual(self.run_stage()[0], 0)
+        numbers = json.loads(self.read("data/numbers.json"))
+        self.assertEqual(numbers["dataset"]["rows"]["value"], 7)
+        self.assertEqual(numbers["judge_clause"], fx.judge_status())
+        os.remove(self.opts["hub"])
+        code, err = self.run_stage()
+        self.assertNotEqual(code, 0)
+        self.assertIn("hub.json", err)
 
     def test_readme_frontmatter(self):
         self.run_stage()
@@ -190,7 +203,7 @@ class StageTests(StageCase):
         os.rename(self.export, os.path.join(root, "export"))
         err = io.StringIO()
         argv = ["stage", "--out", self.out, "--export-root", root, "--source", self.source,
-                "--vendor-pin", self.pin, "--vendor-cache", self.cache, "--names", self.names]
+                "--vendor-pin", self.pin, "--vendor-cache", self.cache, "--names", self.names, *fx.stage_argv(self.opts)]
         with contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(ps.main(argv), 0, err.getvalue())
 
@@ -513,7 +526,8 @@ class PageFilesTests(unittest.TestCase):
             out = os.path.join(t, "stage")
             with contextlib.redirect_stdout(io.StringIO()):
                 code = ps.main(["stage", "--out", out, "--export", export, "--vendor-pin", pin,
-                                "--vendor-cache", cache, "--names", names, "--inline-data"])
+                                "--vendor-cache", cache, "--names", names, "--inline-data",
+                                *fx.stage_argv(fx.write_runs(os.path.join(t, "numbers-sources")))])
             self.assertEqual(code, 0)
             with open(os.path.join(out, "index.html"), encoding="utf-8") as f:
                 staged = f.read()

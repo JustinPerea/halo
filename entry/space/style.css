@@ -29,15 +29,30 @@ body {
 #panel h1 { margin: 0 0 16px; font-size: 20px; font-weight: 600; line-height: 1.25; }
 #meta { margin: 0 0 12px; font-size: 14px; color: var(--text-2); }
 #reading-text { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
-#legend { margin: 24px 0 0; padding-top: 16px; border-top: 1px solid var(--rule); }
-#legend h2 { margin: 20px 0 8px; font-size: 14px; font-weight: 600; line-height: 1.4; }
-#legend h2:first-child { margin-top: 0; }
+#legend, #about { margin: 24px 0 0; padding-top: 16px; border-top: 1px solid var(--rule); }
+#legend h2, #about h2 { margin: 20px 0 8px; font-size: 14px; font-weight: 600; line-height: 1.4; }
+#legend h2:first-child, #about h2:first-child { margin-top: 0; }
 #legend ul { margin: 0; padding: 0; list-style: none; }
 #legend li { display: flex; align-items: center; gap: 8px; font-size: 14px; line-height: 24px; }
 #legend .swatches { display: grid; grid-template-columns: 1fr 1fr; column-gap: 12px; }
 #legend svg { flex: 0 0 24px; }
-#legend .note { margin: 8px 0 0; font-size: 14px; color: var(--text-2); }
-#legend .status { margin: 8px 0 0; font-size: 12px; line-height: 1.5; color: var(--text-2); overflow-wrap: anywhere; }
+#legend .note, #about .note { margin: 8px 0 0; font-size: 14px; color: var(--text-2); }
+#about p { margin: 8px 0 0; font-size: 14px; overflow-wrap: anywhere; }
+#about dl { margin: 0; font-size: 14px; }
+#about dt { margin-top: 8px; color: var(--text-2); }
+#about dd { margin: 0; overflow-wrap: anywhere; }
+#about table { width: 100%; border-collapse: collapse; font-size: 14px; font-variant-numeric: tabular-nums; }
+#about th, #about td { padding: 4px 0; text-align: right; font-weight: 400; }
+#about th:first-child { text-align: left; color: var(--text-2); }
+#about thead th, #about tr:first-child th:not(:first-child) { color: var(--text-2); }
+#about details { margin-top: 8px; font-size: 14px; }
+#about summary { cursor: pointer; color: var(--text-2); }
+#about summary:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
+#about .seeds { margin: 8px 0 0; padding: 0; list-style: none; }
+#about .seeds li { margin-top: 6px; overflow-wrap: anywhere; }
+#about .judge { margin-top: 16px; padding: 12px; background: var(--canvas); border-radius: 6px; }
+#about .judge h3 { margin: 0; font-size: 14px; font-weight: 600; line-height: 1.4; }
+#about .judge p { margin-top: 4px; font-size: 14px; color: var(--text-2); }
 #backend[hidden] { display: none; }
 
 #controls { flex: 0 0 auto; padding: 12px 24px 16px; background: var(--panel); border-top: 1px solid var(--rule); }

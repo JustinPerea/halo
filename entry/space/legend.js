@@ -74,7 +74,6 @@ export function renderLegend(root, encoding, palette, schema) {
   sizes.appendChild(row(swatch('disc', high / 2, palette.text), `judge ${judgeOf(top)}`));
   root.appendChild(sizes);
   root.appendChild(el('p', encoding.legend.size, 'note'));
-  root.appendChild(el('p', schema.judge.status, 'status'));
 
   root.appendChild(el('h2', 'Drift'));
   root.appendChild(el('p', encoding.legend.drift, 'note'));
