@@ -130,10 +130,14 @@ class Phase:
         return rc
 
     def memory(self, label: str) -> None:
-        out = subprocess.run(["nvidia-smi", "--query-gpu=memory.used,memory.free,memory.total",
-                              "--format=csv,noheader,nounits", "-i", "0"], capture_output=True, text=True,
-                             env=self.env, check=False)
-        self.gpu_memory.append([label] + [x.strip() for x in out.stdout.strip().split(",")])
+        """GPU 0's memory used, free and total in MiB; empty where there is no nvidia-smi (the local dry run)."""
+        try:
+            out = subprocess.run(["nvidia-smi", "--query-gpu=memory.used,memory.free,memory.total",
+                                  "--format=csv,noheader,nounits", "-i", "0"], capture_output=True, text=True,
+                                 env=self.env, check=False).stdout
+        except FileNotFoundError:
+            out = ""
+        self.gpu_memory.append([label] + [x.strip() for x in out.strip().split(",")])
 
     def result(self, head: str, clone: dict, commands: dict) -> dict:
         machine = subprocess.run(["bash", "-c", "nvidia-smi --query-gpu=name,memory.total,driver_version "

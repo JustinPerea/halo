@@ -167,6 +167,15 @@ class EvalPhase(unittest.TestCase):
             self.assertEqual(r["gpu_memory"][0], ["before eval_command", "1", "81000", "81559"])
             self.assertIn(f"{f.out}/tuned-s0", [o["path"] for o in r["rows"][1]["outputs"]])
 
+    def test_a_machine_without_nvidia_smi_still_runs_the_phase(self):
+        with tempfile.TemporaryDirectory() as d:
+            f = Fork(d)
+            os.remove(os.path.join(f.bin, "nvidia-smi"))
+            env = dict(f.env, PATH=f.bin + os.pathsep + "/usr/bin" + os.pathsep + "/bin")
+            r = f.run("eval", {"role": "tuned"}, env=env)
+            self.assertEqual([x["exit"] for x in r["rows"]], [0, 0])
+            self.assertEqual(r["gpu_memory"][0], ["before eval_command", ""])
+
     def test_base_derives_from_the_tuned_command_and_records_why(self):
         with tempfile.TemporaryDirectory() as d:
             f = Fork(d)
