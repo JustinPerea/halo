@@ -1,13 +1,16 @@
 """Write the writeup's "Platforms used" section from the spend ledger and submission/platforms.json.
 
-    python submission/platforms.py --ledger LEDGER.md [--out FILE]
+    python submission/platforms.py --ledger LEDGER.md --app APP [--app APP ...] [--out FILE]
 
 Run from the entry folder (`entry/` in the competition fork). LEDGER.md is the spend ledger the providers write
 (its records are in LEDGER.md.calls.jsonl; providers/ledger.py). The figures come from the ledger each time, so
-run it again after any paid run; the prose is platforms.json's.
+run it again after any paid run; the prose is platforms.json's. The ledger file can hold other apps' records (a
+shared billing reconcile writes every app of the account), so --app names the apps this entry ran and every other
+record is left out of every figure.
 
 It refuses, rather than write a section that hides something:
   - a partner in settings.json partner_tracks with no entry in platforms.json, or an entry for an unknown key;
+  - a partner in settings.json partner_tracks with no record of its provider among the apps' records;
   - a provider the ledger records that platforms.json does not name ("a platform you don't disclose can't count");
   - a code path outside entry/ or missing there, since the section links it.
 The entry's own code is what sits under entry/ in the fork; a path anywhere else is not part of the submission,
@@ -50,6 +53,12 @@ def in_entry(path: str, fork: str) -> bool:
     return bool(path) and path.startswith("entry/") and os.path.exists(os.path.join(fork, path))
 
 
+def only_apps(records: list, apps: list) -> list:
+    """The records of the named apps: compute runs and billing rows carry the app name; a record without one
+    belongs to no app and is left out."""
+    return [r for r in records if r.get("app_name") in apps]
+
+
 def check_spec(spec: dict, tracks: list, records: list, fork: str) -> None:
     keys = [p["key"] for p in spec["partners"]]
     bad = [k for k in keys if k not in check.PARTNERS]
@@ -58,6 +67,11 @@ def check_spec(spec: dict, tracks: list, records: list, fork: str) -> None:
     missing = [t for t in tracks if t not in keys]
     if missing:
         raise PlatformsError(f"partner_tracks lists {missing}, which platforms.json does not describe")
+    recorded = {r["provider"] for r in records}
+    unused = [t for t in tracks if next(p["ledger"] for p in spec["partners"] if p["key"] == t) not in recorded]
+    if unused:
+        raise PlatformsError(f"partner_tracks lists {unused}, and the ledger has no record of that platform's use "
+                             "among the apps named")
     named = {p["ledger"] for p in spec["partners"]} | {o.get("ledger") for o in spec.get("others", [])}
     hidden = sorted({r["provider"] for r in records} - named)
     if hidden:
@@ -136,9 +150,11 @@ def token_lines(records: list, provider: str, what: str) -> list:
 
 def render(spec: dict, tracks: list, records: list, fork: str = FORK) -> str:
     check_spec(spec, tracks, records, fork)
+    token = any(p["ledger"] != "modal" for p in spec["partners"])
     out = ["## Platforms used", "",
-           f"Figures from the entry's spend ledger, as of {as_of(records)}. Token platforms: estimates from their "
-           "listed prices and the token counts in their replies. Compute: the platform's own bill.", ""]
+           f"Figures from the entry's spend ledger, as of {as_of(records)}. "
+           + ("Token platforms: estimates from their listed prices and the token counts in their replies. " if token
+              else "") + "Compute: the platform's own bill.", ""]
     for p in spec["partners"]:
         entered = p["key"] in tracks
         out += [f"### {p['name']}" + (f" (best-use track `{p['key']}`)" if entered else ""), "", p["what"], ""]
@@ -155,13 +171,15 @@ def render(spec: dict, tracks: list, records: list, fork: str = FORK) -> str:
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--ledger", required=True, help="the spend ledger's Markdown file (records in its .calls.jsonl)")
+    ap.add_argument("--app", action="append", required=True,
+                    help="an app name of this entry's records (repeatable); other apps' records are left out")
     ap.add_argument("--out", help="write the section here; without it, print it")
     args = ap.parse_args(argv)
     spec = json.load(open(SPEC_PATH, encoding="utf-8"))
     tracks = json.load(open(SETTINGS_PATH, encoding="utf-8")).get("partner_tracks") or []
-    records = ledger.read_calls(args.ledger)
+    records = only_apps(ledger.read_calls(args.ledger), args.app)
     if not records:
-        print(f"no records in {args.ledger}.calls.jsonl", file=sys.stderr)
+        print(f"no records of the apps {args.app} in {args.ledger}.calls.jsonl", file=sys.stderr)
         return 1
     try:
         text = render(spec, tracks, records)

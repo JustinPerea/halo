@@ -1,40 +1,24 @@
 {
-  "about": "What each platform did, for the writeup's Platforms used section (submission/platforms.py). The figures are not written here: platforms.py takes them from the spend ledger each time it runs. Every partner in settings.json partner_tracks needs an entry, keyed as check.py spells it; ledger is the provider name the ledger records. code lists paths in the competition fork, which platforms.py refuses if they do not exist there. Platforms the entry used without a best-use track go under others.",
+  "about": "What each platform did, for the writeup's Platforms used section (submission/platforms.py). The figures are not written here: platforms.py takes them from this entry's rows of the spend ledger each time it runs, filtered by app name (--app). Every partner in settings.json partner_tracks needs an entry, keyed as check.py spells it, and a ledger record; ledger is the provider name the ledger records. code lists paths in the competition fork, which platforms.py refuses if they do not exist there. Platforms the entry used without a best-use track go under others.",
   "partners": [
     {
       "key": "modal",
       "ledger": "modal",
       "name": "Modal",
-      "what": "Every GPU job ran on Modal: Halo's SFT training of the LoRA adapter (one H100 per run), generating both models' lines on the dev pairs and on the held-out eval (three seeds each), the Gemma judge, and the general check (IFEval, GSM8K, MMLU-Pro and BFCL, served with vLLM).",
+      "what": "Every GPU job ran on Modal: Halo's SFT training of the LoRA adapter (one H100), generating both models' lines on the held-out eval (three seeds each) and the Gemma judge, the general check (IFEval, GSM8K, MMLU-Pro and BFCL, served with vLLM), the checkpoint curve (lines and judge for every saved checkpoint), and one embedding pass over the lines. The smoke run and the serving spike before training ran there too.",
       "code": [
         "entry/train/modal_app.py"
-      ]
-    },
-    {
-      "key": "baseten",
-      "ledger": "baseten",
-      "name": "Baseten (Model APIs)",
-      "what": "Baseten's Model APIs wrote all of the training and held-out text. reflection/Beam-1.0 drafted the scene banks, and zai-org/GLM-5.3 wrote the candidate lines. Before that, a trial of five models on Baseten fed the team lead's blind pick of the teacher.",
-      "code": [
-        "entry/datagen/",
-        "entry/providers/client.py"
-      ]
-    },
-    {
-      "key": "nebius",
-      "ledger": "nebius",
-      "name": "Nebius Token Factory",
-      "what": "deepseek-ai/DeepSeek-V4.1-Flash-1017 on Token Factory was the data filter. It read the strength of every candidate line, and that reading decided whether the line was kept. It did no judging of base against tuned lines; the eval's judge is Gemma on Modal.",
-      "code": [
-        "entry/datagen/filter.py",
-        "entry/providers/client.py"
       ]
     }
   ],
   "others": [
     {
       "name": "Hugging Face",
-      "what": "Hosts the adapter, the training dataset and the writeup Space. It has no best-use track."
+      "what": "Hosts the adapter and the showcase Space, a static page. It has no best-use track, and the ledger records no contest credit spent there."
+    },
+    {
+      "name": "A laptop",
+      "what": "The projection of the embeddings (a UMAP fit and transform) and every build ran on the author's laptop, at no cost."
     }
   ]
 }
