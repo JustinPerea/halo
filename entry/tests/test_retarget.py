@@ -30,6 +30,10 @@ ALLOWED = (
     ("eval/go_no_go.json", "qwen3_4b_base_dev", "names the first entry's base as the source of a reference score"),
     ("eval/judge.py", "Qwen3-style", "describes a family of chat templates the judge handles, not this entry's model"),
     ("general_check/scorers.py", "Qwen and others", "names a tool-call format some models emit, not this entry's model"),
+    ("viz/point_sets.py", '"feeling-lines-sft", "halo_train.jsonl"',
+     "the local inputs folder is named after this entry's dataset repo, not the old Modal app"),
+    ("tests/test_point_sets.py", '"feeling-lines-sft", "halo_train.jsonl"',
+     "the local inputs folder is named after this entry's dataset repo, not the old Modal app"),
 )
 
 TEXT_SUFFIXES = {".py", ".json", ".md", ".yaml", ".yml", ".sh", ".txt", ".html", ".js", ".css"}
