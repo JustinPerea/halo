@@ -101,7 +101,7 @@ class BuildTests(NumbersCase):
     def test_no_source_or_value_carries_a_local_path(self):
         nums = self.build()
         text = json.dumps(nums)
-        for bad in ("/Users/", ".cache/halo-vis", "~/", self.t):
+        for bad in (os.path.dirname(os.path.expanduser("~")) + os.sep, ".cache/halo-vis", "~/", self.t):
             self.assertNotIn(bad, text)
         for f in walk(nums, []):
             for name in f["source"].get("files") or [f["source"]["file"]]:

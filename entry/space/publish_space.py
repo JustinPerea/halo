@@ -115,7 +115,7 @@ def read_names(path: str) -> list:
         return [ln.strip().lower().encode() for ln in f if ln.strip()]
 
 
-LOCAL_PATHS = (b"/Users/", b".cache/halo-vis")
+LOCAL_PATHS = ((os.path.dirname(os.path.expanduser("~")) + os.sep).encode(), b".cache/halo-vis")
 
 
 def scan_stage(folder: str, names: list) -> list:

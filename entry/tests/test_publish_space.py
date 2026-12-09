@@ -198,7 +198,8 @@ class StageTests(StageCase):
         self.assertIn("text_train.json", err)
 
     def test_the_stage_scan_refuses_a_local_path(self):
-        for text in (b'{"x": "/Users/someone/file"}', b'{"x": "~/.cache/halo-vis/runs"}'):
+        home_parent = os.path.dirname(os.path.expanduser("~")) + os.sep
+        for text in (('{"x": "%ssomeone/file"}' % home_parent).encode(), b'{"x": "~/.cache/halo-vis/runs"}'):
             folder = os.path.join(self.t, "scan")
             os.makedirs(folder, exist_ok=True)
             with open(os.path.join(folder, "n.json"), "wb") as f:
