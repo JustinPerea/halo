@@ -109,7 +109,7 @@ finetune:
   dataset: "JustinGoodMachines/feeling-lines-sft"  # where your FULL training dataset is, on HuggingFace
   dataset_code: "entry/datagen/run.py"  # path of the code that generated it
   generated_with: ["Baseten: reflection/Beam-1.0", "Baseten: zai-org/GLM-5.3", "Nebius Token Factory: deepseek-ai/DeepSeek-V4.1-Flash-1017"]  # models that generated the data, each as "<service>: <model>"
-  eval_command: "python -m pip install -r entry/eval/requirements.txt && python entry/eval/run_eval.py --bank entry/eval/heldout_bank.json --role tuned --model mistralai/Ministral-3-8B-Instruct-2512-BF16 --revision fb3313d27dd71163eb24636a1845883489b542f2 --route hf --lora JustinGoodMachines/ministral-3-8b-feeling-lines-lora --seed 0 --out /tmp/feeling-eval/tuned-s0"  # ONE command that scores a model. We run it on the base model and on yours, 3 seeds.
+  eval_command: "python3 -m pip install -r entry/eval/requirements.txt && python3 entry/eval/run_eval.py --bank entry/eval/heldout_bank.json --role tuned --model mistralai/Ministral-3-8B-Instruct-2512-BF16 --revision fb3313d27dd71163eb24636a1845883489b542f2 --route hf --lora JustinGoodMachines/ministral-3-8b-feeling-lines-lora --seed 0 --out /tmp/feeling-eval/tuned-s0"  # ONE command that scores a model. We run it on the base model and on yours, 3 seeds.
   eval_data: "entry/eval/heldout_bank.json"  # where your eval data is. Scores for the base model and yours go in result.baseline/.value
   post: ""              # FOR YOUR FINAL SUBMISSION: address of your post on X (https://x.com/<you>/status/<number>)
                         # about what you fine-tuned with Halo, with a link to your writeup

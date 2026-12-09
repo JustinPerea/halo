@@ -122,5 +122,8 @@
     }
    ]
   }
+ ],
+ "notes": [
+  "After the rehearsal, finetune.eval_command's two calls changed from python to python3, and nothing else in it: the public vllm-0.32.0-1.3.0 image has python3 on PATH and no python. The rehearsal's eval image added a python link, so the eval phase above ran the same command under the older name."
  ]
 }

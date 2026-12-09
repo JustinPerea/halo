@@ -15,7 +15,7 @@ update this file in the same commit as the manifest, and state no number here th
 
 ## What changed and why
 
-A LoRA adapter of Ministral-3-8B-Instruct-2512-BF16, trained with Halo's `scripts/training/sft.py` on the 3,885 rows of `JustinGoodMachines/feeling-lines-sft`; Halo's code is unchanged. The recipe is `entry/train/sft_feeling_lines_lora_ministral3.yaml` and the eval is `entry/eval/run_eval.py`. A character gets a short note holding the listener, the event and how strongly each feeling is felt. The model answers with one line of speech that should sound stronger when the note's word is stronger, without naming the feeling. By the eval's judge, which is not validated, the fine-tuned model's lines follow that strength far more often than the base model's (Result).
+A LoRA adapter of Ministral-3-8B-Instruct-2512-BF16, trained with Halo's unchanged `scripts/training/sft.py` on 3,885 rows of `JustinGoodMachines/feeling-lines-sft`. Given a note naming a listener, an event and each feeling's strength, the model speaks one line that should sound stronger as the feeling does, without naming it. By the eval's judge, which is not validated, the fine-tuned lines follow it far more often than the base model's (Result). The dataset, its generation code and the eval come from our first entry (ft-hf, Qwen3-4B) and are credited there; this entry adds another base model, its own training and measurements, and a view of how the lines moved.
 
 ## Result
 
@@ -32,15 +32,15 @@ A LoRA adapter of Ministral-3-8B-Instruct-2512-BF16, trained with Halo's `script
 python entry/train/with_dataset.py entry/train/sft_feeling_lines_lora_ministral3.yaml JustinGoodMachines/feeling-lines-sft::halo_train.jsonl /tmp/sft_feeling_lines.yaml && PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True python scripts/training/sft.py /tmp/sft_feeling_lines.yaml --output_dir=/tmp/feeling-lines-lora
 ```
 
-about 6 minutes.
+about 6 minutes. Training runs in `public.ecr.aws/whitecircle/halo:hopper-1.3.0` (whitehalo==1.3.0), the eval in `public.ecr.aws/whitecircle/halo:vllm-0.32.0-1.3.0`, whose Transformers `--route hf` uses.
 
 The eval, `finetune.eval_command`:
 
 ```bash
-python -m pip install -r entry/eval/requirements.txt && python entry/eval/run_eval.py --bank entry/eval/heldout_bank.json --role tuned --model mistralai/Ministral-3-8B-Instruct-2512-BF16 --revision fb3313d27dd71163eb24636a1845883489b542f2 --route hf --lora JustinGoodMachines/ministral-3-8b-feeling-lines-lora --seed 0 --out /tmp/feeling-eval/tuned-s0
+python3 -m pip install -r entry/eval/requirements.txt && python3 entry/eval/run_eval.py --bank entry/eval/heldout_bank.json --role tuned --model mistralai/Ministral-3-8B-Instruct-2512-BF16 --revision fb3313d27dd71163eb24636a1845883489b542f2 --route hf --lora JustinGoodMachines/ministral-3-8b-feeling-lines-lora --seed 0 --out /tmp/feeling-eval/tuned-s0
 ```
 
-Leave `VLLM_SERVER_URL` unset: the eval starts and stops its own vLLM servers. Our runs printed the line below for each server, with the port written as PORT and the adapter as its Hub repository (ours read a copy on a volume):
+Leave `VLLM_SERVER_URL` unset: the eval starts its own vLLM servers, printing these lines (port as PORT, adapter as its Hub repository):
 
 ```bash
 vllm serve mistralai/Ministral-3-8B-Instruct-2512-BF16 --host 127.0.0.1 --port PORT --seed 0 --max-model-len 4096 --gpu-memory-utilization 0.85 --max-logprobs 20 --revision fb3313d27dd71163eb24636a1845883489b542f2 --enable-lora --lora-modules tuned=JustinGoodMachines/ministral-3-8b-feeling-lines-lora --max-lora-rank 64 --config-format hf --load-format hf --tokenizer-mode hf

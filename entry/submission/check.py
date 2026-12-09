@@ -59,7 +59,7 @@ NUMBER = re.compile(r"(?<![\w.])-?\d+(?:\.\d+)?(?!\w|\.\d)")
 PLACEHOLDER = re.compile(r"<!--.*?-->", re.S)
 OUT_FLAG = re.compile(r"(?:^|\s)(--out|--output_dir|--output-dir)(?:=|\s+)(\S+)")
 MAX_WORDS, MAX_LINES = 650, 70  # "one page at most"
-PINNED_INSTALL = re.compile(r"^python3? -m pip install (?:--no-cache-dir )?-r \S*eval/requirements\.txt\s*&&\s*\S")
+PINNED_INSTALL = re.compile(r"^python3 -m pip install (?:--no-cache-dir )?-r \S*eval/requirements\.txt\s*&&\s*\S")
 
 
 def _walk(t, v, path, errors):
@@ -207,8 +207,11 @@ def check_manifest(m: dict, t: dict, repo: str | None, track: str | None, model:
         if key == "finetune.eval_command":
             # The eval image lacks a parquet reader; the FAQ allows a pinned install at the start of the command.
             if not PINNED_INSTALL.match(cmd.strip()):
-                errors.append(f"{key}: starts with the pinned install (python -m pip install -r "
+                errors.append(f"{key}: starts with the pinned install (python3 -m pip install -r "
                               "entry/eval/requirements.txt && ...)")
+            # The 1.3.0 vLLM image the eval runs in has python3 on PATH and no python.
+            if re.search(r"(?:^|&&|;|\|\|)\s*python\s", cmd):
+                errors.append(f"{key}: calls python, which the 1.3.0 vLLM image lacks; call python3")
             if re.search(r"\bVLLM_SERVER_URL=", cmd):
                 errors.append(f"{key}: leaves VLLM_SERVER_URL unset, so the eval starts and sizes its own server")
     res = m["result"]

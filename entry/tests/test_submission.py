@@ -26,7 +26,7 @@ SETTINGS = json.load(open(os.path.join(ENTRY, "eval", "eval_settings.json")))
 TRACK = "ft-mistral"
 # Where a command writes: an absolute folder outside any checkout, built from parts.
 OUT = os.path.join(tempfile.gettempdir(), "halo-test-out")
-PIN = "python -m pip install -r entry/eval/requirements.txt && "
+PIN = "python3 -m pip install -r entry/eval/requirements.txt && "
 # What run_eval.py records when it starts its own servers (vllm_io.Server.launch), as score.json timing.
 LAUNCH = {"launch_lines": "vllm serve mistralai/Ministral-3-8B-Instruct-2512-BF16 --host 127.0.0.1 --port 41233 --seed 0",
           "launch_general": "vllm serve mistralai/Ministral-3-8B-Instruct-2512-BF16 --host 127.0.0.1 --port 52011 --seed 0 "
@@ -155,10 +155,10 @@ class StrictCheckTests(Case):
             "an unknown partner": self.edited({"partner_tracks": ["aws"]}),
             "a script without an interpreter": self.edited({"run.command": "./run.sh"}),
             "a command over two lines": self.edited({"run.command": "python a.py\npython b.py"}),
-            "a token in a command": self.edited({"finetune.eval_command": PIN + "HF_TOKEN=x python e.py"}),
-            "an eval command without the pinned install": self.edited({"finetune.eval_command": "python e.py"}),
+            "a token in a command": self.edited({"finetune.eval_command": PIN + "HF_TOKEN=x python3 e.py"}),
+            "an eval command without the pinned install": self.edited({"finetune.eval_command": "python3 e.py"}),
             "an eval command that sets VLLM_SERVER_URL": self.edited(
-                {"finetune.eval_command": PIN + "VLLM_SERVER_URL=http://h:8000 python e.py"}),
+                {"finetune.eval_command": PIN + "VLLM_SERVER_URL=http://h:8000 python3 e.py"}),
             "logging to a service": self.edited({"finetune.command": "python t.py --report_to=wandb"}),
             "two repeats": self.edited({"result.repeats": 2}),
             "a malformed point": self.edited({"result.points": [{"label": "a", "baseline": "0.5", "value": 1}]}),
@@ -175,6 +175,14 @@ class StrictCheckTests(Case):
         for why, text in bad.items():
             with self.subTest(why):
                 self.assertTrue(self.errors(text), why)
+
+    def test_eval_command_calls_python3_not_python(self):
+        for cmd in (PIN + "python e.py", "python -m pip install -r entry/eval/requirements.txt && python3 e.py",
+                    PIN + "python3 a.py && python b.py"):
+            with self.subTest(cmd):
+                self.assertTrue(any("call python3" in e for e in self.errors(self.edited({"finetune.eval_command": cmd}))))
+        self.assertFalse(any("call python3" in e
+                             for e in self.errors(self.edited({"finetune.eval_command": PIN + "python3 e.py"}))))
 
     def test_output_paths_must_be_absolute_and_outside_the_repository(self):
         inside = os.path.join(self.repo, "out")
@@ -338,14 +346,15 @@ class FillTests(Case):
                 "description": "LoRA SFT of the base model on generated lines.",
                 "run_command": f"python entry/eval/run_eval.py --out {OUT}", "run_minutes": 25,
                 "checkpoint": "someone/model", "train_command": f"python scripts/training/sft.py cfg.yaml --output_dir={OUT}",
-                "dataset": "someone/data", "eval_command": PIN + f"python entry/eval/run_eval.py --out {OUT}",
+                "dataset": "someone/data", "eval_command": PIN + f"python3 entry/eval/run_eval.py --out {OUT}",
                 "eval_data": "someone/eval", "post": "https://x.com/someone/status/1",
                 "partner_used": "Modal for training; White Circle for an audit of lines.",
                 "partner_url": "https://huggingface.co/spaces/someone/demo", "trajectories": ["trajectories.tar.gz"],
                 "builds_on": [], "writeup": "https://huggingface.co/spaces/someone/writeup",
                 "agents": [{"name": "Claude Code", "model": "Claude Opus 5.5"}],
                 "limitations": "One model and one language.", "branch": "work",
-                "what_changed": "A LoRA adapter trained on generated lines."}
+                "what_changed": "A LoRA adapter trained on generated lines.",
+                "images": "Training runs in image A, the eval in image B"}
         rc = fill.main(self.fill_argv(full, final_review=True))
         self.assertEqual(rc, 0)
         rc = check.main(["--manifest", self.manifest, "--description", self.md, "--template", self.template,
@@ -357,7 +366,8 @@ class FillTests(Case):
         self.assertIn("Nothing.", md)
         self.assertTrue(load(open(self.manifest).read())["final_review"])
         # How to reproduce: the eval command, VLLM_SERVER_URL unset and the launch lines it printed
-        self.assertIn("```bash\n" + PIN + f"python entry/eval/run_eval.py --out {OUT}\n```", md)
+        self.assertIn("```bash\n" + PIN + f"python3 entry/eval/run_eval.py --out {OUT}\n```", md)
+        self.assertIn("about 25 minutes. Training runs in image A, the eval in image B.\n", md)
         self.assertIn(fill.EVAL_SERVER_NOTE, md)
         self.assertIn("vllm serve mistralai/Ministral-3-8B-Instruct-2512-BF16 --host 127.0.0.1 --port PORT --seed 0\n", md)
         self.assertIn("--port PORT --seed 0 --enable-lora --lora-modules tuned=adapter\n```", md)
