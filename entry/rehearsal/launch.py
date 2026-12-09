@@ -125,7 +125,8 @@ def prepare(phase: str, role: str, bundle: str, worst_usd: float, spend_dir: str
     if key not in subs:
         raise Refused(f"no substitutions for phase {phase} role {role}")
     line = gate(spent_usd(spend_dir), worst_usd)
-    return {"head": head, "gate": line, "settings": {"role": role, "substitutions": subs[key], "collect": COLLECT}}
+    return {"head": head, "gate": line, "settings": {"role": role, "substitutions": subs[key], "collect": COLLECT,
+                             "checkout_on_pythonpath": phase == "train"}}
 
 
 def default_paths() -> dict:

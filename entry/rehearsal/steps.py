@@ -171,7 +171,7 @@ class Phase:
         machine = subprocess.run(["bash", "-c", "nvidia-smi --query-gpu=name,memory.total,driver_version "
                                   "--format=csv,noheader; nproc; df -h . | tail -n 1"],
                                  cwd=self.work, capture_output=True, text=True, env=self.env, check=False).stdout
-        return {"head": head, "clone": clone, "rows": self.rows, "token_seen": any("TOKEN" in k for k in self.env),
+        return {"head": head, "clone": clone, "rows": self.rows, "token_seen": any("TOKEN" in k for k in self.env), "pythonpath": self.env.get("PYTHONPATH"),
                 "machine": machine, "gpu_memory": self.gpu_memory, "eval_memory": self.eval_memory,
                 "logs": self.logs, "commands": commands}
 
@@ -191,13 +191,17 @@ def checkout(work: str, bundle: str, head: str, env: dict) -> tuple[str, dict]:
 
 def run_phase(phase: str, bundle: str, head: str, work: str, env: dict, settings: dict, runner=run_shell) -> dict:
     """One phase in the current container. settings: {"role": "tuned"|"base", "substitutions": [...],
-    "collect": [file names to return from the output folders]}. env is the
+    "collect": [file names to return from the output folders], "checkout_on_pythonpath": bool}. env is the
     environment every command gets; token and server variables are dropped from it."""
     if phase not in ("train", "eval"):
         raise PhaseRefused(f"unknown phase {phase}")
     env = {k: v for k, v in env.items() if k not in SERVER_VARS and "TOKEN" not in k}
     os.makedirs(work, exist_ok=True)
     fork, clone = checkout(work, bundle, head, env)
+    if settings.get("checkout_on_pythonpath"):
+        # The judges mount the checkout where the image's PYTHONPATH points, so the checkout's own halo package is
+        # the one a command imports, not the copy baked into the image.
+        env = env | {"PYTHONPATH": fork}
     ph = Phase(work, env, fork, runner, settings.get("collect") or ())
     if clone["exit"] != 0:
         return ph.result("", clone, {})

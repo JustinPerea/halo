@@ -117,6 +117,16 @@ class TrainPhase(unittest.TestCase):
             r = steps.run_phase("train", os.path.join(d, "missing.bundle"), f.head, os.path.join(d, "w"), f.env, {})
             self.assertTrue(r["clone"]["stderr_tail"])
 
+    def test_the_checkout_can_stand_where_the_images_pythonpath_points(self):
+        with tempfile.TemporaryDirectory() as d:
+            f = Fork(d, run='echo "pp=$PYTHONPATH"')
+            env = dict(f.env, PYTHONPATH="/image/copy")
+            kept = f.run("train", env=env)
+            self.assertIn("pp=/image/copy", kept["logs"]["run_command"])
+            r = f.run("train", {"checkout_on_pythonpath": True}, env=env)
+            self.assertIn("pp=" + os.path.join(d, "work-train", "fork"), r["logs"]["run_command"])
+            self.assertEqual(r["pythonpath"], os.path.join(d, "work-train", "fork"))
+
     def test_a_different_finetune_command_runs_too(self):
         with tempfile.TemporaryDirectory() as d:
             f = Fork(d, train="echo second")
@@ -335,6 +345,7 @@ class Launch(unittest.TestCase):
         self.assertEqual(plan["head"], f.head)
         self.assertIn("ok", plan["gate"])
         self.assertEqual([s["literal"] for s in plan["settings"]["substitutions"]], ["org/adapter"])
+        self.assertFalse(plan["settings"]["checkout_on_pythonpath"])  # the eval image keeps its own PYTHONPATH
         git("-C", f.src, "commit", "-q", "--allow-empty", "-m", "later")
         git("-C", f.src, "update-ref", "refs/remotes/origin/ft-mistral", "HEAD")
         with self.assertRaises(launch.Refused):
