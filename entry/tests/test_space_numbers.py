@@ -11,6 +11,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(os.path.dirname(HERE), "space"))
 sys.path.insert(0, HERE)
 import build_numbers as bn  # noqa: E402
+import local_paths  # noqa: E402
 import fixture_numbers as fx  # noqa: E402
 
 
@@ -101,11 +102,17 @@ class BuildTests(NumbersCase):
     def test_no_source_or_value_carries_a_local_path(self):
         nums = self.build()
         text = json.dumps(nums)
-        for bad in (os.path.dirname(os.path.expanduser("~")) + os.sep, ".cache/halo-vis", "~/", self.t):
+        for bad in (*local_paths.local_path_markers(), self.t):
             self.assertNotIn(bad, text)
         for f in walk(nums, []):
             for name in f["source"].get("files") or [f["source"]["file"]]:
                 self.assertFalse(os.path.isabs(name) or name.startswith("~"), name)
+
+    def test_each_fixed_prefix_is_refused_in_numbers_json(self):
+        for marker in local_paths.FIXED_MARKERS:
+            with mock.patch.object(bn, "count", lambda v, m=marker: m + "x"):
+                with self.assertRaisesRegex(bn.NumbersError, "local path"):
+                    self.build()
 
     def test_a_source_outside_the_run_root_is_refused(self):
         with self.assertRaisesRegex(bn.NumbersError, "outside the run root"):

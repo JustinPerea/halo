@@ -18,6 +18,7 @@ ENTRY = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SPACE = os.path.join(ENTRY, "space")
 sys.path.insert(0, SPACE)
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import local_paths  # noqa: E402
 import publish_space as ps  # noqa: E402
 from test_space_vendor import MEMBERS, synthetic_tarball  # noqa: E402
 import fixture_numbers as fx  # noqa: E402
@@ -197,14 +198,20 @@ class StageTests(StageCase):
         self.assertNotEqual(code, 0)
         self.assertIn("text_train.json", err)
 
-    def test_the_stage_scan_refuses_a_local_path(self):
-        home_parent = os.path.dirname(os.path.expanduser("~")) + os.sep
-        for text in (('{"x": "%ssomeone/file"}' % home_parent).encode(), b'{"x": "~/.cache/halo-vis/runs"}'):
-            folder = os.path.join(self.t, "scan")
-            os.makedirs(folder, exist_ok=True)
+    def test_the_stage_scan_refuses_every_fixed_prefix_and_the_home_path(self):
+        folder = os.path.join(self.t, "scan")
+        os.makedirs(folder, exist_ok=True)
+        for marker in (*local_paths.FIXED_MARKERS, os.path.expanduser("~")):
             with open(os.path.join(folder, "n.json"), "wb") as f:
-                f.write(text)
-            self.assertEqual(ps.scan_stage(folder, []), ["n.json: a local path"])
+                f.write(('{"x": "%ssomeone/file"}' % marker).encode())
+            self.assertEqual(ps.scan_stage(folder, []), ["n.json: a local path"], marker)
+
+    def test_a_home_whose_parent_is_the_root_gives_no_separator_pattern(self):
+        for home in ("/", "//", "\\", ""):
+            markers = local_paths.local_path_markers(home)
+            self.assertEqual(markers, local_paths.local_path_markers("/some/where")[:-1])
+            self.assertTrue(all(m.strip("/\\") for m in markers))
+        self.assertIsNone(local_paths.find_local_path(b"a/b/c and /usr/lib", "/"))
 
     def test_export_root_picks_the_folder_by_build(self):
         root = os.path.join(self.t, "root")

@@ -22,16 +22,18 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ENTRY = os.path.dirname(HERE)
 if ENTRY not in sys.path:
     sys.path.insert(0, ENTRY)
+if HERE not in sys.path:
+    sys.path.insert(0, HERE)
 
 from cards import fill_cards  # noqa: E402
 from eval import report_scores, run_eval  # noqa: E402
+from local_paths import find_local_path  # noqa: E402
 from submission import fill  # noqa: E402
 
 ROLES = ("base", "tuned")
 SCORE_SETS = ("eval", "fresh", "all")
 SET_LABELS = {"ifeval": "IFEval", "gsm8k": "GSM8K", "mmlu_pro": "MMLU-Pro", "bfcl": "BFCL"}
 HOME = os.path.expanduser("~")
-HOME_PARENT = os.path.dirname(HOME) + os.sep
 DEFAULT_ROOT = os.path.join(HOME, ".cache", "halo-vis")
 SHORT = 12
 
@@ -81,6 +83,19 @@ def relativise(node, root: str):
     elif isinstance(node, list):
         for v in node:
             relativise(v, root)
+
+
+def strings(node):
+    """Every string in a figure tree, keys included."""
+    if isinstance(node, dict):
+        for k, v in node.items():
+            yield k
+            yield from strings(v)
+    elif isinstance(node, list):
+        for v in node:
+            yield from strings(v)
+    elif isinstance(node, str):
+        yield node
 
 
 def get_field(obj, field: str):
@@ -262,9 +277,9 @@ def build(export_dir: str, runs_root: str, pin: str, hub: str, choice: str, proj
     nums["positions"]["coords_sha256"]["display"] = abbreviated(nums["positions"]["coords_sha256"]["value"])
     relativise(nums, root)
     text = json.dumps(nums, indent=1)
-    for bad in (HOME_PARENT, ".cache/halo-vis", "~/"):
-        if bad in text:
-            raise NumbersError(f"numbers.json would carry a local path ({bad})")
+    bad = find_local_path("\n".join(strings(nums)))
+    if bad:
+        raise NumbersError(f"numbers.json would carry a local path ({bad})")
     with open(out, "w", encoding="utf-8") as f:
         f.write(text)
         f.write("\n")

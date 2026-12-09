@@ -34,6 +34,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 import build_field  # noqa: E402
 import build_numbers  # noqa: E402
+from local_paths import find_local_path  # noqa: E402
 from cards.publish_adapter import PublishError, read_json  # noqa: E402
 from submission import fill  # noqa: E402
 
@@ -115,7 +116,7 @@ def read_names(path: str) -> list:
         return [ln.strip().lower().encode() for ln in f if ln.strip()]
 
 
-LOCAL_PATHS = ((os.path.dirname(os.path.expanduser("~")) + os.sep).encode(), b".cache/halo-vis")
+BINARY_SUFFIXES = (".f32", ".u8", ".u16")  # packed numbers: a two-byte marker turns up in them by chance
 
 
 def scan_stage(folder: str, names: list) -> list:
@@ -132,7 +133,7 @@ def scan_stage(folder: str, names: list) -> list:
                 problems.append(f"{rel}: a forbidden name")
             if TOKEN_SHAPE.search(blob):
                 problems.append(f"{rel}: a token-shaped string")
-            if any(path in blob for path in LOCAL_PATHS):
+            if not fn.endswith(BINARY_SUFFIXES) and find_local_path(blob):
                 problems.append(f"{rel}: a local path")
     return problems
 
