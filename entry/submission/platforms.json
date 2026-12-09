@@ -35,7 +35,7 @@
       "key": "white-circle",
       "ledger": "whitecircle",
       "name": "White Circle",
-      "what": "An audit, not a reward. One policy with four rules checked each line alone: names the feeling outright, states a number or meter name, steps out of character, narrates. It read the 3,885 training rows of the submitted dataset; a sample of the held-out eval's lines from the base model and data4-sft-det-1, the candidate before the variants (seed 0, first sample of each eval item, 600 lines each); the submitted model, V1, was chosen after the audits and was not audited; the lines the base model and two fine-tuned candidates wrote on the dev pairs (1,800 lines a pass); and control lines written to break each rule. Nothing in training read its results, and it was not used as an RL reward: the entry runs no RL. Its verdicts were not fully repeatable over two passes on the same lines.",
+      "what": "An audit, not a reward. One policy with four rules checked each line alone: names the feeling outright, states a number or meter name, steps out of character, narrates. It read the 3,885 training rows of the submitted dataset; a sample of the held-out eval's lines from the base model, data4-sft-det-1 (the candidate before the variants) and the submitted model V1 (seed 0, first sample of each eval item, 600 lines each); the lines the base model and two fine-tuned candidates wrote on the dev pairs (1,800 lines a pass); and control lines written to break each rule. Nothing in training read its results, and it was not used as an RL reward: the entry runs no RL. Its verdicts were not fully repeatable over two passes on the same lines.",
       "code": [
         "entry/wc_audit/"
       ]
