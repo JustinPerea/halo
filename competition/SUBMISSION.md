@@ -19,12 +19,12 @@ A dataset and a training recipe, in `entry/`; Halo's own code is unchanged. A ga
 
 ## Result
 
-- reactivity pair score: the share of pairs whose high-reactivity line the judge reads as the stronger, a tie counting half (share of pairs): 0.511634 for the base model, 0.746466 fine-tuned; mean of 3 eval seeds each; training seed 42. Judge not validated: against the team lead's labels the judge scored 48 of 63 (0.762) on decided pairs, a tie counting half, under the pass mark of 0.8; under 0.8 by writer: teacher lines 38 of 49 (0.776), base model lines 10 of 14 (0.714).
+- reactivity pair score: the share of pairs whose high-reactivity line the judge reads as the stronger, a tie counting half (share of pairs): 0.511634 for the base model, 0.736566 fine-tuned; mean of 3 eval seeds each; training seed 42. Judge not validated: against the team lead's labels the judge scored 48 of 63 (0.762) on decided pairs, a tie counting half, under the pass mark of 0.8; under 0.8 by writer: teacher lines 38 of 49 (0.776), base model lines 10 of 14 (0.714).
 - Conditions: 600 pairs (300 eval, 300 fresh), 3 lines per item; sampling temperature 0.7, top-p 0.8, top-k 20, max tokens 60; judge google/gemma-4-12B-it at revision 43c9d014b231474fa7212dbb48a762566c2b255d; eval seeds 0, 1, 2; judge not validated: against the team lead's labels the judge scored 48 of 63 (0.762) on decided pairs, a tie counting half, under the pass mark of 0.8; under 0.8 by writer: teacher lines 38 of 49 (0.776), base model lines 10 of 14 (0.714).
 - Hardware: 1 × H100.
-- eval seed 0 (judge not validated): 0.5072 base, 0.7461 fine-tuned.
-- eval seed 1 (judge not validated): 0.5194 base, 0.7458 fine-tuned.
-- eval seed 2 (judge not validated): 0.5083 base, 0.7475 fine-tuned.
+- eval seed 0 (judge not validated): 0.5072 base, 0.7483 fine-tuned.
+- eval seed 1 (judge not validated): 0.5194 base, 0.7317 fine-tuned.
+- eval seed 2 (judge not validated): 0.5083 base, 0.7297 fine-tuned.
 
 ## How to reproduce
 

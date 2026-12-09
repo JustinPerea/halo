@@ -72,7 +72,7 @@ class CardsTest(unittest.TestCase):
         self.assertIn(f"| Base model revision | `{TP['models'][BASE]['revision']}` |", m)
         self.assertIn("0.74 [0.69, 0.79] over 600 pairs", m)
         self.assertIn("| gsm8k | 200 | 0.81 | 0.8 | -0.01 | [-0.04, 0.02] |", m)
-        self.assertIn("`lora_r` | 64", m)
+        self.assertIn("`lora_r` | 16", m)
         rows = [json.loads(x) for x in open(os.path.join(self.run_dir, "dataset", "data", "train.jsonl"))]
         self.assertIn(f"| rows | {len(rows)} |", d)
         self.assertIn("train bank: kinds | mock: mock/teacher", d)

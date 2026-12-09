@@ -26,7 +26,9 @@ class ConfigTests(unittest.TestCase):
     def test_settings_from_the_brief(self):
         c = self.cfg
         self.assertEqual(c["model_name_or_path"], "Qwen/Qwen3-4B-Instruct-2507")
-        self.assertEqual((c["lora_r"], c["lora_alpha"], c["learning_rate"]), (64, 128, 1e-4))
+        # Rank 16 and alpha 32 since 8 December: variant V1, chosen under notes/training/variants-rule.json (data4's
+        # recipe had 64 and 128).
+        self.assertEqual((c["lora_r"], c["lora_alpha"], c["learning_rate"]), (16, 32, 1e-4))
         self.assertEqual(c["assistant_message_template"], "<|im_start|>assistant\n")
         self.assertEqual(c["conversation_field"], "messages")
         self.assertEqual((c["eval_strategy"], c["report_to"]), ("no", "none"))
@@ -39,6 +41,12 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual(c["num_train_epochs"], 2.0)
         tp = yaml.safe_load(open(os.path.join(ENTRY, "cards", "third_party.json")))
         self.assertEqual(c["model_revision"], tp["models"][c["model_name_or_path"]]["revision"])
+
+    def test_recipe_is_the_chosen_variant(self):
+        """The submitted recipe holds the same settings as sft_v1_rank16.yaml, the config the chosen adapter was
+        trained with."""
+        with open(os.path.join(os.path.dirname(CONFIG), "sft_v1_rank16.yaml"), encoding="utf-8") as f:
+            self.assertEqual(self.cfg, yaml.safe_load(f))
 
     @unittest.skipUnless(os.path.exists(EXAMPLE), "the private Halo copy is not next to this worktree")
     def test_keys_are_the_examples_or_standard(self):

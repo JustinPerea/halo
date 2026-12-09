@@ -23,8 +23,8 @@ assistant_message_template: "<|im_start|>assistant\n"
 
 # --- LoRA ---
 use_peft: true
-lora_r: 64
-lora_alpha: 128
+lora_r: 16
+lora_alpha: 32
 lora_target_modules:
 - q_proj
 - k_proj

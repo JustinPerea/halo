@@ -1,0 +1,76 @@
+# Variant V1-rank16 (notes/training/variants-rule.json): the incumbent recipe with lora_r 16 and lora_alpha 32 only.
+# LoRA SFT of Qwen3-4B-Instruct-2507 on the feeling-lines dataset (entry/datagen, dataset/halo_train.jsonl).
+# Started from Halo's examples/sft/qwen3/qwen3-4b-ultrachat-lora.yaml. Changed from it: the dataset; no held-out
+# split and no eval during training (the entry's eval runs on its own seeds afterwards); no logging service;
+# fixed seeds and full_determinism. Every key here is one the example already uses or one of the trainer's
+# standard arguments.
+# Batch, epochs and warmup: see the Training section.
+# Launch (inside the Halo image, from /workspace):
+#   PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True python scripts/training/sft.py <this config>
+# The dataset line is rewritten by entry/train/with_dataset.py for a run on a local copy; the command line
+# cannot set it.
+
+# --- Model ---
+model_name_or_path: Qwen/Qwen3-4B-Instruct-2507
+# The base model's revision, the one the pilot and the eval read. model_revision is TRL's ModelConfig field; that
+# Halo's sft.py passes it through is checked in the first GPU session (rehearsal/CHECKLIST.md).
+model_revision: cdbee75f17c01a7cc42f958dc650907174af0554
+
+# --- Dataset ---
+dataset:
+- DATASET_PLACEHOLDER
+conversation_field: messages
+assistant_message_template: "<|im_start|>assistant\n"
+
+# --- LoRA ---
+use_peft: true
+lora_r: 16
+lora_alpha: 32
+lora_target_modules:
+- q_proj
+- k_proj
+- v_proj
+- o_proj
+- gate_proj
+- up_proj
+- down_proj
+
+# --- Training ---
+# One packed row of max_length per micro-batch, 2 per optimizer step: 2 x 4,096 = 8,192 token slots a step, about
+# 60 of our rows (about 130 tokens each, train/check_dataset.py). Halo merges a packed batch above 1 into one row
+# of up to batch x max_length (halo/data/collators/collator_rules.py), so batch 1 states the packs directly.
+# The example's 16 packs a step suit long chat rows: on data-2's 2,357 rows they gave 7 steps an epoch, inside a
+# warmup of 32 (Halo coordinator, 7 December: accumulation 2, 2 epochs, warmup about 5% of the steps).
+# warmup_steps is set from the built dataset: check_dataset.py prints warmup_at_5_percent.
+per_device_train_batch_size: 1
+gradient_accumulation_steps: 2
+num_train_epochs: 2.0
+gradient_checkpointing_kwargs:
+  use_reentrant: false
+learning_rate: 1.0e-04
+lr_scheduler_type: cosine
+warmup_steps: 6  # estimate for about 4,000 rows (about 128 steps); reset from the built dataset
+seed: 42
+# Deterministic kernels and cuBLAS workspace (a standard trainer argument; Halo 1.3.0's script entry point also sets
+# FLASH_ATTENTION_DETERMINISTIC). Two runs gave bitwise identical adapters and step losses, at 1.5-1.6x the
+# training time (runs data3-sft-det-1 and -2, notes/training).
+full_determinism: true
+data_seed: 42
+
+# --- Sequence Length & Packing ---
+max_length: 4096
+packing: true
+
+# --- Output ---
+output_dir: checkpoints/sft-feeling-lines-lora
+eval_strategy: "no"
+save_total_limit: 3
+save_only_model: true
+
+# --- Logging ---
+logging_steps: 1
+logging_first_step: true
+report_to: none
+
+# --- Data ---
+dataloader_num_workers: 4
