@@ -33,11 +33,14 @@ No secret is attached: the model and data are public, as in the judges' rerun.
 """
 from __future__ import annotations
 
+import filecmp
 import hashlib
 import json
 import shlex
+import shutil
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import modal
@@ -98,7 +101,8 @@ TIMEOUTS = {
     "dev_lines_remote": 60 * 60,
     "eval_order_remote": 90 * 60,
     "dev_judge_remote": 60 * 60,
-    "eval_seed_remote": 150 * 60,
+    "eval_seed_remote": 45 * 60,
+    "rescore_remote": 20 * 60,
 }
 
 app = modal.App("feeling-lines-ministral")
@@ -295,7 +299,6 @@ def dev_lines_remote(items_rel: str, pairs_rel: str, bank_rel: str, run: str, ro
     """The eval command's lines step on given items (eval/dev_items.py: dev seeds, training bank), for the base
     (role base) or the base with a trained adapter (role tuned). No judge and no score. serve_args is the JSON list
     of one serving route's flags, given to the generation server for both roles."""
-    import shutil
     _dirs()
     out = Path(MNT) / "runs" / run / f"dev-{role}"
     out.mkdir(parents=True, exist_ok=True)
@@ -336,7 +339,6 @@ def dev_judge_remote(items_rel: str, lines_rel: str, pairs_rel: str, bank_rel: s
                      adapter_rel: str) -> int:
     """The eval command's judge and score steps on dev lines already written (no generation), into
     runs/<run>/dev-judge-<label>. adapter_rel only labels the run (run.json, score.json): no step here loads it."""
-    import shutil
     _dirs()
     out = Path(MNT) / "runs" / run / f"dev-judge-{label}"
     out.mkdir(parents=True, exist_ok=True)
@@ -356,9 +358,11 @@ def dev_judge_remote(items_rel: str, lines_rel: str, pairs_rel: str, bank_rel: s
 
 
 @app.function(image=eval_image, gpu=GPU, volumes={MNT: volume}, timeout=TIMEOUTS["eval_seed_remote"])
-def eval_seed_remote(bank_rel: str, settings_rel: str, run: str, role: str, adapter_rel: str, seed: int) -> int:
+def eval_seed_remote(bank_rel: str, settings_rel: str, run: str, role: str, adapter_rel: str, seed: int,
+                     route: str) -> int:
     """The eval command end to end on one GPU for one role and one seed, as the judges rerun it, into
-    runs/<run>/eval-<role>-seed<seed>. The fine-tuned role needs frozen settings (run_eval refuses otherwise)."""
+    runs/<run>/eval-<role>-seed<seed>, serving on the named route. The fine-tuned role needs frozen settings
+    (run_eval refuses otherwise)."""
     _dirs()
     out = Path(MNT) / "runs" / run / f"eval-{role}-seed{seed}"
     log = Path(MNT) / "runs" / run / f"eval-{role}-seed{seed}.log"
@@ -366,7 +370,42 @@ def eval_seed_remote(bank_rel: str, settings_rel: str, run: str, role: str, adap
     if rc == 0:
         cmd = (f"cd {ENTRY_CODE} && nvidia-smi --query-gpu=name,memory.total --format=csv && "
                f"time python eval/run_eval.py --settings {MNT}/{settings_rel} --bank {MNT}/{bank_rel} "
-               f"--role {role} --model {BASE_MODEL} --revision {BASE_REVISION} --seed {seed} --out {out}")
+               f"--role {role} --model {BASE_MODEL} --revision {BASE_REVISION} --seed {seed} "
+               f"--route {shlex.quote(route)} --out {out}")
+        if role == "tuned":
+            cmd += f" --lora {MNT}/{adapter_rel}"
+        rc = _run(["bash", "-c", cmd], log)
+    volume.commit()
+    return _result(rc)
+
+
+@app.function(image=eval_image, gpu=GPU, volumes={MNT: volume}, timeout=TIMEOUTS["rescore_remote"])
+def rescore_remote(bank_rel: str, settings_rel: str, run: str, label: str, role: str, adapter_rel: str, seed: int,
+                   route: str) -> int:
+    """A scored eval run judged again under other settings: its items, lines and pairs are copied into
+    runs/<run>/rescore-<label>-<role>-seed<seed> and only the judge and score steps run there, so the lines the
+    first judge read are the lines this one reads. adapter_rel only labels a tuned run: no step here loads it."""
+    _dirs()
+    if not label:
+        print("rescore: a label is needed")
+        return _result(2)
+    src = Path(MNT) / "runs" / run / f"eval-{role}-seed{seed}"
+    out = Path(MNT) / "runs" / run / f"rescore-{label}-{role}-seed{seed}"
+    log = Path(MNT) / "runs" / run / f"rescore-{label}-{role}-seed{seed}.log"
+    if (out / "score.json").exists():
+        print(f"rescore: {out} already holds a score; nothing to do")
+        return _result(0)
+    out.mkdir(parents=True, exist_ok=True)
+    for name in ("items.jsonl", "lines.jsonl", "pairs.json"):
+        if (out / name).exists() and not filecmp.cmp(src / name, out / name, shallow=False):
+            print(f"rescore: {out / name} differs from {src / name}; this folder holds another run")
+            return _result(2)
+        shutil.copy2(src / name, out / name)
+    rc = _run(["python", "-m", "pip", "install", "--no-cache-dir", "-r", f"{ENTRY_CODE}/eval/requirements.txt"], log)
+    if rc == 0:
+        cmd = (f"cd {ENTRY_CODE} && python eval/run_eval.py --steps judge,score --settings {MNT}/{settings_rel} "
+               f"--bank {MNT}/{bank_rel} --role {role} --model {BASE_MODEL} --revision {BASE_REVISION} "
+               f"--seed {seed} --route {shlex.quote(route)} --out {out}")
         if role == "tuned":
             cmd += f" --lora {MNT}/{adapter_rel}"
         rc = _run(["bash", "-c", cmd], log)
@@ -429,7 +468,6 @@ def general_parity(run: str, limit: int = 0, sides: str = "transformers,vllm", p
         raise SystemExit(f"zero adapter: exit code {rc}")
     fns = {"transformers": general_transformers, "vllm": general_vllm}
     # The sides run at once, each in its own thread, so each record times its own call.
-    from concurrent.futures import ThreadPoolExecutor
     with ThreadPoolExecutor(len(sides.split(","))) as pool:
         futs = {k: pool.submit(_recorded, fns[k], f"general_{k}", GPU, purpose, run, limit or None)
                 for k in sides.split(",")}
@@ -447,7 +485,6 @@ def general_check(run: str, adapter_run: str, checkpoint: str = "", seeds: str =
     rel = _last_checkpoint(adapter_run, checkpoint)
     purpose = purpose or f"general check {run}: base and {rel}"
     print(f"adapter {VOLUME}:/{rel}")
-    from concurrent.futures import ThreadPoolExecutor
     seed_list = [int(x) for x in seeds.split(",")]
     with ThreadPoolExecutor(len(seed_list)) as pool:
         futs = {k: pool.submit(_recorded, general_vllm_adapter, "general_vllm_adapter", GPU, f"{purpose}, seed {k}",
@@ -504,7 +541,6 @@ def dev_lines(items_dir: str, bank: str, run: str, adapter_run: str = "", checkp
     if rel:
         print(f"adapter {VOLUME}:/{rel}")
     print(f"route {route_name}: {' '.join(flags)}")
-    from concurrent.futures import ThreadPoolExecutor
     with ThreadPoolExecutor(len(wanted)) as pool:
         futs = {role: pool.submit(_recorded, dev_lines_remote, "dev_lines_remote", GPU, f"{purpose}, {role}",
                                   items_rel, pairs_rel, bank_rel, run, role, rel, json.dumps(flags))
@@ -541,7 +577,6 @@ def dev_judge(spec: str, bank: str, run: str, purpose: str = "", adapter_stage: 
         adapter = _last_checkpoint(e["adapter_run"], stage=adapter_stage) if e["adapter_run"] else ""
         jobs.append((e["label"], rels, e["role"], adapter))
     purpose = purpose or f"dev judging {run}"
-    from concurrent.futures import ThreadPoolExecutor
     with ThreadPoolExecutor(len(jobs)) as pool:
         futs = {label: pool.submit(_recorded, dev_judge_remote, "dev_judge_remote", GPU, f"{purpose}, {label}",
                                    *rels, bank_rel, run, label, role, adapter) for label, rels, role, adapter in jobs}
@@ -553,27 +588,55 @@ def dev_judge(spec: str, bank: str, run: str, purpose: str = "", adapter_stage: 
 
 @app.local_entrypoint()
 def eval_seeds(bank: str, settings: str, run: str, adapter_run: str, checkpoint: str = "", seeds: str = "0,1,2",
-               roles: str = "base,tuned", purpose: str = "") -> None:
-    """The eval command for each role and seed, one container each, all at once. Refuses before any GPU starts
-    when the fine-tuned role is asked for and SETTINGS is not frozen."""
-    import json
+               roles: str = "base,tuned", route: str = "", purpose: str = "") -> None:
+    """The eval command for each role and seed, one container each, all at once, on one route of
+    eval/serve_routes.json (--route NAME, else its chosen route). Refuses before any GPU starts when the
+    fine-tuned role is asked for and SETTINGS is not frozen."""
     wanted = [r for r in roles.split(",") if r]
     if not wanted or any(r not in ("base", "tuned") for r in wanted):
         raise SystemExit(f"--roles takes base and/or tuned, not {roles!r}")
     if "tuned" in wanted and not json.loads(Path(settings).read_text()).get("frozen"):
         raise SystemExit(f"{settings} is not frozen; the fine-tuned model is not run on the held-out bank")
     seed_list = [int(x) for x in seeds.split(",") if x != ""]
+    route_name, _ = _route_flags(route)
     adapter = _last_checkpoint(adapter_run, checkpoint) if "tuned" in wanted else ""
     bank_rel, settings_rel = _upload(bank), _upload(settings)
-    purpose = purpose or f"eval {run}"
+    purpose = purpose or f"eval {run} on route {route_name}"
     jobs = [(r, s) for r in wanted for s in seed_list]
-    from concurrent.futures import ThreadPoolExecutor
     with ThreadPoolExecutor(len(jobs)) as pool:
         futs = {f"{r}-seed{s}": pool.submit(_recorded, eval_seed_remote, "eval_seed_remote", GPU,
-                                            f"{purpose}, {r}, seed {s}", bank_rel, settings_rel, run, r, adapter, s)
+                                            f"{purpose}, {r}, seed {s}", bank_rel, settings_rel, run, r, adapter, s, route_name)
                 for r, s in jobs}
         codes = {k: f.result() for k, f in futs.items()}
-    print(f"eval seeds: exit codes {codes}; scores at {VOLUME}:/runs/{run}/eval-*-seed*/score.json")
+    print(f"eval seeds on route {route_name}: exit codes {codes}; scores at {VOLUME}:/runs/{run}/eval-*-seed*/score.json")
+    if any(codes.values()):
+        raise SystemExit(1)
+
+
+@app.local_entrypoint()
+def rescore(run: str, label: str, settings: str, bank: str, adapter_run: str = "", checkpoint: str = "",
+            seeds: str = "0,1,2", roles: str = "base,tuned", route: str = "", purpose: str = "") -> None:
+    """Judge the scored eval runs of RUN again under SETTINGS, one container per role and seed: judge and score
+    only, on copies of the saved lines, into runs/<run>/rescore-<label>-<role>-seed<N>. Refuses before any GPU
+    starts without a label, or when the fine-tuned role is asked for and SETTINGS is not frozen."""
+    wanted = [r for r in roles.split(",") if r]
+    if not label or not wanted or any(r not in ("base", "tuned") for r in wanted):
+        raise SystemExit(f"--label is needed and --roles takes base and/or tuned, not {roles!r}")
+    if "tuned" in wanted and not json.loads(Path(settings).read_text()).get("frozen"):
+        raise SystemExit(f"{settings} is not frozen; the fine-tuned model is not run on the held-out bank")
+    seed_list = [int(x) for x in seeds.split(",") if x != ""]
+    route_name, _ = _route_flags(route)
+    adapter = _last_checkpoint(adapter_run, checkpoint) if "tuned" in wanted else ""
+    bank_rel, settings_rel = _upload(bank), _upload(settings)
+    purpose = purpose or f"rescore {run} as {label} on route {route_name}"
+    jobs = [(r, s) for r in wanted for s in seed_list]
+    with ThreadPoolExecutor(len(jobs)) as pool:
+        futs = {f"{r}-seed{s}": pool.submit(_recorded, rescore_remote, "rescore_remote", GPU,
+                                            f"{purpose}, {r}, seed {s}", bank_rel, settings_rel, run, label, r,
+                                            adapter, s, route_name)
+                for r, s in jobs}
+        codes = {k: f.result() for k, f in futs.items()}
+    print(f"rescore: exit codes {codes}; scores at {VOLUME}:/runs/{run}/rescore-{label}-*-seed*/score.json")
     if any(codes.values()):
         raise SystemExit(1)
 

@@ -242,6 +242,47 @@ class RouteTests(unittest.TestCase):
         self.assertIn("json.loads(serve_args)", self.src)
 
 
+class EvalJobTests(unittest.TestCase):
+    """The eval and rescore jobs name the serving route and are bounded for the spend guard (D-07, D-13)."""
+
+    def setUp(self):
+        self.src = open(os.path.join(TRAIN, "modal_app.py")).read()
+        self.tree = ast.parse(self.src)
+
+    def fn(self, name):
+        node = next(n for n in self.tree.body if isinstance(n, ast.FunctionDef) and n.name == name)
+        return node, ast.get_source_segment(self.src, node)
+
+    def test_eval_seed_job_carries_the_route(self):
+        node, text = self.fn("eval_seed_remote")
+        self.assertEqual(node.args.args[-1].arg, "route")
+        self.assertIn("--route {shlex.quote(route)}", text)
+
+    def test_eval_seeds_resolves_the_route_name_and_passes_it_to_every_job(self):
+        node, text = self.fn("eval_seeds")
+        self.assertEqual(node.args.defaults[-len(node.args.defaults):][-1].value, "")
+        self.assertIn("route_name, _ = _route_flags(route)", text)
+        self.assertIn("run, r, adapter, s, route_name", text)
+
+    def test_bounds(self):
+        self.assertIn('"eval_seed_remote": 45 * 60', self.src)
+        self.assertIn('"rescore_remote": 20 * 60', self.src)
+
+    def test_rescore_copies_the_three_files_and_runs_judge_and_score_only(self):
+        _, text = self.fn("rescore_remote")
+        self.assertIn('("items.jsonl", "lines.jsonl", "pairs.json")', text)
+        self.assertIn("--steps judge,score", text)
+        self.assertIn("--route {shlex.quote(route)}", text)
+        self.assertIn("shutil.copy2", text)
+        self.assertIn("score.json", text)
+
+    def test_rescore_entrypoint_exists(self):
+        node, text = self.fn("rescore")
+        names = [a.arg for a in node.args.args]
+        self.assertEqual(names[:5], ["run", "label", "settings", "bank", "adapter_run"])
+        self.assertIn("rescore_remote", text)
+
+
 class EvalImageTests(unittest.TestCase):
     """The vLLM image is set up as Halo's Modal guide says: Modal's client installed into it, its own PYTHONPATH
     kept (the first entry loads Halo's vLLM patches), and a `python` on the path, without which Modal cannot read
