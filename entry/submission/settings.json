@@ -1,5 +1,5 @@
 {
-  "about": "Values of the manifest that are decided rather than measured, for fill.py. null leaves a field as the manifest has it. Paths are as they are in the competition fork, where this folder is entry/. run_hardware is the GPU every training run uses (train/modal_app.py, gpu H100); metric and unit describe eval/run_eval.py's score (eval/USAGE.md, Output). builds_on is made from cards/third_party.json (every model and dataset used, with revision and licence). generated_with is spelled as the pinned dataset card's Generators table spells it; fill.py refuses a model third_party.json does not list. The Hub repositories (checkpoint, dataset) are private until the team lead makes them public in a separate step he confirms. eval_data is the held-out bank committed in the fork. partner_tracks is Modal only: every paid run of this entry ran there, and submission/platforms.py writes the writeup's Platforms used section from this entry's rows of the spend ledger. The two commands write their outputs under absolute paths outside the repository (check.py refuses a relative or in-repo --out or --output_dir). Commands, addresses, trajectories and every prose field wait for their decision; the writeup and the X post are the participant's own.",
+  "about": "Values of the manifest that are decided rather than measured, for fill.py. null leaves a field as the manifest has it. Paths are as they are in the competition fork, where this folder is entry/. run_hardware is the GPU every training run uses (train/modal_app.py, gpu H100); metric and unit describe eval/run_eval.py's score (eval/USAGE.md, Output). builds_on is made from cards/third_party.json (every model and dataset used, with revision and licence). generated_with is spelled as the pinned dataset card's Generators table spells it; fill.py refuses a model third_party.json does not list. The Hub repositories (checkpoint, dataset) are private until the team lead makes them public in a separate step he confirms. eval_data is the held-out bank committed in the fork. partner_tracks is Modal only: every paid run of this entry ran there, and submission/platforms.py writes the writeup's Platforms used section from this entry's rows of the spend ledger. The two commands write their outputs under absolute paths outside the repository (check.py refuses a relative or in-repo --out or --output_dir). Commands, addresses, trajectories and every prose field wait for their decision; the writeup and the X post are the participant's own. The judge's validation status is entry/eval/judge_check.json, read by every surface; the limitations text starts with a sentence generated from it, and what_changed's {judge_aside} is filled from it.",
   "track": "ft-mistral",
   "partner_tracks": [
     "modal"
@@ -44,24 +44,7 @@
     }
   ],
   "notes": null,
-  "limitations": "The eval's judge is not validated: against the team lead's labels it scored 48 of 63 (0.762), under the pass mark of 0.8, and under it for both writers. The order score is this judge's reading of the lines, checked against one labeller. One base model, one training seed, English only.",
+  "limitations": "The order score is this judge's reading of the lines, checked against one labeller. One base model, one training seed, English only.",
   "branch": "ft-mistral",
-  "what_changed": "A LoRA adapter of Ministral-3-8B-Instruct-2512-BF16, trained with Halo's `scripts/training/sft.py` on the 3,885 rows of `JustinGoodMachines/feeling-lines-sft`; Halo's code is unchanged. The recipe is `entry/train/sft_feeling_lines_lora_ministral3.yaml` and the eval is `entry/eval/run_eval.py`. A character gets a short note holding the listener, the event and how strongly each feeling is felt. The model answers with one line of speech that should sound stronger when the note's word is stronger, without naming the feeling. By the eval's judge, which is not validated, the fine-tuned model's lines follow that strength far more often than the base model's (Result).",
-  "judge_check": {
-    "verdict": "FAIL",
-    "agreed": 48,
-    "decided": 63,
-    "pass_mark": 0.8,
-    "per_writer": {
-      "teacher": [
-        38,
-        49
-      ],
-      "base model": [
-        10,
-        14
-      ]
-    },
-    "source": "pilot/score_order.py on label set 4 (label-pairs-4) and the team lead's 100 answers of 8 December; report sha256 b2b90d2688588ba7fb25fbd60c20daebbfdf1ea20c5b35bfe807a1218ba5c295. Ties count half (41 agreed, 14 tied, 8 reversed). The entry goes on under the team lead's decision of 4 December."
-  }
+  "what_changed": "A LoRA adapter of Ministral-3-8B-Instruct-2512-BF16, trained with Halo's `scripts/training/sft.py` on the 3,885 rows of `JustinGoodMachines/feeling-lines-sft`; Halo's code is unchanged. The recipe is `entry/train/sft_feeling_lines_lora_ministral3.yaml` and the eval is `entry/eval/run_eval.py`. A character gets a short note holding the listener, the event and how strongly each feeling is felt. The model answers with one line of speech that should sound stronger when the note's word is stronger, without naming the feeling. By the eval's judge{judge_aside}, the fine-tuned model's lines follow that strength far more often than the base model's (Result)."
 }

@@ -4,8 +4,8 @@ check's deltas with their intervals.
   python eval/report_scores.py --runs RUN [RUN ...] [--provisional] [--out FILE]
 
 Each RUN is a folder with score.json (and general/report.json when the general step ran). The judge is read
-from the runs' recorded settings; the validation clause comes from submission/settings.json through
-fill.judge_note. Runs judged by different judges or settings, or a base and a tuned run of one seed on other
+from the runs' recorded settings; the validation clause comes from eval/judge_check.json through
+judge_check.judge_note. Runs judged by different judges or settings, or a base and a tuned run of one seed on other
 pairs, are refused.
 """
 from __future__ import annotations
@@ -20,7 +20,7 @@ if _ENTRY not in sys.path:
     sys.path.insert(0, _ENTRY)
 
 from eval import run_eval  # noqa: E402
-from submission import fill  # noqa: E402
+from eval import judge_check  # noqa: E402
 
 ROLES = ("base", "tuned")
 NAMESPACES = ("all",) + run_eval.NAMESPACES
@@ -63,15 +63,10 @@ def check_runs(runs: list) -> dict:
     return runs[0]["score"]["settings"]["judge"]
 
 
-def judge_clause(judge: dict, settings: dict, provisional: bool) -> str:
+def judge_clause(judge: dict, check: dict, provisional: bool) -> str:
     """The status written beside an order figure: the judge as run, whether it passed its check against the
     team lead's labels, and 'provisional' until the final judge is named."""
-    note = fill.judge_note(settings)
-    if not note:
-        jc = settings.get("judge_check")
-        note = ("judge validated" + (f": against the team lead's labels it agreed on {jc['agreed']:g} of "
-                                     f"{jc['decided']:g} decided pairs, pass mark {jc['pass_mark']:g}" if jc else ""))
-    clause = f"[judge {judge['model']} at {judge['revision'][:12]}; {note}"
+    clause = f"[judge {judge['model']} at {judge['revision'][:12]}; {judge_check.judge_status(check)}"
     return clause + ("; provisional until the final judge is named]" if provisional else "]")
 
 
@@ -126,21 +121,21 @@ def general_lines(runs: list) -> list:
     return out
 
 
-def report(run_dirs: list, settings_path: str = fill.SETTINGS_PATH, provisional: bool = False) -> str:
+def report(run_dirs: list, judge_check_path: str = judge_check.JUDGE_CHECK_PATH, provisional: bool = False) -> str:
     runs = load_runs(run_dirs)
     judge = check_runs(runs)
-    clause = judge_clause(judge, run_eval.read_json(settings_path), provisional)
+    clause = judge_clause(judge, judge_check.read_judge_check(judge_check_path), provisional)
     return "\n".join(order_lines(runs, clause) + general_lines(runs))
 
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--runs", nargs="+", required=True, metavar="DIR")
-    ap.add_argument("--settings", default=fill.SETTINGS_PATH, help="the submission settings holding judge_check")
+    ap.add_argument("--judge-check", default=judge_check.JUDGE_CHECK_PATH, help="the judge's validation status")
     ap.add_argument("--provisional", action="store_true", help="mark every order figure provisional")
     ap.add_argument("--out", help="also write the report to this file")
     args = ap.parse_args(argv)
-    text = report(args.runs, args.settings, args.provisional)
+    text = report(args.runs, args.judge_check, args.provisional)
     print(text)
     if args.out:
         with open(args.out, "w", encoding="utf-8") as f:

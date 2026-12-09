@@ -20,8 +20,7 @@ _ENTRY = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if _ENTRY not in sys.path:
     sys.path.insert(0, _ENTRY)
 
-from eval import report_scores, run_eval  # noqa: E402
-from submission import fill  # noqa: E402
+from eval import judge_check, report_scores, run_eval  # noqa: E402
 
 RULE_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "checkpoint_rule.json")
 JUDGE_DIR = "judge-j0"
@@ -98,7 +97,8 @@ def main(argv=None) -> int:
     rule_sha = reader.sha256(args.rule)
     dev, drop = read_inputs(args.curve_dir, rule, reader)
     judge = reader.json(args.settings)["judge"]
-    clause = report_scores.judge_clause(judge, reader.json(fill.SETTINGS_PATH), provisional=False)
+    clause = report_scores.judge_clause(judge, judge_check.validate_judge_check(reader.json(judge_check.JUDGE_CHECK_PATH)),
+                                       provisional=False)
     record = build_record(rule_sha, rule, dev, drop, reader.files_read)
     for step in rule["candidates"]:
         print(f"ck{step} D={float(dev[step])} F={round(float(drop[step]), 4)} {clause}")

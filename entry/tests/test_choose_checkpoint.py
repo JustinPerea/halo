@@ -16,8 +16,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ENTRY = os.path.dirname(HERE)
 sys.path.insert(0, ENTRY)
 
-from eval import choose_checkpoint, report_scores, run_eval  # noqa: E402
-from submission import fill  # noqa: E402
+from eval import choose_checkpoint, judge_check, report_scores, run_eval  # noqa: E402
 
 RULE = run_eval.read_json(choose_checkpoint.RULE_PATH)
 STEPS = RULE["candidates"]
@@ -133,7 +132,7 @@ class MainTest(unittest.TestCase):
         self.assertEqual(set(rec["candidates"]), {f"ck{s}" for s in STEPS})
         self.assertIn(os.path.join(self.curve, "judge-j0", "ck16", "dev", "score.json"), rec["files_read"])
         clause = report_scores.judge_clause(run_eval.read_json(run_eval.SETTINGS_PATH)["judge"],
-                                            run_eval.read_json(fill.SETTINGS_PATH), provisional=False)
+                                            judge_check.read_judge_check(), provisional=False)
         d_lines = [ln for ln in out.splitlines() if " D=" in ln]
         self.assertEqual(len(d_lines), len(STEPS))
         self.assertTrue(all(ln.endswith(clause) for ln in d_lines))

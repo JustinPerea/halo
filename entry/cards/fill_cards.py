@@ -39,7 +39,7 @@ ENTRY = os.path.dirname(HERE)
 sys.path.insert(0, ENTRY)
 
 from eval import report_scores  # noqa: E402
-from submission import fill as submission_fill  # noqa: E402
+from eval import judge_check  # noqa: E402
 
 PENDING = "PENDING"
 WORDS = ("none", "slight", "mild", "moderate", "strong")
@@ -242,9 +242,9 @@ def training_settings(config_path: str) -> tuple:
 
 def eval_lead(score: dict) -> str:
     """The line above the eval table: which eval seed it shows, and the judge's check against the team lead's
-    labels when it failed (submission/fill.judge_note, the same words as the manifest)."""
+    labels when it failed (eval/judge_check.judge_note, the same words as the manifest)."""
     seed = score.get("settings", {}).get("generation", {}).get("seed")
-    note = submission_fill.judge_note(read_json(submission_fill.SETTINGS_PATH))
+    note = judge_check.judge_note(judge_check.read_judge_check())
     lead = f"Eval seed {seed}; the manifest's result gives every seed." if seed is not None else ""
     return (lead + (f" {note[0].upper()}{note[1:]}." if note else "")).strip()
 
@@ -262,7 +262,7 @@ def eval_section(run_dirs: list, base: str) -> str:
     seeds = {role: sorted(r["seed"] for r in runs if r["role"] == role) for role in report_scores.ROLES}
     if not seeds["base"] or seeds["base"] != seeds["tuned"]:
         raise FillError(f"the base and tuned runs cover different seeds: {seeds}")
-    clause = report_scores.judge_clause(judge, read_json(submission_fill.SETTINGS_PATH), True)
+    clause = report_scores.judge_clause(judge, judge_check.read_judge_check(), True)
     lines = report_scores.order_lines(runs, clause, CARD_NAMESPACES, per_seed_diffs=False)
     means = [ln for ln in lines if ln.startswith("order mean")]
     each = [ln for ln in lines if not ln.startswith("order mean")]

@@ -17,10 +17,9 @@ _ENTRY = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if _ENTRY not in sys.path:
     sys.path.insert(0, _ENTRY)
 
-from eval import report_scores  # noqa: E402
+from eval import judge_check, report_scores  # noqa: E402
 from feeling_notes.feelings import FEELINGS  # noqa: E402
 from feeling_notes.words import BAND_ORDER  # noqa: E402
-from submission import fill  # noqa: E402
 
 ROOT = os.path.expanduser("~/.cache/halo-vis")
 SETS = ("train", "base", "tuned", "checkpoint")
@@ -146,9 +145,7 @@ def read_meta(projection_meta: str, embed_meta: str, choice: str, judge_status: 
 def run_time_judge_status() -> str:
     with open(os.path.join(_ENTRY, "eval", "eval_settings.json"), encoding="utf-8") as f:
         judge = json.load(f)["judge"]
-    with open(fill.SETTINGS_PATH, encoding="utf-8") as f:
-        settings = json.load(f)
-    return report_scores.judge_clause(judge, settings, provisional=False)
+    return report_scores.judge_clause(judge, judge_check.read_judge_check(), provisional=False)
 
 
 def main() -> None:

@@ -11,7 +11,8 @@ if ENTRY not in sys.path:
 from eval import report_scores  # noqa: E402
 
 JUDGE = {"model": "fixture/judge", "revision": "0123456789abcdef0123456789abcdef01234567"}
-SETTINGS = {"judge_check": {"verdict": "FAIL", "agreed": 8, "decided": 10, "pass_mark": 0.8, "per_writer": {"teacher": [4, 5]}}}
+JUDGE_CHECK = {"verdict": "FAIL", "agreed": 8, "decided": 10, "pass_mark": 0.8, "per_writer": {"teacher": [4, 5]},
+               "source": "a fixture"}
 BASE_MODEL = ("fixture/base-model", "fedcba9876543210fedcba9876543210fedcba98")
 SCORES = {  # (role, seed) -> {namespace: (score, interval)}
     ("base", 0): {"all": (0.70, [0.6, 0.8]), "eval": (0.72, [0.6, 0.84]), "fresh": (0.68, [0.55, 0.81])},
@@ -28,7 +29,7 @@ GENERAL = {  # seed -> sets
 
 
 def judge_status():
-    return report_scores.judge_clause(JUDGE, SETTINGS, False)
+    return report_scores.judge_clause(JUDGE, JUDGE_CHECK, False)
 
 
 def schema_extras():
@@ -71,10 +72,10 @@ def write_runs(tmp):
         "projection_meta": put(os.path.join(tmp, "meta.json"), {
             "counts": {"fit": 11, "transform": 4}, "sha256": {"coords": "4" * 64}, "version": "v1",
             "umap": {"metric": "cosine", "min_dist": 0.1, "n_components": 3, "n_neighbors": 30, "random_state": 42}}),
-        "settings": put(os.path.join(tmp, "settings.json"), SETTINGS),
+        "judge_check": put(os.path.join(tmp, "judge_check.json"), JUDGE_CHECK),
     }
 
 
 def stage_argv(opts):
     return ["--runs", opts["runs"], "--pin", opts["pin"], "--hub", opts["hub"], "--choice", opts["choice"],
-            "--projection-meta", opts["projection_meta"], "--settings", opts["settings"]]
+            "--projection-meta", opts["projection_meta"], "--judge-check", opts["judge_check"]]

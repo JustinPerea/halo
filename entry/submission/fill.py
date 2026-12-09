@@ -45,12 +45,15 @@ import os
 import re
 import sys
 
+import yaml
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 ENTRY = os.path.dirname(HERE)
-for p in (ENTRY, os.path.join(ENTRY, "cards")):
-    if p not in sys.path:
-        sys.path.insert(0, p)
+if ENTRY not in sys.path:
+    sys.path.insert(0, ENTRY)
 
+from cards import fill_cards  # noqa: E402
+from eval import judge_check  # noqa: E402
 from submission import check as checker  # noqa: E402
 from submission.manifest import ManifestError, load, set_values  # noqa: E402
 
@@ -130,7 +133,6 @@ def result_from_runs(base_dirs: list, tuned_dirs: list, model: str) -> dict:
 
 
 def generated_with(run: str, allow_mock: bool) -> list:
-    import fill_cards  # noqa: PLC0415 (cards imports eval.report_scores, which imports this module)
     tp = read_json(os.path.join(ENTRY, "cards", "third_party.json"))
     sources = sorted({g[1] for g in fill_cards.generator_rows(run)})
     try:
@@ -138,29 +140,6 @@ def generated_with(run: str, allow_mock: bool) -> list:
     except fill_cards.FillError as e:
         raise FillError(str(e)) from None
     return sources
-
-
-NOT_VALIDATED = "judge not validated"
-
-
-def judge_note(settings: dict) -> str:
-    """The judge's check against the team lead's labels (settings.json judge_check, from score_order's report), as
-    one clause for every order figure. Empty when the judge passed; refuses a check that is incomplete."""
-    jc = settings.get("judge_check")
-    if not jc:
-        return ""
-    need = {"verdict", "agreed", "decided", "pass_mark", "per_writer"}
-    if not need <= set(jc) or jc["verdict"] not in ("PASS", "FAIL"):
-        raise FillError(f"settings.json judge_check needs {sorted(need)} with verdict PASS or FAIL")
-    if jc["verdict"] == "PASS":
-        return ""
-    share = lambda a, n: f"{a:g} of {n} ({a / n:.3f})"  # noqa: E731
-    out = (f"{NOT_VALIDATED}: against the team lead's labels the judge scored {share(jc['agreed'], jc['decided'])} "
-           f"on decided pairs, a tie counting half, under the pass mark of {jc['pass_mark']:g}")
-    flagged = [f"{w} lines {share(a, n)}" for w, (a, n) in jc["per_writer"].items() if a / n < jc["pass_mark"]]
-    if flagged:
-        out += f"; under {jc['pass_mark']:g} by writer: {', '.join(flagged)}"
-    return out
 
 
 def builds_on_from_third_party(tp: dict) -> list:
@@ -176,8 +155,8 @@ def builds_on_from_third_party(tp: dict) -> list:
     return out
 
 
-def manifest_values(settings: dict, args, template_values: dict) -> dict:
-    unknown = sorted(set(settings) - set(SETTABLE) - {"about", "recipe", "branch", "what_changed", "judge_check"})
+def manifest_values(settings: dict, check: dict, args, template_values: dict) -> dict:
+    unknown = sorted(set(settings) - set(SETTABLE) - {"about", "recipe", "branch", "what_changed"})
     if unknown:
         raise FillError(f"settings.json: unknown keys {unknown}")
     v = {}
@@ -185,7 +164,6 @@ def manifest_values(settings: dict, args, template_values: dict) -> dict:
         if settings.get(sk) is not None:
             v[mk] = settings[sk]
     if settings.get("generated_with") is not None:
-        import fill_cards  # noqa: PLC0415 (see generated_with)
         tp = read_json(os.path.join(ENTRY, "cards", "third_party.json"))
         try:
             fill_cards.check_sources(set(settings["generated_with"]), tp, False)
@@ -193,7 +171,6 @@ def manifest_values(settings: dict, args, template_values: dict) -> dict:
             raise FillError(f"settings.json generated_with: {e}") from None
     if settings.get("builds_on") == "third_party":
         v["builds_on"] = builds_on_from_third_party(read_json(os.path.join(ENTRY, "cards", "third_party.json")))
-    import yaml
     with open(args.train_config, encoding="utf-8") as f:
         cfg = yaml.safe_load(f)
     v["result.seed"] = int(cfg["seed"])
@@ -206,11 +183,12 @@ def manifest_values(settings: dict, args, template_values: dict) -> dict:
         raise FillError(f"the training config trains {cfg['model_name_or_path']}, the manifest names {model}")
     if args.eval_base or args.eval_tuned:
         v.update(result_from_runs(args.eval_base or [], args.eval_tuned or [], model))
-        note = judge_note(settings)
-        if note:  # every order figure carries the judge's check against the team lead's labels
-            v["result.conditions"] += f"; {note}"
+        v["result.conditions"] += f"; {judge_check.judge_status(check)}"
+        if judge_check.judge_note(check):  # a failed judge is named beside every order figure
             for p in v["result.points"]:
-                p["label"] += f" ({NOT_VALIDATED})"
+                p["label"] += f" ({judge_check.NOT_VALIDATED})"
+    if settings.get("limitations") is not None:
+        v["limitations"] = f"{judge_check.judge_limitation(check)} {settings['limitations']}"
     if args.run:
         v["finetune.generated_with"] = generated_with(args.run, args.allow_mock)
     if args.base_commit:
@@ -240,17 +218,18 @@ def fmt(x) -> str:
     return f"{x:g}" if isinstance(x, float) else str(x)
 
 
-def description(md: str, m: dict, settings: dict, launch: list | None = None) -> str:
+def description(md: str, m: dict, settings: dict, check: dict, launch: list | None = None) -> str:
     md = _set_line(md, "Track", m["track"])
     md = _set_line(md, "Model", m["extra"]["model"])
     md = _set_line(md, "Best-use tracks", ", ".join(m["partner_tracks"]) or "none")
     if settings.get("branch"):
         md = _set_line(md, "Branch of the public fork that holds the final code", settings["branch"])
     if settings.get("what_changed"):
-        md = _replace_section(md, "What changed and why", settings["what_changed"])
+        md = _replace_section(md, "What changed and why",
+                              settings["what_changed"].replace("{judge_aside}", judge_check.judge_aside(check)))
     r, run = m["result"], m["run"]
     if r["baseline"] is not None and r["value"] is not None:
-        note = judge_note(settings)
+        note = judge_check.judge_note(check)
         lines = [f"- {r['metric']} ({r['unit']}): {fmt(r['baseline'])} for the base model, {fmt(r['value'])} "
                  f"fine-tuned; mean of {r['repeats']} eval seeds each; training seed {r['seed']}."
                  + (" Judge not validated (see Conditions)." if note else "")]
@@ -299,12 +278,12 @@ def launch_lines(run_dirs: list, adapter: str | None = None) -> list:
     return lines
 
 
-def fill(manifest_text: str, md_text: str, template_text: str, settings: dict, args) -> tuple:
-    values = manifest_values(settings, args, load(manifest_text))
+def fill(manifest_text: str, md_text: str, template_text: str, settings: dict, check: dict, args) -> tuple:
+    values = manifest_values(settings, check, args, load(manifest_text))
     new_manifest = set_values(manifest_text, values)
     lora = re.search(r"--lora (\S+)", settings.get("eval_command") or "")
     launch = launch_lines(args.eval_tuned or args.eval_base or [], lora.group(1) if lora else None)
-    new_md = description(md_text, load(new_manifest), settings, launch)
+    new_md = description(md_text, load(new_manifest), settings, check, launch)
     report = checker.check(new_manifest, new_md, template_text, args.repo_root, settings.get("track") or "ft-mistral",
                            load(new_manifest)["extra"]["model"])
     return new_manifest, new_md, report
@@ -316,6 +295,7 @@ def main(argv=None) -> int:
     ap.add_argument("--description", required=True)
     ap.add_argument("--template", required=True, help="the competition branch's submission.yaml")
     ap.add_argument("--settings", default=SETTINGS_PATH)
+    ap.add_argument("--judge-check", default=judge_check.JUDGE_CHECK_PATH, help="the judge's validation status")
     ap.add_argument("--eval-base", nargs="+")
     ap.add_argument("--eval-tuned", nargs="+")
     ap.add_argument("--run", help="the data run folder (banks, dataset, build_report.json)")
@@ -331,8 +311,8 @@ def main(argv=None) -> int:
     settings = read_json(args.settings)
     try:
         manifest, md, report = fill(read(args.manifest), read(args.description), read(args.template), settings,
-                                    args)
-    except (FillError, ManifestError) as e:
+                                    judge_check.read_judge_check(args.judge_check), args)
+    except (FillError, ManifestError, judge_check.JudgeCheckError) as e:
         print(f"fill refused: {e}", file=sys.stderr)
         return 2
     print(json.dumps(report, indent=2))

@@ -10,8 +10,7 @@ import unittest
 ENTRY = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ENTRY)
 
-from eval import report_scores, run_eval  # noqa: E402
-from submission import fill  # noqa: E402
+from eval import judge_check, report_scores, run_eval  # noqa: E402
 
 JUDGE = {"model": "fake-org/fake-judge", "revision": "c" * 40}
 PAIRS = "p" * 64
@@ -61,8 +60,8 @@ class Case(unittest.TestCase):
         return [self.run_dir(r, s, with_general=(r == "tuned" and s == 0), **kw)
                 for r in ("base", "tuned") for s in (0, 1)]
 
-    def report(self, runs, provisional=False, settings=None):
-        return report_scores.report(runs, settings or fill.SETTINGS_PATH, provisional)
+    def report(self, runs, provisional=False, check_path=None):
+        return report_scores.report(runs, check_path or judge_check.JUDGE_CHECK_PATH, provisional)
 
     def order_lines(self, text):
         return [ln for ln in text.splitlines() if ln.startswith("order")]
@@ -73,7 +72,7 @@ class ReportTests(Case):
         text = self.report(self.all_runs(), provisional=True)
         lines = self.order_lines(text)
         self.assertGreaterEqual(len(lines), 4 * 3 + 2 * 3 + 2 * 3)  # per seed, per mean, per difference
-        note = fill.judge_note(run_eval.read_json(fill.SETTINGS_PATH))
+        note = judge_check.judge_note(judge_check.read_judge_check())
         self.assertTrue(note)
         for ln in lines:
             self.assertIn("fake-org/fake-judge", ln)
@@ -88,11 +87,10 @@ class ReportTests(Case):
         self.assertNotIn("provisional", self.report(self.all_runs()))
 
     def test_a_passing_judge_is_still_named_and_says_validated(self):
-        st = run_eval.read_json(fill.SETTINGS_PATH)
-        st["judge_check"] = dict(st["judge_check"], verdict="PASS", agreed=55, decided=63)
-        path = os.path.join(self.tmp.name, "settings-pass.json")
-        run_eval.write_json(path, st)
-        text = self.report(self.all_runs(), settings=path)
+        check = dict(judge_check.read_judge_check(), verdict="PASS", agreed=55, decided=63)
+        path = os.path.join(self.tmp.name, "judge_check-pass.json")
+        run_eval.write_json(path, check)
+        text = self.report(self.all_runs(), check_path=path)
         for ln in self.order_lines(text):
             self.assertIn("fake-org/fake-judge", ln)
             self.assertIn("validated", ln)

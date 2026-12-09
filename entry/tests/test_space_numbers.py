@@ -68,7 +68,7 @@ class NumbersCase(unittest.TestCase):
 
     def build(self, **over):
         o = {**self.opts, **over}
-        return bn.build(self.export, o["runs"], o["pin"], o["hub"], o["choice"], o["projection_meta"], self.out, o["settings"], self.t)
+        return bn.build(self.export, o["runs"], o["pin"], o["hub"], o["choice"], o["projection_meta"], self.out, o["judge_check"], self.t)
 
 
 class BuildTests(NumbersCase):
@@ -117,7 +117,7 @@ class BuildTests(NumbersCase):
     def test_a_source_outside_the_run_root_is_refused(self):
         with self.assertRaisesRegex(bn.NumbersError, "outside the run root"):
             bn.build(self.export, self.opts["runs"], self.opts["pin"], self.opts["hub"], self.opts["choice"],
-                     self.opts["projection_meta"], self.out, self.opts["settings"], os.path.join(self.t, "export"))
+                     self.opts["projection_meta"], self.out, self.opts["judge_check"], os.path.join(self.t, "export"))
 
     def test_display_strings_are_the_stated_formats_and_value_keeps_the_whole_hash(self):
         n = self.build()
@@ -177,7 +177,7 @@ class BuildTests(NumbersCase):
         err = io.StringIO()
         argv = ["--export", self.export, "--runs", self.opts["runs"], "--pin", self.opts["pin"], "--hub", self.opts["hub"],
                 "--choice", self.opts["choice"], "--projection-meta", self.opts["projection_meta"], "--out", self.out,
-                "--settings", self.opts["settings"]]
+                "--judge-check", self.opts["judge_check"]]
         with contextlib.redirect_stderr(err):
             self.assertEqual(bn.main(argv), 2)
         self.assertIn("hub.json", err.getvalue())

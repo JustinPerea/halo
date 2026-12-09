@@ -36,7 +36,7 @@ import build_field  # noqa: E402
 import build_numbers  # noqa: E402
 from local_paths import find_local_path  # noqa: E402
 from cards.publish_adapter import PublishError, read_json  # noqa: E402
-from submission import fill  # noqa: E402
+from eval import judge_check  # noqa: E402
 
 REPO = "JustinGoodMachines/feeling-lines-field"
 CACHE = os.path.expanduser("~/.cache/halo-vis")
@@ -199,7 +199,7 @@ def numbers_bytes(args, export_dir: str) -> bytes:
     with tempfile.TemporaryDirectory() as tmp:
         target = os.path.join(tmp, "numbers.json")
         try:
-            build_numbers.build(export_dir, args.runs, args.pin, args.hub, args.choice, args.projection_meta, target, args.settings, args.root)
+            build_numbers.build(export_dir, args.runs, args.pin, args.hub, args.choice, args.projection_meta, target, args.judge_check, args.root)
         except build_numbers.NumbersError as e:
             raise PublishError(f"numbers.json was not built: {e}") from e
         with open(target, "rb") as f:
@@ -436,7 +436,7 @@ def main(argv=None, api=None, client=None) -> int:
     s.add_argument("--hub", default=os.path.join(CACHE, "runs", "train-1", "hub.json"))
     s.add_argument("--choice", default=os.path.join(CACHE, "runs", "curve-1", "choice.json"))
     s.add_argument("--projection-meta", default=os.path.join(CACHE, "viz", "projection-v1", "meta.json"))
-    s.add_argument("--settings", default=fill.SETTINGS_PATH)
+    s.add_argument("--judge-check", default=judge_check.JUDGE_CHECK_PATH)
     s.add_argument("--root", default=CACHE, help="the run root; numbers.json sources are written relative to it")
     for name in ("publish", "readback"):
         p = sub.add_parser(name)

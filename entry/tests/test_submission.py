@@ -14,6 +14,7 @@ import yaml
 
 ENTRY = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ENTRY)
+from eval import judge_check  # noqa: E402
 from submission import check, fill  # noqa: E402
 from submission.manifest import ManifestError, key_lines, load, set_values  # noqa: E402
 
@@ -247,7 +248,7 @@ class FillTests(Case):
         self.assertEqual(r["baseline"], 0.51)
         self.assertEqual(r["value"], 0.61)
         self.assertEqual((r["repeats"], r["seed"]), (3, 42))
-        mark = " (judge not validated)" if fill.judge_note(json.load(open(fill.SETTINGS_PATH))) else ""
+        mark = " (judge not validated)" if judge_check.judge_note(judge_check.read_judge_check()) else ""
         self.assertEqual([p["label"] for p in r["points"]], [f"eval seed {i}{mark}" for i in range(3)])
         self.assertEqual(r["points"][1], {"label": f"eval seed 1{mark}", "baseline": 0.52, "value": 0.6})
         self.assertIn("600 pairs (300 eval, 300 fresh)", r["conditions"])
@@ -444,7 +445,7 @@ class JudgeNote(unittest.TestCase):
             "per_writer": {"teacher": [38, 49], "base model": [10, 14]}}
 
     def test_fail_gives_the_figures_and_the_writers_under_the_mark(self):
-        note = fill.judge_note({"judge_check": self.FAIL})
+        note = judge_check.judge_note(self.FAIL)
         self.assertTrue(note.startswith("judge not validated: "))
         self.assertIn("48 of 63 (0.762)", note)
         self.assertIn("a tie counting half", note)
@@ -453,17 +454,15 @@ class JudgeNote(unittest.TestCase):
 
     def test_writer_at_the_mark_is_not_flagged(self):
         jc = dict(self.FAIL, per_writer={"teacher": [40, 50], "base model": [10, 14]})
-        self.assertNotIn("teacher lines", fill.judge_note({"judge_check": jc}))
+        self.assertNotIn("teacher lines", judge_check.judge_note(jc))
 
-    def test_pass_or_absent_adds_nothing(self):
-        self.assertEqual(fill.judge_note({}), "")
-        self.assertEqual(fill.judge_note({"judge_check": dict(self.FAIL, verdict="PASS")}), "")
+    def test_pass_adds_nothing(self):
+        self.assertEqual(judge_check.judge_note(dict(self.FAIL, verdict="PASS")), "")
 
     def test_incomplete_check_is_refused(self):
-        with self.assertRaises(fill.FillError):
-            fill.judge_note({"judge_check": {"verdict": "FAIL"}})
+        with self.assertRaises(judge_check.JudgeCheckError):
+            judge_check.validate_judge_check({"verdict": "FAIL"})
 
-    def test_shipped_settings_mark_every_figure(self):
-        settings = json.load(open(fill.SETTINGS_PATH))
-        if (settings.get("judge_check") or {}).get("verdict") == "FAIL":
-            self.assertIn("judge not validated", fill.judge_note(settings))
+    def test_shipped_file_marks_every_figure(self):
+        if judge_check.read_judge_check()["verdict"] == "FAIL":
+            self.assertIn("judge not validated", judge_check.judge_note(judge_check.read_judge_check()))

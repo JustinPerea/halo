@@ -26,9 +26,8 @@ if HERE not in sys.path:
     sys.path.insert(0, HERE)
 
 from cards import fill_cards  # noqa: E402
-from eval import report_scores, run_eval  # noqa: E402
+from eval import judge_check, report_scores  # noqa: E402
 from local_paths import find_local_path  # noqa: E402
-from submission import fill  # noqa: E402
 
 ROLES = ("base", "tuned")
 SCORE_SETS = ("eval", "fresh", "all")
@@ -218,7 +217,7 @@ def general_block(dirs: dict) -> list:
 
 
 def build(export_dir: str, runs_root: str, pin: str, hub: str, choice: str, projection_meta: str, out: str,
-          settings_path: str = fill.SETTINGS_PATH, root: str = DEFAULT_ROOT) -> dict:
+          judge_check_path: str = judge_check.JUDGE_CHECK_PATH, root: str = DEFAULT_ROOT) -> dict:
     export_dir = os.path.abspath(export_dir)
     schema_path = os.path.join(export_dir, "schema.json")
     ids_path = os.path.join(export_dir, "ids.json")
@@ -226,7 +225,7 @@ def build(export_dir: str, runs_root: str, pin: str, hub: str, choice: str, proj
     dirs = run_dirs(runs_root)
     runs = report_scores.load_runs([d for role in ROLES for _, d in sorted(dirs[role].items())])
     judge = report_scores.check_runs(runs)
-    clause = report_scores.judge_clause(judge, run_eval.read_json(settings_path), False)
+    clause = report_scores.judge_clause(judge, judge_check.read_judge_check(judge_check_path), False)
     if clause != schema["judge"]["status"]:
         raise NumbersError("the run-time judge clause differs from schema.json judge.status")
     models = {(r["score"]["model"], r["score"]["revision"]) for r in runs}
@@ -290,11 +289,11 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     for name in ("export", "runs", "pin", "hub", "choice", "projection-meta", "out"):
         ap.add_argument(f"--{name}", required=True)
-    ap.add_argument("--settings", default=fill.SETTINGS_PATH)
+    ap.add_argument("--judge-check", default=judge_check.JUDGE_CHECK_PATH)
     ap.add_argument("--root", default=DEFAULT_ROOT)
     args = ap.parse_args(argv)
     try:
-        nums = build(args.export, args.runs, args.pin, args.hub, args.choice, args.projection_meta, args.out, args.settings, args.root)
+        nums = build(args.export, args.runs, args.pin, args.hub, args.choice, args.projection_meta, args.out, args.judge_check, args.root)
     except (NumbersError, OSError, KeyError, ValueError) as e:
         print(f"build_numbers: {e}", file=sys.stderr)
         return 2
