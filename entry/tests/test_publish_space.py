@@ -5,9 +5,13 @@ import hashlib
 import io
 import json
 import os
+import re
 import sys
 import tempfile
+import types
 import unittest
+
+import httpx
 
 ENTRY = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SPACE = os.path.join(ENTRY, "space")
@@ -186,6 +190,301 @@ class StageTests(StageCase):
         self.assertEqual(self.run_stage("--inline-data")[0], 0)
         self.assertIn("data.js", self.listing())
         self.assertNotIn("data/positions.f32", self.listing())
+
+
+class StubSpaceApi:
+    """The HfApi calls publish_space makes; a Space is a dict of file name to bytes."""
+
+    FRESH = (".gitattributes", "README.md", "index.html", "style.css")
+
+    def __init__(self, exists=False, private=True, files=None, stages=("RUNNING",)):
+        self.exists, self.private = exists, private
+        self.files = dict(files) if files is not None else {n: b"" for n in self.FRESH}
+        self.stages = list(stages)
+        self.calls = []
+        self.flip_after_upload = False
+        self.subdomain = "owner-feeling-lines-field"
+
+    def space_info(self, repo_id, **kw):
+        self.calls.append(("space_info", repo_id))
+        if not self.exists:
+            raise ps.RepositoryNotFoundError(
+                "missing", response=httpx.Response(404, request=httpx.Request("GET", "https://hub.invalid/x")))
+        return types.SimpleNamespace(private=self.private, subdomain=self.subdomain,
+                                     siblings=[types.SimpleNamespace(rfilename=f) for f in sorted(self.files)])
+
+    def create_repo(self, repo_id, **kw):
+        self.calls.append(("create_repo", repo_id, kw))
+        self.exists, self.files = True, {n: b"" for n in self.FRESH}
+        return repo_id
+
+    def upload_folder(self, **kw):
+        self.calls.append(("upload_folder", kw))
+        for pattern in kw.get("delete_patterns") or []:
+            self.files.pop(pattern, None)
+        folder = kw["folder_path"]
+        for root, _, names in os.walk(folder):
+            for n in names:
+                with open(os.path.join(root, n), "rb") as f:
+                    self.files[os.path.relpath(os.path.join(root, n), folder)] = f.read()
+        if self.flip_after_upload:
+            self.private = False
+        return types.SimpleNamespace(oid="c" * 40)
+
+    def get_space_runtime(self, repo_id):
+        self.calls.append(("get_space_runtime", repo_id))
+        return types.SimpleNamespace(stage=self.stages.pop(0) if len(self.stages) > 1 else self.stages[0])
+
+    def hf_hub_download(self, repo_id, filename, repo_type=None):
+        self.calls.append(("hf_hub_download", filename))
+        path = os.path.join(tempfile.mkdtemp(dir=self.dir), os.path.basename(filename))
+        with open(path, "wb") as f:
+            f.write(self.files[filename])
+        return path
+
+    def names(self):
+        return [c[0] for c in self.calls]
+
+
+class PublishCase(StageCase):
+    def setUp(self):
+        super().setUp()
+        self.assertEqual(self.run_stage()[0], 0)
+        self.record = os.path.join(self.t, "hub.json")
+        self.dir = os.path.join(self.t, "dl")
+        os.makedirs(self.dir)
+
+    def api(self, **kw):
+        api = StubSpaceApi(**kw)
+        api.dir = self.dir
+        return api
+
+    def publish(self, api, **kw):
+        return ps.publish(self.out, self.record, api=api, sleep=lambda s: None, **kw)
+
+    def stage_manifest(self):
+        with open(os.path.join(self.out, "space-build.json")) as f:
+            return json.load(f)
+
+
+class PublishTests(PublishCase):
+    def test_refuses_any_repo_id_but_the_constant(self):
+        api = self.api(exists=True)
+        for repo in ("JustinGoodMachines/feeling-lines", "someone/else"):
+            with self.assertRaises(ps.PublishError):
+                self.publish(api, repo=repo)
+        self.assertEqual(api.calls, [])
+
+    def test_first_publish_creates_a_private_static_space_records_the_fresh_files_and_uploads(self):
+        api = self.api()
+        entry = self.publish(api)
+        create = [c for c in api.calls if c[0] == "create_repo"]
+        self.assertEqual(len(create), 1)
+        self.assertEqual(create[0][1], ps.REPO)
+        self.assertEqual({k: create[0][2][k] for k in ("repo_type", "space_sdk", "private", "exist_ok")},
+                         {"repo_type": "space", "space_sdk": "static", "private": True, "exist_ok": False})
+        with open(self.record) as f:
+            rec = json.load(f)
+        self.assertEqual(sorted(rec["created"]["fresh_files"]), sorted(StubSpaceApi.FRESH))
+        self.assertEqual(rec["repo"], ps.REPO)
+        self.assertEqual(len(rec["uploads"]), 1)
+        self.assertEqual((entry["private_before"], entry["private_after"], entry["runtime_stage"]), (True, True, "RUNNING"))
+        self.assertIs(entry["hub_download_sha_match"], True)
+        self.assertEqual(entry["commit"], "c" * 40)
+        self.assertLess(api.names().index("create_repo"), api.names().index("upload_folder"))
+
+    def test_a_fresh_space_holding_more_than_the_static_template_is_not_uploaded_to(self):
+        api = self.api()
+        original = api.create_repo
+
+        def create_with_extra(repo_id, **kw):
+            original(repo_id, **kw)
+            api.files["surprise.bin"] = b""
+        api.create_repo = create_with_extra
+        with self.assertRaises(ps.PublishError):
+            self.publish(api)
+        self.assertNotIn("upload_folder", api.names())
+
+    def test_a_later_publish_needs_the_manifest_for_this_repo(self):
+        manifest = self.stage_manifest()
+        api = self.api(exists=True, files={".gitattributes": b"", ps.MANIFEST: json.dumps(manifest).encode()})
+        self.publish(api)
+        self.assertIn("upload_folder", api.names())
+        other = self.api(exists=True, files={".gitattributes": b"",
+                                             ps.MANIFEST: json.dumps({**manifest, "repo": "x/y"}).encode()})
+        with self.assertRaises(ps.PublishError):
+            self.publish(other)
+        self.assertNotIn("upload_folder", other.names())
+
+    def test_an_existing_space_without_the_manifest_is_refused_unless_still_fresh_per_the_record(self):
+        stranger = self.api(exists=True, files={".gitattributes": b"", "app.py": b"x"})
+        with self.assertRaises(ps.PublishError):
+            self.publish(stranger)
+        self.assertNotIn("upload_folder", stranger.names())
+        with open(self.record, "w") as f:
+            json.dump({"repo": ps.REPO, "created": {"fresh_files": list(StubSpaceApi.FRESH)}, "uploads": []}, f)
+        resumed = self.api(exists=True)
+        self.publish(resumed)
+        self.assertIn("upload_folder", resumed.names())
+
+    def test_a_space_that_is_not_private_gets_no_write(self):
+        api = self.api(exists=True, private=False)
+        with self.assertRaises(ps.PublishError):
+            self.publish(api)
+        self.assertEqual([n for n in api.names() if n in ("upload_folder", "create_repo")], [])
+
+    def test_a_space_that_turns_public_after_the_upload_stops_the_run(self):
+        api = self.api()
+        api.flip_after_upload = True
+        with self.assertRaises(ps.PublishError):
+            self.publish(api)
+        self.assertNotIn("get_space_runtime", api.names())
+
+    def test_remote_files_missing_from_the_stage_are_deleted_except_gitattributes(self):
+        manifest = self.stage_manifest()
+        files = {".gitattributes": b"", "old.js": b"x", "data/old.bin": b"x", ps.MANIFEST: json.dumps(manifest).encode()}
+        api = self.api(exists=True, files=files)
+        self.publish(api)
+        upload = [c for c in api.calls if c[0] == "upload_folder"][0][1]
+        self.assertEqual(sorted(upload["delete_patterns"]), ["data/old.bin", "old.js"])
+        self.assertIn(".gitattributes", api.files)
+
+    def test_runtime_polling_stops_on_running_and_fails_on_an_error_stage(self):
+        api = self.api(stages=("BUILDING", "RUNNING"))
+        self.assertEqual(self.publish(api)["runtime_stage"], "RUNNING")
+        for bad in ("CONFIG_ERROR", "BUILD_ERROR", "RUNTIME_ERROR", "NO_APP_FILE"):
+            with self.assertRaises(ps.PublishError) as cm:
+                self.publish(self.api(stages=(bad,)))
+            self.assertIn(bad, str(cm.exception))
+
+    def test_the_stage_is_checked_against_its_manifest_before_any_call(self):
+        with open(os.path.join(self.out, "style.css"), "ab") as f:
+            f.write(b" ")
+        api = self.api()
+        with self.assertRaises(ps.PublishError):
+            self.publish(api)
+        self.assertEqual(api.calls, [])
+
+    def test_no_visibility_or_settings_call_in_the_source(self):
+        with open(os.path.join(SPACE, "publish_space.py"), encoding="utf-8") as f:
+            source = f.read()
+        for word in ("update_repo_visibility", "update_repo_settings", "private=False", "make_public"):
+            self.assertNotIn(word, source)
+
+
+class ReadbackTests(PublishCase):
+    TOKEN = "hf_" + "t" * 30
+
+    def transport(self, index="staged", binary="staged", index_status=200, binary_status=200):
+        manifest = self.stage_manifest()["files"]
+        bodies = {}
+        for rel, mode in (("index.html", index), ("data/positions.f32", binary)):
+            bodies["/" + rel] = (self.read(rel) if mode == "staged" else b"<html>login</html>")
+        statuses = {"/index.html": index_status, "/data/positions.f32": binary_status}
+        seen = []
+
+        def handler(request):
+            seen.append(request)
+            return httpx.Response(statuses[request.url.path], content=bodies[request.url.path])
+        return httpx.MockTransport(handler), seen, manifest
+
+    def readback(self, **kw):
+        api = self.api()
+        self.publish(api)
+        transport, seen, _ = self.transport(**kw)
+        client = httpx.Client(transport=transport, follow_redirects=False)
+        return ps.readback(self.out, self.record, api=api, client=client, token=self.TOKEN), seen
+
+    def test_outcome_table(self):
+        self.assertEqual(self.readback()[0]["outcome"], "fetch")
+
+    def test_index_served_but_binary_refused_or_different_is_inline(self):
+        self.assertEqual(self.readback(binary_status=403)[0]["outcome"], "inline")
+
+    def test_binary_with_other_bytes_is_inline(self):
+        self.assertEqual(self.readback(binary="other")[0]["outcome"], "inline")
+
+    def test_index_refused_or_wrapped_is_inconclusive(self):
+        self.assertEqual(self.readback(index_status=401)[0]["outcome"], "inconclusive")
+
+    def test_index_with_other_bytes_is_inconclusive(self):
+        self.assertEqual(self.readback(index="other")[0]["outcome"], "inconclusive")
+
+    def test_the_decision_table_directly(self):
+        self.assertEqual(ps.decide(200, True, 200, True), "fetch")
+        self.assertEqual(ps.decide(200, True, 404, False), "inline")
+        self.assertEqual(ps.decide(200, False, 200, True), "inconclusive")
+        self.assertEqual(ps.decide(302, False, 302, False), "inconclusive")
+
+    def test_readback_uses_the_api_subdomain_and_lands_in_the_record(self):
+        result, seen = self.readback()
+        self.assertEqual(result["host"], "https://owner-feeling-lines-field.static.hf.space")
+        self.assertEqual({r.url.host for r in seen}, {"owner-feeling-lines-field.static.hf.space"})
+        with open(self.record) as f:
+            rec = json.load(f)
+        self.assertEqual(rec["uploads"][-1]["readback"]["outcome"], "fetch")
+
+    def test_the_token_is_sent_as_a_bearer_header_and_appears_nowhere_else(self):
+        _, seen = self.readback()
+        self.assertTrue(all(r.headers["authorization"] == f"Bearer {self.TOKEN}" for r in seen))
+        with open(self.record) as f:
+            self.assertNotIn(self.TOKEN, f.read())
+
+    def test_main_output_never_holds_the_token(self):
+        api = self.api()
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = ps.main(["publish", "--stage", self.out, "--record", self.record], api=api)
+        self.assertEqual(code, 0, err.getvalue())
+        self.assertNotIn(self.TOKEN, out.getvalue() + err.getvalue())
+
+    def test_inline_build_reads_data_js_in_place_of_the_binary(self):
+        self.assertEqual(self.run_stage("--inline-data")[0], 0)
+        api = self.api()
+        self.publish(api)
+        manifest = self.stage_manifest()["files"]
+        bodies = {"/index.html": self.read("index.html"), "/data.js": self.read("data.js")}
+        client = httpx.Client(transport=httpx.MockTransport(
+            lambda r: httpx.Response(200, content=bodies[r.url.path])), follow_redirects=False)
+        self.assertEqual(ps.readback(self.out, self.record, api=api, client=client, token=self.TOKEN)["outcome"], "fetch")
+        self.assertIn("data.js", manifest)
+
+
+class PageFilesTests(unittest.TestCase):
+    """The committed page: CSP, no inline script, relative script sources."""
+
+    def setUp(self):
+        with open(os.path.join(SPACE, "index.html"), encoding="utf-8") as f:
+            self.html = f.read()
+
+    def test_csp_meta_is_self_only(self):
+        self.assertIn("Content-Security-Policy", self.html)
+        self.assertIn("default-src 'self'", self.html)
+        self.assertIn("script-src 'self'", self.html)
+
+    def test_no_inline_script_body_and_every_src_is_relative(self):
+        for m in re.finditer(r"<script\b([^>]*)>(.*?)</script>", self.html, re.S):
+            self.assertEqual(m.group(2).strip(), "", "inline script body")
+            src = re.search(r'src="([^"]+)"', m.group(1))
+            self.assertIsNotNone(src)
+            self.assertTrue(src.group(1).startswith("./"), src.group(1))
+            self.assertNotIn("://", src.group(1))
+
+    def test_inline_build_loads_data_js_before_app_js(self):
+        with tempfile.TemporaryDirectory() as t:
+            cache, pin, _ = synthetic_tarball(t)
+            export, _ = fixture_export(t)
+            names = os.path.join(t, "n.txt")
+            with open(names, "w") as f:
+                f.write("zzforbiddenzz\n")
+            out = os.path.join(t, "stage")
+            with contextlib.redirect_stdout(io.StringIO()):
+                code = ps.main(["stage", "--out", out, "--export", export, "--vendor-pin", pin,
+                                "--vendor-cache", cache, "--names", names, "--inline-data"])
+            self.assertEqual(code, 0)
+            with open(os.path.join(out, "index.html"), encoding="utf-8") as f:
+                staged = f.read()
+            self.assertLess(staged.index('src="./data.js"'), staged.index('src="./app.js"'))
 
 
 if __name__ == "__main__":
