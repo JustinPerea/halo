@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-HRgU5joW4FchjPZeSMtcZMzkpgrGNnaEcC7IhwnhAZo='; style-src 'self'; img-src 'self' data:; connect-src 'self'">
 <title>Feeling lines field</title>
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="./style.css">
@@ -39,6 +39,7 @@
   <section id="about" aria-label="The data behind the field"></section>
   <p id="backend" hidden></p>
 </aside>
+<script type="importmap">{"imports":{"three/webgpu":"./vendor/three/three.webgpu.js","three/tsl":"./vendor/three/three.tsl.js"}}</script>
 <script type="module" src="./app.js"></script>
 </body>
 </html>

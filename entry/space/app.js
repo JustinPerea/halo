@@ -1,5 +1,6 @@
 import * as THREE from './vendor/three/three.webgpu.js';
-import { abs, float, instancedBufferAttribute, select, smoothstep, uv, vec3 } from './vendor/three/three.tsl.js';
+import { abs, float, instancedBufferAttribute, neutralToneMapping, pass, renderOutput, select, smoothstep, uniform, uv, vec3, vec4 } from './vendor/three/three.tsl.js';
+import { bloom } from './vendor/three/BloomNode.js';
 import { loadData } from './loader.js';
 import { renderLegend } from './legend.js';
 import { renderAbout } from './about.js';
@@ -14,6 +15,9 @@ const PLAY_HOLD_SECONDS = 1.2;
 const NONE_U8 = 255;
 const TRACERS = 30000;
 const TRACER_PX = 2;
+const DECORATION_LAYER = 1;
+const BLOOM_MODULE = 'vendor/three/BloomNode.js';
+const BLOOM_LOOK = { strength: 0.9, radius: 0.5, threshold: 0.05 };
 
 const canvas = document.getElementById('field');
 const ring = document.getElementById('ring');
@@ -151,10 +155,34 @@ function buildTracerPoints(tracers, registry, palette, encoding) {
   const tint = new THREE.Color().setHex(parseInt(palette.tracer.slice(1), 16));
   material.colorNode = vec3(tint.r, tint.g, tint.b);
   material.opacityNode = alpha.node.mul(rule(encoding, 'tracerAlpha').max_alpha).mul(float(1).sub(smoothstep(0.8, 1, d)));
+  material.blending = THREE.AdditiveBlending;
   const sprite = new THREE.Sprite(material);
   sprite.count = tracers.count;
   sprite.frustumCulled = false;
+  sprite.layers.set(DECORATION_LAYER);
   return { sprite, posAttr: position.attribute, alphaAttr: alpha.attribute };
+}
+
+/* Data points render in their own pass and are composited over the toned decoration, so a point keeps its palette colour.
+   The pipeline converts to output colour once, at the end. */
+function buildPost(renderer, scene, camera, fieldHex) {
+  const dataLayers = new THREE.Layers();
+  dataLayers.set(0);
+  const decorationLayers = new THREE.Layers();
+  decorationLayers.set(DECORATION_LAYER);
+  const dataPass = pass(scene, camera).setLayers(dataLayers);
+  const decorationPass = pass(scene, camera).setLayers(decorationLayers);
+  const decorationLight = decorationPass.getTextureNode('output');
+  const bloomNode = bloom(decorationLight, BLOOM_LOOK.strength, BLOOM_LOOK.radius, BLOOM_LOOK.threshold);
+  const field = new THREE.Color().setHex(fieldHex);
+  const toned = neutralToneMapping(vec3(field.r, field.g, field.b).add(decorationLight.rgb).add(bloomNode.rgb), float(1));
+  const dataGain = uniform(1);
+  const data = dataPass.getTextureNode('output');
+  const composite = data.rgb.mul(dataGain).add(toned.mul(float(1).sub(data.a.mul(dataGain))));
+  const pipeline = new THREE.RenderPipeline(renderer);
+  pipeline.outputColorTransform = false;
+  pipeline.outputNode = renderOutput(vec4(composite, 1), THREE.NoToneMapping, THREE.SRGBColorSpace);
+  return { pipeline, bloomNode, dataGain };
 }
 
 function frameCamera(camera, positions) {
@@ -254,7 +282,7 @@ async function main() {
 
   const renderer = new THREE.WebGPURenderer({ canvas, antialias: true, forceWebGL: params.get('renderer') === 'webgl' });
   await renderer.init();
-  renderer.setClearColor(parseInt(data.palette.field.slice(1), 16), 1);
+  renderer.setClearColor(0x000000, 0);
   state.backend = renderer.backend.isWebGPUBackend ? 'webgpu' : 'webgl2';
   if (checking) backendEl.textContent = state.backend;
 
@@ -270,7 +298,12 @@ async function main() {
   const tracers = makeTracers(TRACERS, field, basePoints, random);
   const tracerDraw = buildTracerPoints(tracers, registry, data.palette, data.encoding);
   scene.add(tracerDraw.sprite);
-  if (checking && params.get('tracers') === 'off') tracerDraw.sprite.visible = false;
+  const post = buildPost(renderer, scene, camera, parseInt(data.palette.field.slice(1), 16));
+  const decorationOff = checking && params.get('decoration') === 'off';
+  if (decorationOff) {
+    tracerDraw.sprite.visible = false;
+    post.bloomNode.strength.value = 0;
+  }
 
   const dataIndexOf = (slot) => (slot < data.schema.N ? slot : attrs.ckStart + state.step * LINES + (slot - data.schema.N));
   const slotOf = (dataIndex) => {
@@ -413,6 +446,14 @@ async function main() {
       const own = slot >= 0 ? projectPoint(m, attrs.position, slot, width, height) : null;
       return { nearest: best, picked: own ? Math.hypot(own.x - x, own.y - y) : null };
     };
+    state.bloom = () => ({ loaded: post.bloomNode.isNode === true, module: BLOOM_MODULE });
+    state.bloomStrength = () => post.bloomNode.strength.value;
+    state.setBloomStrength = (value) => {
+      post.bloomNode.strength.value = value;
+    };
+    state.setDataVisible = (on) => {
+      post.dataGain.value = on ? 1 : 0;
+    };
     state.tracerChecksum = () => {
       let sum = 0;
       for (let i = 0; i < tracers.pos.length; i += 1) sum += tracers.pos[i] * ((i % 7) + 1);
@@ -541,7 +582,7 @@ async function main() {
       shown = { h: head.x, target: state.target };
       controls.show(head.x, state.target);
     }
-    renderer.render(scene, camera);
+    post.pipeline.render();
     if (checking) state.frames += 1;
   });
   await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));

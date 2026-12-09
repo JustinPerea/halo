@@ -675,6 +675,37 @@ export async function checkDrawnAtPick(page, args, schema, name, mode, stats = {
   return ok;
 }
 
+const BLOOM_MODULE = 'vendor/three/BloomNode.js';
+
+const srgbToLinear = (v) => { const c = v / 255; return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; };
+
+function linearSum(png) {
+  const decoded = decodePng(png);
+  let sum = 0;
+  for (let i = 0; i < decoded.data.length; i += decoded.channels) for (let k = 0; k < 3; k += 1) sum += srgbToLinear(decoded.data[i + k]);
+  return sum;
+}
+
+/* Bloom loaded from the vendored module, and it adds light: with the tracers paused and the data hidden, the canvas holds more linear light
+   at the page's strength than at strength 0. */
+export async function checkBloom(page, name, mode) {
+  const loaded = await page.evaluate(() => window.__space.bloom());
+  const ok0 = loaded.loaded === true && loaded.module === BLOOM_MODULE;
+  await page.click('#pause');
+  await page.evaluate(() => { window.__space.setRingVisible(false); window.__space.setDataVisible(false); });
+  const strength = await page.evaluate(() => window.__space.bloomStrength());
+  await frames(page, 4);
+  const withBloom = linearSum(await page.locator('#field').screenshot());
+  await page.evaluate(() => window.__space.setBloomStrength(0));
+  await frames(page, 4);
+  const without = linearSum(await page.locator('#field').screenshot());
+  await page.evaluate((s) => { window.__space.setBloomStrength(s); window.__space.setDataVisible(true); window.__space.setRingVisible(true); }, strength);
+  await page.click('#pause');
+  const ok = ok0 && strength > 0 && withBloom > without;
+  console.log(`${ok ? 'BLOOM_OK' : 'BLOOM_FAIL'} ${name} ${mode} module=${loaded.module} strength=${strength} with=${withBloom.toFixed(1)} without=${without.toFixed(1)}`);
+  return { pass: ok, with: withBloom, without, strength, module: loaded.module };
+}
+
 /* Frames the page rendered over `seconds`, after a warm-up, from its own counter. */
 export async function measureFrames(page, seconds = 3, warm = 1500) {
   await page.waitForTimeout(warm);

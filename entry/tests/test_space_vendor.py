@@ -17,12 +17,14 @@ SPACE = os.path.join(ENTRY, "space")
 sys.path.insert(0, SPACE)
 import publish_space as ps  # noqa: E402
 
-MEMBERS = ("package/build/three.core.js", "package/build/three.tsl.js", "package/build/three.webgpu.js",
+BLOOM = "package/examples/jsm/tsl/display/BloomNode.js"
+MEMBERS = ("package/build/three.core.js", "package/build/three.tsl.js", "package/build/three.webgpu.js", BLOOM,
            "package/LICENSE")
 RESEARCH_SHA256 = {
     "package/build/three.core.js": "613e370f76638fdef83926642bf256dc9615684922de1ce1f63a8583e5d78578",
     "package/build/three.tsl.js": "d8f3cdb8b85b799a5631bd9a8d77e185d88ce1eb1bb051f48b332728a5423e3f",
     "package/build/three.webgpu.js": "eafead3154ec06093f3108bddceab360f048a6fcebd7c085d5aae0ab5404bd25",
+    BLOOM: "e7a39bf41581b5ada6463dfd2e571c6fff27648e459cc0d7fd13d64bbcf0f6ea",
 }
 
 
@@ -66,6 +68,7 @@ class PinTests(unittest.TestCase):
             self.assertEqual(len(meta["sha256"]), 64)
         for name, sha in RESEARCH_SHA256.items():
             self.assertEqual(pin["files"][name]["sha256"], sha)
+        self.assertEqual(pin["files"][BLOOM]["bytes"], 17230)
 
     def test_no_three_source_is_tracked_under_entry_space(self):
         listed = subprocess.run(["git", "ls-files", "--", "entry/space"], cwd=os.path.dirname(ENTRY),
@@ -101,6 +104,19 @@ class VendorStepTests(unittest.TestCase):
             with self.assertRaises(ps.PublishError) as cm:
                 ps.vendor_files(pin, cache)
             self.assertIn("three.tsl.js", str(cm.exception))
+
+    def test_a_bloom_member_with_another_sha256_is_refused_by_name(self):
+        cache, pin_path, _ = synthetic_tarball(self.tmp.name)
+        pin = ps.read_json(pin_path)
+        pin["files"][BLOOM]["sha256"] = "2" * 64
+        with self.assertRaises(ps.PublishError) as cm:
+            ps.vendor_files(pin, cache)
+        self.assertIn("BloomNode.js", str(cm.exception))
+
+    def test_the_bloom_member_is_staged_beside_the_build_files(self):
+        cache, pin_path, contents = synthetic_tarball(self.tmp.name)
+        got = ps.vendor_files(ps.read_json(pin_path), cache)
+        self.assertEqual(got["BloomNode.js"], contents[BLOOM])
 
     def test_a_refused_vendor_step_leaves_no_stage(self):
         cache, pin_path, _ = synthetic_tarball(self.tmp.name)

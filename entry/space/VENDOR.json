@@ -16,6 +16,10 @@
    "bytes": 1350894,
    "sha256": "eafead3154ec06093f3108bddceab360f048a6fcebd7c085d5aae0ab5404bd25"
   },
+  "package/examples/jsm/tsl/display/BloomNode.js": {
+   "bytes": 17230,
+   "sha256": "e7a39bf41581b5ada6463dfd2e571c6fff27648e459cc0d7fd13d64bbcf0f6ea"
+  },
   "package/LICENSE": {
    "bytes": 1081,
    "sha256": "8b378ebe60e2fe500158cb0ac71cb5e8b7d92953c2abcc63a0eb90499653b5bc"

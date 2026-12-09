@@ -2,7 +2,7 @@
 //   node run.mjs --builds default,notrain --engines all[,chromium-default] --modes auto,webgl \
 //     --stage-root DIR --export-root DIR --out FILE --shots DIR [--inline-engines chrome,firefox]
 // Per cell: ready, backend, motion, pause, channels, copy, keys, hover (filtered), tap, pickNearest (unfiltered),
-// frame rate, reduced motion, ring on every set, drawnAtPick, and for inline cells no request outside the page.
+// frame rate, reduced motion, ring on every set, drawnAtPick, bloom, and for inline cells no request outside the page.
 // Prints CHECKS_OK <cells> only if every judged cell passes with at least 30 frames per second.
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
@@ -10,7 +10,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
-  allowedPath, checkChannels, checkCopy, checkDrawnAtPick, checkHover, checkKeys, checkMotion, checkPause, checkPickNearest,
+  allowedPath, checkBloom, checkChannels, checkCopy, checkDrawnAtPick, checkHover, checkKeys, checkMotion, checkPause, checkPickNearest,
   checkReduced, checkRing, checkTap, expectedTextReader, freePort, launchOptions, measureFrames, readBackend, setShotDir,
   waitForServer, waitReady,
 } from './probe.mjs';
@@ -103,11 +103,15 @@ async function runCell({ pw, engineName, spec, mode, build, base, args, schema, 
     const second = await browser.newContext({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1 });
     try {
       const still = await second.newPage();
-      await still.goto(`${base}/index.html${query}&tracers=off`);
+      await still.goto(`${base}/index.html${query}&decoration=off`);
       await waitReady(still);
       const drawnStats = {};
       record(cell, 'ring', await checkRing(still, checkArgs, schema, engineName, mode, drawnStats), { diffs: drawnStats.ring });
       record(cell, 'drawnAtPick', await checkDrawnAtPick(still, checkArgs, schema, engineName, mode, drawnStats), { ...drawnStats.drawn });
+      await still.goto(`${base}/index.html${query}`);
+      await waitReady(still);
+      const bloomResult = await checkBloom(still, engineName, mode);
+      record(cell, 'bloom', bloomResult.pass, bloomResult);
     } finally {
       await second.close();
     }

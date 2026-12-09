@@ -112,7 +112,7 @@ class StageTests(StageCase):
         code, err = self.run_stage()
         self.assertEqual(code, 0, err)
         want = ["README.md", "app.js", "index.html", "loader.js", "space-build.json", "style.css",
-                "vendor/three/LICENSE", "vendor/three/three.core.js", "vendor/three/three.tsl.js",
+                "vendor/three/BloomNode.js", "vendor/three/LICENSE", "vendor/three/three.core.js", "vendor/three/three.tsl.js",
                 "vendor/three/three.webgpu.js", "data/schema.json"] + [f"data/{n}" for n in (*self.export_files, *FIELD_FILES)]
         self.assertEqual(self.listing(), sorted(want))
         for n, b in self.export_files.items():
@@ -524,13 +524,24 @@ class PageFilesTests(unittest.TestCase):
         self.assertIn("default-src 'self'", self.html)
         self.assertIn("script-src 'self'", self.html)
 
-    def test_no_inline_script_body_and_every_src_is_relative(self):
+    def test_one_hashed_import_map_and_every_other_script_is_an_empty_relative_src(self):
+        maps = []
         for m in re.finditer(r"<script\b([^>]*)>(.*?)</script>", self.html, re.S):
+            if 'type="importmap"' in m.group(1):
+                maps.append(m.group(2))
+                continue
             self.assertEqual(m.group(2).strip(), "", "inline script body")
             src = re.search(r'src="([^"]+)"', m.group(1))
             self.assertIsNotNone(src)
             self.assertTrue(src.group(1).startswith("./"), src.group(1))
             self.assertNotIn("://", src.group(1))
+        self.assertEqual(len(maps), 1)
+        self.assertEqual(json.loads(maps[0]), {"imports": {"three/webgpu": "./vendor/three/three.webgpu.js",
+                                                           "three/tsl": "./vendor/three/three.tsl.js"}})
+        csp = re.search(r'Content-Security-Policy" content="([^"]+)"', self.html).group(1)
+        script_src = [p for p in csp.split(";") if p.strip().startswith("script-src")][0].split()[1:]
+        digest = "'sha256-" + base64.b64encode(hashlib.sha256(maps[0].encode()).digest()).decode() + "'"
+        self.assertEqual(sorted(script_src), sorted(["'self'", digest]))
 
     def test_inline_build_loads_data_js_before_app_js(self):
         with tempfile.TemporaryDirectory() as t:
