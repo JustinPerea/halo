@@ -541,6 +541,7 @@ export const DRAWN_MIN_DIFF = 24; // summed colour difference a lone sprite must
 export const DRAWN_NOISE_MAX = 6; // the same clip twice must differ by no more than this
 export const RING_CLIP = 41;
 export const RING_MIN_DIFF = 400;
+const RING_FADE_MS = 500; // the ring fades over 0.35 s; read it settled, not mid-fade
 const PICKS_PER_SET = 5;
 
 function clipAround(at, size) {
@@ -610,14 +611,14 @@ export async function checkRing(page, args, schema, name, mode, stats = {}) {
     if (!sample) { ok = false; stats.ring[label] = null; continue; }
     await page.mouse.move(sample.at.x, sample.at.y);
     await page.mouse.click(sample.at.x, sample.at.y);
-    await frames(page, 3);
+    await page.waitForTimeout(RING_FADE_MS);
     const at = await page.evaluate(() => window.__space.project(window.__space.selected));
     const kept = await page.evaluate(() => window.__space.kept);
     const clip = clipAround(at, RING_CLIP);
     const withRing = await page.screenshot({ clip });
     await page.keyboard.press('Escape');
     await page.mouse.move(2, 2);
-    await frames(page, 3);
+    await page.waitForTimeout(RING_FADE_MS);
     const without = await page.screenshot({ clip });
     const diff = clipDiff(withRing, without);
     stats.ring[label] = diff;
