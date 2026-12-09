@@ -36,6 +36,12 @@ ALLOWED = (
      "the local inputs folder is named after this entry's dataset repo, not the old Modal app"),
     ("space/publish_space.py", '"inputs", "feeling-lines-sft", "PIN.json"',
      "the local inputs folder is named after this entry's dataset repo, not the old Modal app"),
+    ("rehearsal/launch.py", '"inputs", "feeling-lines-sft", "PIN.json"',
+     "the local inputs folder is named after this entry's dataset repo, not the old Modal app"),
+    ("rehearsal/launch.py", '"inputs", "feeling-lines-sft", "halo_train.jsonl"',
+     "the local inputs folder is named after this entry's dataset repo, not the old Modal app"),
+    ("train/modal_app.py", '"inputs" / "feeling-lines-sft" / "halo_train.jsonl"',
+     "the local inputs folder is named after this entry's dataset repo, not the old Modal app"),
     ("tests/test_point_sets.py", '"feeling-lines-sft", "halo_train.jsonl"',
      "the local inputs folder is named after this entry's dataset repo, not the old Modal app"),
 )
