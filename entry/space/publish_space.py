@@ -1,7 +1,7 @@
 """Stage the Space folder, publish it to the private Space, and read it back from the Space host.
 
   publish_space.py stage --out DIR [--no-train-text] [--inline-data] [--export DIR | --export-root DIR]
-                         [--runs DIR --pin FILE --hub FILE --choice FILE --projection-meta FILE --settings FILE]
+                         [--runs DIR --pin FILE --hub FILE --choice FILE --projection-meta FILE --judge-check FILE]
   publish_space.py publish --stage DIR --record PATH
   publish_space.py readback --stage DIR --record PATH
 

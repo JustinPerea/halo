@@ -4,15 +4,18 @@ import ast
 import json
 import os
 import sys
+import tempfile
 import unittest
 
 ENTRY = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ENTRY)
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from cards import fill_cards  # noqa: E402
 from eval import judge_check, report_scores, run_eval  # noqa: E402
 from submission import fill  # noqa: E402
 from viz import export_points  # noqa: E402
+import fixture_judge as fj  # noqa: E402
 
 JUDGE = run_eval.read_json(run_eval.SETTINGS_PATH)["judge"]
 # What each reader wrote with the status in settings.json (captured at the head before it moved).
@@ -24,29 +27,26 @@ LIMITATION = ("The eval's judge is not validated: against the team lead's labels
               "pass mark of 0.8, and under it for both writers.")
 
 
-def passing():
-    return dict(judge_check.read_judge_check(), verdict="PASS", agreed=55, decided=63)
-
-
 class PinnedWording(unittest.TestCase):
     def test_every_reader_writes_what_it_wrote_before(self):
-        check = judge_check.read_judge_check()
+        check = fj.FAIL_CHECK
         self.assertEqual(judge_check.judge_note(check), NOTE)
         self.assertEqual(report_scores.judge_clause(JUDGE, check, False), CLAUSE)
         self.assertEqual(report_scores.judge_clause(JUDGE, check, True), PROVISIONAL)
-        self.assertEqual(export_points.run_time_judge_status(), CLAUSE)
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertEqual(export_points.run_time_judge_status(fj.write_check(tmp, check)), CLAUSE)
         self.assertEqual(fill_cards.eval_lead({"settings": {"generation": {"seed": 0}}}, check), LEAD)
 
     def test_the_generated_limitation_is_the_sentence_settings_held(self):
-        self.assertEqual(judge_check.judge_limitation(judge_check.read_judge_check()), LIMITATION)
+        self.assertEqual(judge_check.judge_limitation(fj.FAIL_CHECK), LIMITATION)
 
     def test_a_passing_judge_is_stated_with_its_agreed_share(self):
-        text = judge_check.judge_limitation(passing())
+        text = judge_check.judge_limitation(fj.passing())
         self.assertIn("passed its check", text)
         self.assertIn("55 of 63", text)
         self.assertNotIn("not validated", text)
-        self.assertEqual(judge_check.judge_aside(passing()), "")
-        self.assertEqual(judge_check.judge_aside(judge_check.read_judge_check()), ", which is not validated")
+        self.assertEqual(judge_check.judge_aside(fj.passing()), "")
+        self.assertEqual(judge_check.judge_aside(fj.FAIL_CHECK), ", which is not validated")
 
 
 class Loader(unittest.TestCase):
@@ -68,9 +68,9 @@ class Loader(unittest.TestCase):
     def test_a_stale_settings_block_makes_the_manifest_values_raise(self):
         with open(fill.SETTINGS_PATH, encoding="utf-8") as f:
             settings = json.load(f)
-        settings["judge_check"] = judge_check.read_judge_check()
+        settings["judge_check"] = fj.FAIL_CHECK
         with self.assertRaises(fill.FillError):
-            fill.manifest_values(settings, judge_check.read_judge_check(), None, {})
+            fill.manifest_values(settings, fj.FAIL_CHECK, None, {})
 
 
 class Structure(unittest.TestCase):

@@ -13,7 +13,8 @@ Where each value comes from:
   settings.json        what was decided rather than measured (builds_on "third_party": the list is made
                        from cards/third_party.json): track, partner tracks, commands, hardware, the
                        Hub repositories, eval data, branch, agents, trajectories, builds_on, writeup and post
-                       addresses, title, description, the description's prose sections, notes, limitations.
+                       addresses, title, description, the description's prose sections, notes, and the
+                       limitations after the judge's sentence.
                        A null leaves the field as the manifest has it; nothing here is invented.
   --eval-base/-tuned   each run's score.json (the first tuned run's also gives the vLLM launch lines the eval
                        printed, for How to reproduce). result.baseline and result.value are the means of the runs'
@@ -21,6 +22,8 @@ Where each value comes from:
                        favours the entry); one point per seed; repeats is the number of runs per side. The runs
                        must share their pairs (pairs_sha256), their settings and their seeds, base without an
                        adapter and tuned with one, both on extra.model.
+  --judge-check        eval/judge_check.json, the judge's validation status: its clause goes beside every order
+                       figure, and the limitations text starts with a sentence generated from it.
   generated_with       (settings.json) a list of "<service>: <model>", spelled as the dataset card's Generators table
                        spells it; a model cards/third_party.json does not list is refused.
   --run                build_report's data run: finetune.generated_with lists every "<service>: <model>" that

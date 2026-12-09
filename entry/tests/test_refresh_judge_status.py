@@ -21,11 +21,11 @@ sys.path.insert(0, ENTRY)
 sys.path.insert(0, os.path.join(ENTRY, "space"))
 sys.path.insert(0, HERE)
 
-from eval import judge_check  # noqa: E402
 from submission import fill  # noqa: E402
 from submission.manifest import load  # noqa: E402
 from viz import export_points as ex  # noqa: E402
 from viz import refresh_judge_status as refresh  # noqa: E402
+import fixture_judge as fj  # noqa: E402
 import fixture_numbers as fx  # noqa: E402
 import test_submission as ts  # noqa: E402
 from test_publish_space import FIXTURE_PAGE  # noqa: E402
@@ -85,8 +85,8 @@ class RefreshCase(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.t = self.tmp.name
-        self.fail_check = judge_check.read_judge_check()
-        self.check_path = write_json(os.path.join(self.t, "judge_check.json"), self.fail_check)
+        self.fail_check = fj.FAIL_CHECK
+        self.check_path = fj.write_check(self.t, self.fail_check)
         self.build_inputs()
         self.build_exports()
         self.build_runs()
@@ -196,7 +196,7 @@ class RefreshCase(unittest.TestCase):
             return f.read()
 
     def swap_to_pass(self):
-        write_json(self.check_path, dict(self.fail_check, verdict="PASS", agreed=55, decided=63))
+        fj.write_check(self.t, fj.passing())
 
 
 class Refresh(RefreshCase):
@@ -271,7 +271,7 @@ class Refresh(RefreshCase):
     def test_an_incomplete_file_changes_nothing(self):
         self.settle()
         before = self.everything()
-        write_json(self.check_path, {k: v for k, v in self.fail_check.items() if k != "per_writer"})
+        fj.write_check(self.t, {k: v for k, v in self.fail_check.items() if k != "per_writer"})
         rc, out, err = self.run_refresh()
         self.assertEqual(rc, 2)
         self.assertIn("per_writer", err)

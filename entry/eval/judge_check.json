@@ -13,5 +13,5 @@
       14
     ]
   },
-  "source": "pilot/score_order.py on the team lead's labels scored by the judge: 48 of 63 decided pairs (label set 4 and the team lead's 100 answers of 8 December); report sha256 b2b90d2688588ba7fb25fbd60c20daebbfdf1ea20c5b35bfe807a1218ba5c295. Ties count half (41 agreed, 14 tied, 8 reversed). The entry goes on under the team lead's decision of 4 December."
+  "source": "pilot/score_order.py scored the judge's order against the team lead's labels: 48 of 63 decided pairs; report sha256 b2b90d2688588ba7fb25fbd60c20daebbfdf1ea20c5b35bfe807a1218ba5c295. Ties count half (41 agreed, 14 tied, 8 reversed). The entry goes on under the team lead's decision of 4 December."
 }
