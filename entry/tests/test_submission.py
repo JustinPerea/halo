@@ -272,6 +272,8 @@ class FillTests(Case):
         self.assertIn("- Best-use tracks: " + (", ".join(tracks) or "none"), md)
         self.assertIn(f"- eval seed 1{mark}: 0.52 base, 0.6 fine-tuned.", md)
         self.assertIn("Rules read and accepted by", md)
+        self.assertIn("(optimization tracks)", open(os.path.join(COMPETITION, "SUBMISSION.md")).read())
+        self.assertNotIn("(optimization tracks)", md)
         out = check.check(open(self.manifest).read(), md, self.t, self.repo, TRACK, MODEL)
         self.assertEqual(out["errors"], [])
 

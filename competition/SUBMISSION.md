@@ -7,15 +7,13 @@ update this file in the same commit as the manifest, and state no number here th
 
 - Track: ft-mistral
 - Model: mistralai/Ministral-3-8B-Instruct-2512-BF16
-- Category (optimization tracks): <!-- data-processing | tokenization | sft-step-time | async-rl | weight-sync | other -->
-- Reference row (optimization tracks): <!-- the row ID, the same value as extra.reference_row in submission.yaml -->
 - Best-use tracks: modal
 - Team lead: @JustinPerea
 - Branch of the public fork that holds the final code: ft-mistral
 
 ## What changed and why
 
-A LoRA adapter of Ministral-3-8B-Instruct-2512-BF16, trained with Halo's unchanged `scripts/training/sft.py` on 3,885 rows of `JustinGoodMachines/feeling-lines-sft`. Given a note naming a listener, an event and each feeling's strength, the model speaks one line that should sound stronger as the feeling does, without naming it. By the eval's judge, which is not validated, the fine-tuned lines follow it more often than the base model's (Result). The dataset, its generation code and the eval are our first entry's (ft-hf, Qwen3-4B), credited there; this entry adds another base model, its own training and measurements, and a view of how lines moved.
+A LoRA adapter of Ministral-3-8B-Instruct-2512-BF16, trained with Halo's unchanged `scripts/training/sft.py` on 3,885 rows of `JustinGoodMachines/feeling-lines-sft`. Given a note naming a listener, an event and each feeling's strength, the model speaks one line that sounds stronger as the feeling does, without naming it. By the eval's judge, which is not validated, fine-tuned lines follow it more often than the base model's. The dataset, its generation code and the eval are our first entry's (ft-hf, Qwen3-4B), credited there; this entry adds another base model, its own training and measurements, and a view of how lines moved.
 
 ## Result
 
@@ -50,6 +48,7 @@ vllm serve mistralai/Ministral-3-8B-Instruct-2512-BF16 --host 127.0.0.1 --port P
 
 - mistralai/Ministral-3-8B-Instruct-2512-BF16 (base model), revision fb3313d27dd7, apache-2.0
 - google/gemma-4-12B-it (judge of the eval), revision 43c9d014b231, apache-2.0
+- BAAI/bge-base-en-v1.5 (embedder of the lines' positions in the Space), revision a5beb1e3e68b, mit
 - reflection/Beam-1.0 (data generator: scene banks), revision c44fcf32af10, apache-2.0
 - zai-org/GLM-5.3 (data generator: candidate lines), revision ba32f8c19c87, other (GLM-5.3 License)
 - deepseek-ai/DeepSeek-V4.1-Flash-1017 (data filter), revision 08c8657f0229, mit
@@ -60,7 +59,7 @@ vllm serve mistralai/Ministral-3-8B-Instruct-2512-BF16 --host 127.0.0.1 --port P
 
 ## Limits
 
-The eval's judge is not validated: against the team lead's labels it scored 48 of 63 (0.762), under the pass mark of 0.8, and under it for both writers. The order score is this judge's reading, checked against one labeller. One base model, one training seed, English only.
+The eval's judge is not validated: against the team lead's labels it scored 48 of 63 (0.762), under the pass mark of 0.8, and under it for both writers. One base model, one training seed, English only.
 
 ## Acknowledgment
 

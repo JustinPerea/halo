@@ -235,6 +235,9 @@ def fmt(x) -> str:
 
 def description(md: str, m: dict, settings: dict, check: dict, launch: list | None = None) -> str:
     md = _set_line(md, "Track", m["track"])
+    if m["track"].partition("-")[0] == "ft":
+        # The template's optimization-track lines keep only placeholders here, which render as empty labels.
+        md = re.sub(r"^- [^\n]*\(optimization tracks\):.*\n", "", md, flags=re.M)
     md = _set_line(md, "Model", m["extra"]["model"])
     md = _set_line(md, "Best-use tracks", ", ".join(m["partner_tracks"]) or "none")
     if settings.get("branch"):
