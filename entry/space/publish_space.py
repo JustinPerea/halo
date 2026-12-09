@@ -22,6 +22,7 @@ import sys
 import tarfile
 import time
 import urllib.request
+from urllib.parse import urlsplit
 
 import httpx
 from huggingface_hub import HfApi, get_token
@@ -36,13 +37,14 @@ CACHE = os.path.expanduser("~/.cache/halo-vis")
 FRESH_STATIC = {".gitattributes", "README.md", "index.html", "style.css"}
 KEEP_REMOTE = {".gitattributes"}
 TOKEN_SHAPE = re.compile(rb"hf_\w{20,}|Bearer ")
+# The Space host adds this one script to index.html when it serves it.
+HOST_INJECTION = re.compile(rb"<script>window\.huggingface=.*?</script>", re.S)
 PAGE_STYLE = "style.css"
 MANIFEST = "space-build.json"
 RUNTIME_FAILED = {"CONFIG_ERROR", "BUILD_ERROR", "RUNTIME_ERROR", "NO_APP_FILE"}
 
 README = """---
 title: Feeling lines field
-emoji: ""
 colorFrom: gray
 colorTo: gray
 sdk: static
@@ -346,7 +348,11 @@ def decide(index_status: int, index_match: bool, binary_status: int, binary_matc
 
 
 def readback(stage_dir: str, record_path: str, api=None, client=None, token: str | None = None) -> dict:
-    """Fetch index.html and the data file from the Space host with the bearer token and compare sha256."""
+    """Fetch index.html and the data file from the Space host with the bearer token and compare sha256.
+
+    Redirects are not followed: a data file the host answers with a redirect to another origin is one the page's
+    connect-src 'self' would refuse, so it counts as not served.
+    """
     if api is None:
         api = HfApi()
     manifest = read_json(os.path.join(stage_dir, MANIFEST))
@@ -360,12 +366,16 @@ def readback(stage_dir: str, record_path: str, api=None, client=None, token: str
         raise PublishError("no Hub token in the environment")
     client = client or httpx.Client(follow_redirects=False, timeout=60)
     index, binary = probe_names(manifest)
-    got = {}
+    got, redirect_host = {}, None
     for rel in (index, binary):
         r = client.get(f"{host}/{rel}", headers={"Authorization": f"Bearer {token}"})
-        got[rel] = (r.status_code, r.status_code == 200 and sha256_hex(r.content) == manifest["files"][rel]["sha256"])
+        body, injected = HOST_INJECTION.subn(b"", r.content, count=1) if rel == index else (r.content, 0)
+        got[rel] = (r.status_code, r.status_code == 200 and sha256_hex(body) == manifest["files"][rel]["sha256"], injected)
+        if 300 <= r.status_code < 400 and rel == binary:
+            redirect_host = urlsplit(r.headers.get("location", "")).netloc
     result = {"host": host, "index_status": got[index][0], "binary_status": got[binary][0],
-              "index_sha_match": got[index][1], "binary_sha_match": got[binary][1]}
+              "index_sha_match": got[index][1], "binary_sha_match": got[binary][1],
+              "index_host_injection": bool(got[index][2]), "binary_redirect_host": redirect_host}
     result["outcome"] = decide(result["index_status"], result["index_sha_match"],
                                result["binary_status"], result["binary_sha_match"])
     rec["uploads"][-1]["readback"] = result

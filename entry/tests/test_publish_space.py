@@ -124,6 +124,7 @@ class StageTests(StageCase):
         meta = parse_frontmatter(self.read("README.md").decode())
         self.assertEqual((meta["sdk"], meta["app_file"], meta["license"], meta["header"]),
                          ("static", "index.html", "apache-2.0", "mini"))
+        self.assertEqual([k for k, v in meta.items() if not v], [], "the Hub rejects an empty metadata value")
 
     def test_a_forbidden_name_in_a_staged_file_stops_the_stage(self):
         with open(os.path.join(self.source, "app.js"), "wb") as f:
@@ -375,17 +376,22 @@ class PublishTests(PublishCase):
 class ReadbackTests(PublishCase):
     TOKEN = "hf_" + "t" * 30
 
-    def transport(self, index="staged", binary="staged", index_status=200, binary_status=200):
+    INJECTION = b'<script>window.huggingface={variables:{"SPACE_CREATOR_USER_ID":"x"}};</script>'
+
+    def transport(self, index="staged", binary="staged", index_status=200, binary_status=200, inject=False):
         manifest = self.stage_manifest()["files"]
         bodies = {}
         for rel, mode in (("index.html", index), ("data/positions.f32", binary)):
             bodies["/" + rel] = (self.read(rel) if mode == "staged" else b"<html>login</html>")
+        if inject:
+            bodies["/index.html"] = bodies["/index.html"].replace(b"<!doctype html>", b"<!doctype html>" + self.INJECTION, 1)
         statuses = {"/index.html": index_status, "/data/positions.f32": binary_status}
         seen = []
 
         def handler(request):
             seen.append(request)
-            return httpx.Response(statuses[request.url.path], content=bodies[request.url.path])
+            headers = {"location": "https://cdn.invalid/xet/abc?sig=1"} if statuses[request.url.path] == 302 else {}
+            return httpx.Response(statuses[request.url.path], content=bodies[request.url.path], headers=headers)
         return httpx.MockTransport(handler), seen, manifest
 
     def readback(self, **kw):
@@ -400,6 +406,17 @@ class ReadbackTests(PublishCase):
 
     def test_index_served_but_binary_refused_or_different_is_inline(self):
         self.assertEqual(self.readback(binary_status=403)[0]["outcome"], "inline")
+
+    def test_the_hosts_injected_script_is_ignored_when_comparing_the_index(self):
+        result, _ = self.readback(inject=True)
+        self.assertEqual(result["outcome"], "fetch")
+        self.assertIs(result["index_host_injection"], True)
+
+    def test_a_cross_origin_redirect_for_the_binary_counts_as_not_served_and_names_the_host(self):
+        result, seen = self.readback(binary_status=302)
+        self.assertEqual(result["outcome"], "inline")
+        self.assertEqual(result["binary_redirect_host"], "cdn.invalid")
+        self.assertEqual({r.url.host for r in seen}, {"owner-feeling-lines-field.static.hf.space"})
 
     def test_binary_with_other_bytes_is_inline(self):
         self.assertEqual(self.readback(binary="other")[0]["outcome"], "inline")
