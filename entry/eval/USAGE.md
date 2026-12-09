@@ -14,6 +14,8 @@ python eval/run_eval.py --bank BANK.json --role tuned \
     --model mistralai/Ministral-3-8B-Instruct-2512-BF16 --lora ADAPTER --seed 0 --out runs/tuned-s0
 # the change between two runs on the same pairs
 python eval/run_eval.py --compare runs/base-s0 runs/tuned-s0
+# every order score of several runs with the judge's status beside it, and the general check's deltas
+python eval/report_scores.py --runs runs/base-s0 runs/tuned-s0 [--provisional]
 ```
 
 ## Arguments to change between runs
