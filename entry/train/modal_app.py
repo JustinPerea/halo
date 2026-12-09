@@ -90,7 +90,7 @@ TIMEOUTS = {
     "check_train_image": 20 * 60,
     "check_eval_image": 20 * 60,
     "smoke_remote": 30 * 60,
-    "train_remote": 4 * 3600,
+    "train_remote": 45 * 60,
     "make_zero_adapter": 20 * 60,
     "general_transformers": 60 * 60,
     "general_vllm": 60 * 60,
