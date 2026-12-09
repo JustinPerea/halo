@@ -55,7 +55,7 @@ def jaccard(a: frozenset, b: frozenset) -> float:
     return len(a & b) / len(a | b)
 
 
-def _best_matches(left: list, right: list) -> list:
+def best_matches(left: list, right: list) -> list:
     """For each set of grams on the left, the largest Jaccard with any set on the right.
 
     Candidates are found through an index of grams, so only pairs that share at least one gram are compared.
@@ -83,7 +83,7 @@ def bank_overlap(bank_a: dict, bank_b: dict, near: float = NEAR) -> dict:
     exact = sorted(set(a) & set(b))
     same_normal = sorted({s for s in a if normal(s) in {normal(t) for t in b}} - set(exact))
     grams_b = [char_grams(t) for t in b]
-    best = _best_matches([char_grams(s) for s in a], grams_b)
+    best = best_matches([char_grams(s) for s in a], grams_b)
     near_hits = [(s, round(x, 3)) for s, x in zip(a, best) if x >= near and s not in exact]
     return {"strings_a": len(a), "strings_b": len(b), "exact": len(exact), "exact_examples": exact[:10],
             "same_after_normalising": len(same_normal), "near": len(near_hits),
@@ -134,7 +134,7 @@ def scene_overlap(scenes_a: list, bank_a: dict, scenes_b: list, bank_b: dict, va
     all_parts = sum(1 for p in pa if tuple(p[k] for k in PARTS) in full_b)
     without_strengths_b = {tuple(p[k] for k in PARTS if k != "strengths") for p in pb}
     all_but_strengths = sum(1 for p in pa if tuple(p[k] for k in PARTS if k != "strengths") in without_strengths_b)
-    best = _best_matches([word_grams(note_content(s, bank_a, values)) for s in scenes_a],
+    best = best_matches([word_grams(note_content(s, bank_a, values)) for s in scenes_a],
                          [word_grams(note_content(s, bank_b, values)) for s in scenes_b])
     return {
         "scenes_a": len(scenes_a), "scenes_b": len(scenes_b),
