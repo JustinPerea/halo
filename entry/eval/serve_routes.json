@@ -5,5 +5,10 @@
     "mistral": ["--config-format", "mistral", "--load-format", "mistral", "--tokenizer-mode", "mistral"],
     "merged": ["--config-format", "hf", "--load-format", "hf", "--tokenizer-mode", "hf"]
   },
-  "chosen": null
+  "chosen": "hf",
+  "evidence": {
+    "run": "serve-hf-1",
+    "architecture_line": "(APIServer pid=23) INFO 12-09 01:40:39 [model.py:733] Resolved architecture: Mistral3ForConditionalGeneration",
+    "adapter_line": "(APIServer pid=23) INFO 12-09 01:42:56 [serving.py:226] Loaded new LoRA adapter: name 'tuned', path '/mnt/halo/runs/smoke-1/smoke/checkpoints/checkpoint-5'"
+  }
 }
