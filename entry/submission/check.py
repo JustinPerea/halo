@@ -57,6 +57,8 @@ STEERING = [
 ]
 NUMBER = re.compile(r"(?<![\w.])-?\d+(?:\.\d+)?(?!\w|\.\d)")
 PLACEHOLDER = re.compile(r"<!--.*?-->", re.S)
+OUT_FLAG = re.compile(r"(?:^|\s)(--out|--output_dir|--output-dir)(?:=|\s+)(\S+)")
+MAX_WORDS, MAX_LINES = 650, 70  # "one page at most"
 PINNED_INSTALL = re.compile(r"^python3? -m pip install (?:--no-cache-dir )?-r \S*eval/requirements\.txt\s*&&\s*\S")
 
 
@@ -137,6 +139,21 @@ def steering(text: str) -> list:
     return [m.group(0) for p in STEERING for m in p.finditer(text)]
 
 
+def output_path_errors(key: str, cmd: str, repo: str | None) -> list:
+    """A command's --out, --output_dir and --output-dir each name an absolute path outside the repository, so a
+    rerun from a clean clone leaves the clone as it found it."""
+    errors = []
+    for flag, raw in OUT_FLAG.findall(cmd):
+        path = raw.strip("'\"")
+        if not os.path.isabs(path):
+            errors.append(f"{key}: {flag} {path} is not an absolute path; write outputs outside the repository")
+        elif repo is not None:
+            root = os.path.abspath(repo)
+            if os.path.commonpath([os.path.normpath(path), root]) == root:
+                errors.append(f"{key}: {flag} {path} is inside the repository; write outputs outside it")
+    return errors
+
+
 def check_manifest(m: dict, t: dict, repo: str | None, track: str | None, model: str | None) -> tuple:
     errors, missing = [], []
     _walk(t, m, "", errors)
@@ -184,6 +201,7 @@ def check_manifest(m: dict, t: dict, repo: str | None, track: str | None, model:
             errors.append(f"{key}: call scripts through an interpreter (python ..., bash ...), not {first!r}")
         if re.search(r"(TOKEN|API_KEY|SECRET)\b", cmd):
             errors.append(f"{key}: the rerun has no tokens; the command names one")
+        errors += output_path_errors(key, cmd, repo)
         if re.search(r"--report_to(?:=|\s+)(?!none\b)\S+", cmd):
             errors.append(f"{key}: logging to a service is off in the rerun (--report_to=none)")
         if key == "finetune.eval_command":
@@ -321,6 +339,9 @@ def check_description(md: str, m: dict) -> tuple:
         extra = sorted({x for x in NUMBER.findall(text) if float(x) not in held}, key=float)
         if extra:
             errors.append(f"SUBMISSION.md {name}: numbers the manifest does not hold: {extra}")
+    if len(md.split()) > MAX_WORDS or len(md.splitlines()) > MAX_LINES:
+        errors.append(f"SUBMISSION.md: {len(md.split())} words and {len(md.splitlines())} lines; one page is at most "
+                      f"{MAX_WORDS} words and {MAX_LINES} lines")
     body = PLACEHOLDER.sub("", md)
     for hit in steering(body):
         errors.append(f"SUBMISSION.md: addresses a reviewer or check ({hit!r})")
@@ -342,16 +363,20 @@ def check(manifest_text: str, description_text: str | None, template_text: str, 
     return {"errors": errors, "missing": missing}
 
 
-def main(argv=None) -> int:
+def build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--manifest", required=True)
     ap.add_argument("--description")
     ap.add_argument("--template", required=True)
     ap.add_argument("--repo", help="the repository root, to check trajectory paths")
-    ap.add_argument("--track", default="ft-hf")
+    ap.add_argument("--track", default="ft-mistral")
     ap.add_argument("--model", default="mistralai/Ministral-3-8B-Instruct-2512-BF16")
     ap.add_argument("--final", action="store_true", help="also fail on fields still empty")
-    args = ap.parse_args(argv)
+    return ap
+
+
+def main(argv=None) -> int:
+    args = build_parser().parse_args(argv)
     try:
         read = lambda p: open(p, encoding="utf-8").read()  # noqa: E731
         out = check(read(args.manifest), read(args.description) if args.description else None,

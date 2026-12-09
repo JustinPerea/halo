@@ -9,14 +9,14 @@
       "read": "2026-12-08"
     },
     "google/gemma-4-12B-it": {
-      "role": "judge of the eval (strength of each line)",
+      "role": "judge of the eval",
       "revision": "43c9d014b231474fa7212dbb48a762566c2b255d",
       "licence": "apache-2.0",
       "licence_source": "https://huggingface.co/api/models/google/gemma-4-12B-it (cardData.license; license_link https://ai.google.dev/gemma/docs/gemma_4_license)",
       "read": "2026-12-04"
     },
     "reflection/Beam-1.0": {
-      "role": "data generator: bank sections (the teacher; settings.json teacher.use)",
+      "role": "data generator: scene banks",
       "served_by": "Baseten",
       "weights": "reflection/Beam-1.0-501B-A23B",
       "revision": "c44fcf32af1019a6d7761d9bf3488dfec85d0b82",
@@ -26,7 +26,7 @@
       "read": "2026-12-06"
     },
     "zai-org/GLM-5.3": {
-      "role": "data generator: candidate lines (the writer; settings.json teacher.lines_use)",
+      "role": "data generator: candidate lines",
       "served_by": "Baseten",
       "weights": "zai-org/GLM-5.3",
       "revision": "ba32f8c19c8738e2c57c71798c601d477a7bf844",
@@ -36,17 +36,18 @@
       "read": "2026-12-07"
     },
     "reflection/beam": {
-      "role": "data generator: bank sections, if the teacher switch is set to Nebius (settings.json teacher.use); the same model as reflection/Beam-1.0",
+      "role": "data generator on Nebius Token Factory (the same model as reflection/Beam-1.0); not used for this dataset's rows",
       "served_by": "Nebius Token Factory",
       "weights": "reflection/Beam-1.0-501B-A23B",
       "revision": "c44fcf32af1019a6d7761d9bf3488dfec85d0b82",
       "revision_note": "The Hub's latest revision on 2026-12-06. Nebius lists reflection/beam with this repository as its huggingface_url, quantized to fp4 (tokenfactory.nebius.com/api/public/models_info, read 2026-12-06), and names no revision.",
       "licence": "apache-2.0",
       "licence_source": "https://huggingface.co/api/models/reflection/Beam-1.0-501B-A23B (cardData.license)",
-      "read": "2026-12-06"
+      "read": "2026-12-06",
+      "in_builds_on": false
     },
     "deepseek-ai/DeepSeek-V4.1-Flash-1017": {
-      "role": "data filter: strength reading of candidate lines",
+      "role": "data filter",
       "served_by": "Nebius Token Factory",
       "revision": "08c8657f02291e11b6f6b63e0e16014f8e748518",
       "licence": "mit",

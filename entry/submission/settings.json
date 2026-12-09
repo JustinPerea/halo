@@ -1,14 +1,12 @@
 {
-  "about": "Values of the manifest that are decided rather than measured, for fill.py. null leaves a field as the manifest has it. Paths are as they are in the competition fork, where this folder is entry/. Only values already decided are filled in: run_hardware is the GPU every training run uses (train/modal_app.py, gpu H100); metric and unit describe eval/run_eval.py's score (eval/USAGE.md, Output). builds_on is made from cards/third_party.json (every model and dataset used, with revision and licence). The Hub repositories (checkpoint, dataset) were created private on 8 December under the names the team lead approved; they are made public in a separate step he confirms. eval_data is the held-out bank committed in the fork (sha256 38f1e45d2515..., the same file for both candidates; publishing-plan.md, decided 8 December). partner_tracks is the team lead's choice of 8 December (Modal, Baseten, Nebius, and White Circle described as an audit); partner_used says what each did, and submission/platforms.py writes the writeup's Platforms used section from the spend ledger. Commands, addresses, agents, trajectories, branch and every prose field wait for their decision; the writeup and the X post are the participant's own.",
-  "track": "ft-hf",
+  "about": "Values of the manifest that are decided rather than measured, for fill.py. null leaves a field as the manifest has it. Paths are as they are in the competition fork, where this folder is entry/. run_hardware is the GPU every training run uses (train/modal_app.py, gpu H100); metric and unit describe eval/run_eval.py's score (eval/USAGE.md, Output). builds_on is made from cards/third_party.json (every model and dataset used, with revision and licence). generated_with is spelled as the pinned dataset card's Generators table spells it; fill.py refuses a model third_party.json does not list. The Hub repositories (checkpoint, dataset) are private until the team lead makes them public in a separate step he confirms. eval_data is the held-out bank committed in the fork. partner_tracks is Modal only: every paid run of this entry ran there, and submission/platforms.py writes the writeup's Platforms used section from this entry's rows of the spend ledger. The two commands write their outputs under absolute paths outside the repository (check.py refuses a relative or in-repo --out or --output_dir). Commands, addresses, trajectories and every prose field wait for their decision; the writeup and the X post are the participant's own.",
+  "track": "ft-mistral",
   "partner_tracks": [
-    "modal",
-    "baseten",
-    "nebius"
+    "modal"
   ],
-  "title": null,
-  "description": null,
-  "run_command": "python entry/train/with_dataset.py entry/train/sft_feeling_lines_lora_ministral3.yaml JustinGoodMachines/feeling-lines-sft::halo_train.jsonl /tmp/sft_feeling_lines.yaml && PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True python scripts/training/sft.py /tmp/sft_feeling_lines.yaml",
+  "title": "Feeling strength in character lines, LoRA SFT of Ministral 3 8B",
+  "description": "A LoRA adapter for Ministral-3-8B-Instruct-2512-BF16, trained with Halo's SFT script on 3,885 rows of generated character lines, so that the strength of a line follows the strength of the feeling in the note it is given.",
+  "run_command": "python entry/train/with_dataset.py entry/train/sft_feeling_lines_lora_ministral3.yaml JustinGoodMachines/feeling-lines-sft::halo_train.jsonl /tmp/sft_feeling_lines.yaml && PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True python scripts/training/sft.py /tmp/sft_feeling_lines.yaml --output_dir=/tmp/feeling-lines-lora",
   "run_config": "entry/train/sft_feeling_lines_lora_ministral3.yaml",
   "run_gpus": 1,
   "run_hardware": "H100",
@@ -17,24 +15,38 @@
   "unit": "share of pairs",
   "checkpoint": "JustinGoodMachines/ministral-3-8b-feeling-lines-lora",
   "recipe": "entry/train/sft_feeling_lines_lora_ministral3.yaml",
-  "train_command": "python entry/train/with_dataset.py entry/train/sft_feeling_lines_lora_ministral3.yaml JustinGoodMachines/feeling-lines-sft::halo_train.jsonl /tmp/sft_feeling_lines.yaml && PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True python scripts/training/sft.py /tmp/sft_feeling_lines.yaml",
+  "train_command": "python entry/train/with_dataset.py entry/train/sft_feeling_lines_lora_ministral3.yaml JustinGoodMachines/feeling-lines-sft::halo_train.jsonl /tmp/sft_feeling_lines.yaml && PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True python scripts/training/sft.py /tmp/sft_feeling_lines.yaml --output_dir=/tmp/feeling-lines-lora",
   "dataset": "JustinGoodMachines/feeling-lines-sft",
   "dataset_code": "entry/datagen/run.py",
-  "eval_command": "python -m pip install -r entry/eval/requirements.txt && python entry/eval/run_eval.py --bank entry/eval/heldout_bank.json --role tuned --model mistralai/Ministral-3-8B-Instruct-2512-BF16 --revision fb3313d27dd71163eb24636a1845883489b542f2 --route hf --lora JustinGoodMachines/ministral-3-8b-feeling-lines-lora --seed 0 --out runs/tuned-s0",
+  "generated_with": [
+    "Baseten: reflection/Beam-1.0",
+    "Baseten: zai-org/GLM-5.3",
+    "Nebius Token Factory: deepseek-ai/DeepSeek-V4.1-Flash-1017"
+  ],
+  "eval_command": "python -m pip install -r entry/eval/requirements.txt && python entry/eval/run_eval.py --bank entry/eval/heldout_bank.json --role tuned --model mistralai/Ministral-3-8B-Instruct-2512-BF16 --revision fb3313d27dd71163eb24636a1845883489b542f2 --route hf --lora JustinGoodMachines/ministral-3-8b-feeling-lines-lora --seed 0 --out /tmp/feeling-eval/tuned-s0",
   "eval_data": "entry/eval/heldout_bank.json",
   "post": null,
-  "partner_used": "Modal: every GPU job, including Halo's SFT training of the adapter, the eval's line generation and Gemma judge, and the general check. Baseten Model APIs: wrote all training and held-out text (reflection/Beam-1.0 drafted the scene banks, zai-org/GLM-5.3 wrote the candidate lines). Nebius Token Factory: deepseek-ai/DeepSeek-V4.1-Flash-1017 read the strength of every candidate line, which decided which lines were kept. White Circle: an audit only, not an RL reward (the entry runs no RL) and not read by training; one policy with four rules checked the submitted dataset's 3,885 training rows, a sample of held-out eval lines from the base and fine-tuned models (600 each), and the dev-pair lines of the base model and two candidates, with control lines. Figures and code links: the writeup's Platforms used section.",
+  "partner_used": "Modal: every GPU job of this entry, which is Halo's SFT training of the adapter, the eval's line generation and Gemma judge for the base model and the tuned model (three seeds each), the general check, the checkpoint curve and the embedding pass. The training rows are the team lead's published dataset JustinGoodMachines/feeling-lines-sft; this entry generated no new rows, and the models that wrote and filtered them are credited in finetune.generated_with. Figures and code links: the writeup's Platforms used section.",
   "partner_url": null,
   "partner_video": null,
   "trajectories": null,
   "builds_on": "third_party",
   "writeup": null,
   "artifacts": null,
-  "agents": null,
+  "agents": [
+    {
+      "name": "Claude Code",
+      "model": "claude-opus-5-5"
+    },
+    {
+      "name": "Claude Code",
+      "model": "claude-sonnet-5-5"
+    }
+  ],
   "notes": null,
-  "limitations": "The eval's judge is not validated: against the team lead's labels it scored 48 of 63 (0.762) on decided pairs, under the pass mark of 0.8, and under it for both writers (teacher lines 0.776, base model lines 0.714). The order score is this judge's reading of the lines, checked against one labeller. The base model's score sits near half mostly because the judge reads its two lines as equally strong. The general check fell slightly on IFEval, MMLU-Pro and BFCL in every eval run, inside each run's interval. The fine-tuned model still names the feeling more often than the base model, mostly in apologies, which the data keeps by choice. White Circle's audit verdicts were not fully repeatable. One base model, one training seed, English only.",
-  "branch": null,
-  "what_changed": "A dataset and a training recipe, in `entry/`; Halo's own code is unchanged. A game character gets a short note: who they are talking to, what happened to them, and how strongly they feel each feeling, in words that rules set from seeded events and the character's reactivity. The model answers with one line of speech, which should sound stronger when the note's word is stronger and should not name the feeling. `entry/datagen/` builds the data: Baseten models write scene banks and candidate lines, a model on Nebius Token Factory reads each line's strength, and only lines whose reading fits the note are kept. `entry/train/sft_feeling_lines_lora_ministral3.yaml` trains a LoRA adapter on Ministral-3-8B-Instruct-2512-BF16 with Halo's `scripts/training/sft.py`, with full determinism set so a rerun gives the same adapter. The base model's lines barely follow the note's strength by the eval's judge; the fine-tuned model's follow it far more often, with the judge not validated (Result).",
+  "limitations": "The eval's judge is not validated: against the team lead's labels it scored 48 of 63 (0.762), under the pass mark of 0.8, and under it for both writers. The order score is this judge's reading of the lines, checked against one labeller. One base model, one training seed, English only.",
+  "branch": "ft-mistral",
+  "what_changed": "A LoRA adapter of Ministral-3-8B-Instruct-2512-BF16, trained with Halo's `scripts/training/sft.py` on the 3,885 rows of `JustinGoodMachines/feeling-lines-sft`; Halo's code is unchanged. The recipe is `entry/train/sft_feeling_lines_lora_ministral3.yaml` and the eval is `entry/eval/run_eval.py`. A character gets a short note holding the listener, the event and how strongly each feeling is felt. The model answers with one line of speech that should sound stronger when the note's word is stronger, without naming the feeling. By the eval's judge, which is not validated, the fine-tuned model's lines follow that strength far more often than the base model's (Result).",
   "judge_check": {
     "verdict": "FAIL",
     "agreed": 48,

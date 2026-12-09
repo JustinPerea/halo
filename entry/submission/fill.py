@@ -21,6 +21,8 @@ Where each value comes from:
                        favours the entry); one point per seed; repeats is the number of runs per side. The runs
                        must share their pairs (pairs_sha256), their settings and their seeds, base without an
                        adapter and tuned with one, both on extra.model.
+  generated_with       (settings.json) a list of "<service>: <model>", spelled as the dataset card's Generators table
+                       spells it; a model cards/third_party.json does not list is refused.
   --run                build_report's data run: finetune.generated_with lists every "<service>: <model>" that
                        wrote or read part of the data (cards/fill_cards.generator_rows). A mock source is
                        refused unless --allow-mock.
@@ -54,10 +56,9 @@ from submission.manifest import ManifestError, load, set_values  # noqa: E402
 
 SETTINGS_PATH = os.path.join(HERE, "settings.json")
 # Fixed text with the launch lines the eval printed (fill.launch_lines); check.py looks for both.
-EVAL_SERVER_NOTE = ("Leave `VLLM_SERVER_URL` unset: the eval starts its own vLLM server, stops it before the judge "
-                    "loads, and prints each launch line. On our runs it printed these, with the port it picked written as PORT and "
-                    "the adapter written as the Hub repository it was uploaded to (our runs read the same files from "
-                    "the training volume):")
+EVAL_SERVER_NOTE = ("Leave `VLLM_SERVER_URL` unset: the eval starts and stops its own vLLM servers. Our runs printed "
+                    "the line below for each server, with the port written as PORT and the adapter as its Hub "
+                    "repository (ours read a copy on a volume):")
 TRAIN_CONFIG = os.path.join(ENTRY, "train", "sft_feeling_lines_lora_ministral3.yaml")
 SETTABLE = {  # settings.json key -> manifest key
     "track": "track", "partner_tracks": "partner_tracks", "title": "title", "description": "description",
@@ -68,7 +69,7 @@ SETTABLE = {  # settings.json key -> manifest key
     "eval_data": "finetune.eval_data", "post": "finetune.post", "partner_used": "partner.used",
     "partner_url": "partner.url", "partner_video": "partner.video", "trajectories": "trajectories",
     "builds_on": "builds_on", "writeup": "writeup", "artifacts": "artifacts", "agents": "agents",
-    "notes": "notes", "limitations": "limitations",
+    "notes": "notes", "limitations": "limitations", "generated_with": "finetune.generated_with",
 }
 
 
@@ -129,7 +130,7 @@ def result_from_runs(base_dirs: list, tuned_dirs: list, model: str) -> dict:
 
 
 def generated_with(run: str, allow_mock: bool) -> list:
-    import fill_cards
+    import fill_cards  # noqa: PLC0415 (cards imports eval.report_scores, which imports this module)
     tp = read_json(os.path.join(ENTRY, "cards", "third_party.json"))
     sources = sorted({g[1] for g in fill_cards.generator_rows(run)})
     try:
@@ -168,8 +169,10 @@ def builds_on_from_third_party(tp: dict) -> list:
     out = []
     for kind in ("models", "datasets"):
         for name, e in tp[kind].items():
+            if e.get("in_builds_on") is False:
+                continue
             rev = e.get("revision") or "unrevisioned"
-            out.append(f"{name} ({e['role']}), revision {rev[:12]}, licence {e['licence']}")
+            out.append(f"{name} ({e['role']}), revision {rev[:12]}, {e['licence']}")
     return out
 
 
@@ -181,6 +184,13 @@ def manifest_values(settings: dict, args, template_values: dict) -> dict:
     for sk, mk in SETTABLE.items():
         if settings.get(sk) is not None:
             v[mk] = settings[sk]
+    if settings.get("generated_with") is not None:
+        import fill_cards  # noqa: PLC0415 (see generated_with)
+        tp = read_json(os.path.join(ENTRY, "cards", "third_party.json"))
+        try:
+            fill_cards.check_sources(set(settings["generated_with"]), tp, False)
+        except fill_cards.FillError as e:
+            raise FillError(f"settings.json generated_with: {e}") from None
     if settings.get("builds_on") == "third_party":
         v["builds_on"] = builds_on_from_third_party(read_json(os.path.join(ENTRY, "cards", "third_party.json")))
     import yaml
@@ -243,7 +253,7 @@ def description(md: str, m: dict, settings: dict, launch: list | None = None) ->
         note = judge_note(settings)
         lines = [f"- {r['metric']} ({r['unit']}): {fmt(r['baseline'])} for the base model, {fmt(r['value'])} "
                  f"fine-tuned; mean of {r['repeats']} eval seeds each; training seed {r['seed']}."
-                 + (f" {note[0].upper()}{note[1:]}." if note else "")]
+                 + (" Judge not validated (see Conditions)." if note else "")]
         if r["conditions"]:
             lines.append(f"- Conditions: {r['conditions']}.")
         if run["hardware"]:
@@ -252,17 +262,15 @@ def description(md: str, m: dict, settings: dict, launch: list | None = None) ->
         md = _replace_section(md, "Result", "\n".join(lines))
     if run["command"]:
         after = []
-        if run["hardware"]:
-            after.append(f"{run['gpus']} × {run['hardware']}")
         if run["minutes"] is not None:
             after.append(f"about {fmt(run['minutes'])} minutes")
         tail = ("\n\n" + ", ".join(after) + ".") if after else ""
         body = f"```bash\n{run['command']}\n```{tail}"
         ev = (m.get("finetune") or {}).get("eval_command")
         if ev and launch:
-            body += ("\n\nThe eval, `finetune.eval_command` (the pinned install first):\n\n"
+            body += ("\n\nThe eval, `finetune.eval_command`:\n\n"
                      f"```bash\n{ev}\n```\n\n"
-                     f"{EVAL_SERVER_NOTE}\n\n```bash\n" + "\n".join(launch) + "\n```")
+                     f"{EVAL_SERVER_NOTE}\n\n```bash\n" + "\n".join(dict.fromkeys(launch)) + "\n```")
         md = _replace_section(md, "How to reproduce", body)
     if settings.get("builds_on") is not None:
         md = _replace_section(md, "What it builds on",
@@ -297,7 +305,7 @@ def fill(manifest_text: str, md_text: str, template_text: str, settings: dict, a
     lora = re.search(r"--lora (\S+)", settings.get("eval_command") or "")
     launch = launch_lines(args.eval_tuned or args.eval_base or [], lora.group(1) if lora else None)
     new_md = description(md_text, load(new_manifest), settings, launch)
-    report = checker.check(new_manifest, new_md, template_text, args.repo_root, settings.get("track") or "ft-hf",
+    report = checker.check(new_manifest, new_md, template_text, args.repo_root, settings.get("track") or "ft-mistral",
                            load(new_manifest)["extra"]["model"])
     return new_manifest, new_md, report
 

@@ -22,6 +22,9 @@ WHO = {"judges": "jud" + "ges", "reviewers": "review" + "ers"}  # kept apart fro
 TEXT = (".md", ".py", ".sh", ".json", ".yaml", ".yml", ".txt", ".html", ".js", ".css")
 MODEL = "mistralai/Ministral-3-8B-Instruct-2512-BF16"
 SETTINGS = json.load(open(os.path.join(ENTRY, "eval", "eval_settings.json")))
+TRACK = "ft-mistral"
+# Where a command writes: an absolute folder outside any checkout, built from parts.
+OUT = os.path.join(tempfile.gettempdir(), "halo-test-out")
 PIN = "python -m pip install -r entry/eval/requirements.txt && "
 # What run_eval.py records when it starts its own servers (vllm_io.Server.launch), as score.json timing.
 LAUNCH = {"launch_lines": "vllm serve mistralai/Ministral-3-8B-Instruct-2512-BF16 --host 127.0.0.1 --port 41233 --seed 0",
@@ -172,6 +175,38 @@ class StrictCheckTests(Case):
             with self.subTest(why):
                 self.assertTrue(self.errors(text), why)
 
+    def test_output_paths_must_be_absolute_and_outside_the_repository(self):
+        inside = os.path.join(self.repo, "out")
+        for why, cmd in (("a relative --out", "python e.py --out ../x"),
+                         ("a relative --out in the checkout", "python e.py --out runs/tuned-s0"),
+                         ("a relative --output_dir", "python t.py --output_dir=checkpoints/x"),
+                         ("a relative --output-dir", "python t.py --output-dir out"),
+                         ("a home-relative path", "python e.py --out ~/x"),
+                         ("an absolute --out inside the repository", f"python e.py --out {inside}"),
+                         ("an absolute --output_dir inside the repository", f"python t.py --output_dir={inside}/ck")):
+            with self.subTest(why):
+                errs = self.errors(self.edited({"run.command": cmd}))
+                self.assertTrue(any("run.command" in e and ("absolute" in e or "inside the repository" in e)
+                                    for e in errs), errs)
+        for cmd in (f"python e.py --out {OUT}", f"python t.py --output_dir={OUT}/ck", "python t.py cfg.yaml"):
+            with self.subTest(cmd):
+                self.assertEqual([e for e in self.errors(self.edited({"run.command": cmd})) if "outside" in e or
+                                  "absolute" in e], [])
+        # the same rule applies to the training and eval commands of a fine-tuning track
+        errs = self.errors(self.edited({"finetune.command": "python t.py --output_dir=ck",
+                                        "finetune.eval_command": PIN + "python e.py --out runs/x"}))
+        self.assertEqual(sum("not an absolute path" in e for e in errs), 2, errs)
+
+    def test_the_description_is_one_page(self):
+        m = load(self.t)
+        md = open(self.md).read()
+        self.assertEqual([e for e in check.check_description(md, m)[0] if "one page" in e], [])
+        long_words = md + "\n" + " ".join(["word"] * check.MAX_WORDS)
+        long_lines = md + "\n" * check.MAX_LINES
+        for why, text in (("words", long_words), ("lines", long_lines)):
+            with self.subTest(why):
+                self.assertTrue(any("one page" in e for e in check.check_description(text, m)[0]))
+
     def test_unreadable_files(self):
         dup = self.t.replace("schema: 1", "schema: 1\nschema: 1")
         self.assertIn("unreadable", self.errors(dup)[0])
@@ -180,7 +215,7 @@ class StrictCheckTests(Case):
     def test_good_values_pass(self):
         traj = os.path.join(self.repo, "trajectories.tar.gz")
         open(traj, "wb").write(b"x")
-        text = self.edited({"run.command": "python entry/eval/run_eval.py --out ../x", "run.hardware": "H100",
+        text = self.edited({"run.command": f"python entry/eval/run_eval.py --out {OUT}", "run.hardware": "H100",
                             "result.repeats": 3, "trajectories": ["trajectories.tar.gz",
                                                                   "https://huggingface.co/datasets/a/b"],
                             "finetune.post": "https://x.com/someone/status/123", "final_review": True,
@@ -217,7 +252,8 @@ class FillTests(Case):
         self.assertEqual(r["points"][1], {"label": f"eval seed 1{mark}", "baseline": 0.52, "value": 0.6})
         self.assertIn("600 pairs (300 eval, 300 fresh)", r["conditions"])
         self.assertEqual(m["finetune"]["generated_with"], ["mock: mock/filter", "mock: mock/teacher"])
-        self.assertEqual((m["track"], m["run"]["hardware"], m["final_review"]), ("ft-hf", "H100", False))
+        self.assertEqual((m["track"], m["run"]["hardware"], m["final_review"]), (TRACK, "H100", False))
+        self.assertEqual(json.load(open(fill.SETTINGS_PATH))["track"], TRACK)
         self.assertEqual(m["finetune"]["recipe"], "entry/train/sft_feeling_lines_lora_ministral3.yaml")
         self.assertEqual(m["base_commit"], load(self.t)["base_commit"])
         # the template's comments stay
@@ -227,17 +263,50 @@ class FillTests(Case):
         self.assertIn("- Best-use tracks: " + (", ".join(tracks) or "none"), md)
         self.assertIn(f"- eval seed 1{mark}: 0.52 base, 0.6 fine-tuned.", md)
         self.assertIn("Rules read and accepted by", md)
-        out = check.check(open(self.manifest).read(), md, self.t, self.repo, "ft-hf", MODEL)
+        out = check.check(open(self.manifest).read(), md, self.t, self.repo, TRACK, MODEL)
         self.assertEqual(out["errors"], [])
+
+    def test_the_track_defaults_are_the_entrys_track(self):
+        self.assertEqual(json.load(open(fill.SETTINGS_PATH))["track"], TRACK)
+        self.assertEqual(json.load(open(fill.SETTINGS_PATH))["partner_tracks"], ["modal"])
+        self.assertEqual(json.load(open(fill.SETTINGS_PATH))["branch"], TRACK)
+        self.assertEqual(check.build_parser().parse_args(["--manifest", "m", "--template", "t"]).track, TRACK)
+
+    def test_fill_checks_against_the_entrys_track_when_settings_name_none(self):
+        before = (open(self.manifest).read(), open(self.md).read())
+        self.assertEqual(fill.main(self.fill_argv({"track": None})), 1)  # the fixture's own ft-hf is not ft-mistral
+        self.assertEqual((open(self.manifest).read(), open(self.md).read()), before)
 
     def test_builds_on_comes_from_third_party(self):
         self.assertEqual(fill.main(self.fill_argv({"builds_on": "third_party"})), 0)
         got = load(open(self.manifest).read())["builds_on"]
         tp = json.load(open(os.path.join(ENTRY, "cards", "third_party.json")))
-        self.assertEqual(len(got), len(tp["models"]) + len(tp["datasets"]))
+        listed = [e for kind in ("models", "datasets") for e in tp[kind].values() if e.get("in_builds_on") is not False]
+        self.assertEqual(len(got), len(listed))
+        self.assertLess(len(listed), len(tp["models"]) + len(tp["datasets"]))  # the Nebius-served Beam row is left out
+        self.assertFalse(any("settings.json" in b or "teacher switch" in b for b in got), got)
         self.assertTrue(any(b.startswith("mistralai/Ministral-3-8B-Instruct-2512-BF16 (") and "revision fb3313d27dd7" in b
                             for b in got), got)
         self.assertIn("- " + got[0], open(self.md).read())
+
+    def test_generated_with_comes_from_settings_and_must_be_listed(self):
+        argv = self.fill_argv({"generated_with": ["Baseten: zai-org/GLM-5.3"]})
+        argv = argv[:argv.index("--run")] + argv[argv.index("--run") + 2:]  # no data run: settings alone
+        argv.remove("--allow-mock")
+        self.assertEqual(fill.main(argv), 0)
+        self.assertEqual(load(open(self.manifest).read())["finetune"]["generated_with"], ["Baseten: zai-org/GLM-5.3"])
+        for bad in (["Baseten: not-a/listed-model"], ["Nebius Token Factory: zai-org/GLM-5.3"]):
+            with self.subTest(bad):
+                argv = self.fill_argv({"generated_with": bad})
+                argv = argv[:argv.index("--run")] + argv[argv.index("--run") + 2:]
+                argv.remove("--allow-mock")
+                self.assertEqual(fill.main(argv), 2)
+
+    def test_shipped_generated_with_is_spelled_as_the_dataset_card_spells_it(self):
+        settings = json.load(open(fill.SETTINGS_PATH))
+        self.assertEqual(settings["generated_with"],
+                         ["Baseten: reflection/Beam-1.0", "Baseten: zai-org/GLM-5.3",
+                          "Nebius Token Factory: deepseek-ai/DeepSeek-V4.1-Flash-1017"])
 
     def test_rounding_never_favours_the_entry(self):
         r = self.runs(base=(0.1, 0.1, 0.2000001), tuned=(0.3, 0.3, 0.3000001))
@@ -249,9 +318,9 @@ class FillTests(Case):
         open(os.path.join(self.repo, "trajectories.tar.gz"), "wb").write(b"x")
         full = {"partner_tracks": ["modal", "white-circle"], "title": "Feeling strength in character lines",
                 "description": "LoRA SFT of the base model on generated lines.",
-                "run_command": "python entry/eval/run_eval.py --out ../halo-eval", "run_minutes": 25,
-                "checkpoint": "someone/model", "train_command": "python scripts/training/sft.py cfg.yaml",
-                "dataset": "someone/data", "eval_command": PIN + "python entry/eval/run_eval.py --out ../e",
+                "run_command": f"python entry/eval/run_eval.py --out {OUT}", "run_minutes": 25,
+                "checkpoint": "someone/model", "train_command": f"python scripts/training/sft.py cfg.yaml --output_dir={OUT}",
+                "dataset": "someone/data", "eval_command": PIN + f"python entry/eval/run_eval.py --out {OUT}",
                 "eval_data": "someone/eval", "post": "https://x.com/someone/status/1",
                 "partner_used": "Modal for training; White Circle for an audit of lines.",
                 "partner_url": "https://huggingface.co/spaces/someone/demo", "trajectories": ["trajectories.tar.gz"],
@@ -266,11 +335,11 @@ class FillTests(Case):
         self.assertEqual(rc, 0)
         md = open(self.md).read()
         self.assertIn("- Best-use tracks: modal, white-circle", md)
-        self.assertIn("```bash\npython entry/eval/run_eval.py --out ../halo-eval\n```", md)
+        self.assertIn(f"```bash\npython entry/eval/run_eval.py --out {OUT}\n```", md)
         self.assertIn("Nothing.", md)
         self.assertTrue(load(open(self.manifest).read())["final_review"])
         # How to reproduce: the eval command, VLLM_SERVER_URL unset and the launch lines it printed
-        self.assertIn("```bash\n" + PIN + "python entry/eval/run_eval.py --out ../e\n```", md)
+        self.assertIn("```bash\n" + PIN + f"python entry/eval/run_eval.py --out {OUT}\n```", md)
         self.assertIn(fill.EVAL_SERVER_NOTE, md)
         self.assertIn("vllm serve mistralai/Ministral-3-8B-Instruct-2512-BF16 --host 127.0.0.1 --port PORT --seed 0\n", md)
         self.assertIn("--port PORT --seed 0 --enable-lora --lora-modules tuned=adapter\n```", md)
@@ -348,6 +417,25 @@ class EvalCommandTests(unittest.TestCase):
         self.assertEqual(run_eval.resolve_route(args.route),
                          ["--config-format", "hf", "--load-format", "hf", "--tokenizer-mode", "hf"])
         self.assertEqual((args.role, args.seed), ("tuned", 0))
+
+    def test_the_commands_write_outside_the_repository(self):
+        """Each output path is read from settings.json: absolute, and outside the repository root."""
+        import shlex
+        settings = json.load(open(fill.SETTINGS_PATH))
+        root = os.path.dirname(ENTRY)
+        self.assertEqual(settings["run_command"], settings["train_command"])
+        for key, flags in (("run_command", ("--output_dir",)), ("train_command", ("--output_dir",)),
+                           ("eval_command", ("--out",))):
+            tokens = shlex.split(settings[key])
+            for flag in flags:
+                values = [x.split("=", 1)[1] for x in tokens if x.startswith(flag + "=")]
+                values += [tokens[i + 1] for i, x in enumerate(tokens) if x == flag]
+                self.assertEqual(len(values), 1, (key, flag))
+                self.assertTrue(os.path.isabs(values[0]), values[0])
+                self.assertNotEqual(os.path.commonpath([values[0], root]), root, values[0])
+        # and the shipped settings pass the check's own rule
+        for key in ("run_command", "train_command", "eval_command"):
+            self.assertEqual(check.output_path_errors(key, settings[key], root), [])
 
 
 class JudgeNote(unittest.TestCase):
