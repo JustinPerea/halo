@@ -5,9 +5,11 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import zlib from 'node:zlib';
 import { advect, makeField, makeTracers, sampleField, seededRandom } from '../field.js';
 import { advancePlayhead, settled, stepSpring } from '../playhead.js';
 import { ARROWS, neighbour, pick, projectPoint } from '../pick.js';
+import { clipDiff, decodePng } from './probe.mjs';
 
 const stage = process.env.HALO_SPACE_STAGE || path.join(os.homedir(), '.cache/halo-vis/viz/space-build/default');
 const HZ = 60;
@@ -161,4 +163,64 @@ test('projectPoint refuses a point behind the camera', () => {
   const behind = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, -1, 0, 0, 0, -1];
   assert.equal(projectPoint(behind, new Float32Array([0, 0, 0]), 0, 200, 200), null);
   assert.deepEqual(projectPoint(FLAT, new Float32Array([0, 0, 0]), 0, 200, 200).x, 100);
+});
+
+/* The pixel comparison the drawnAtPick and ring checks rest on. */
+
+function crc32(buf) {
+  let c;
+  let crc = 0xffffffff;
+  for (let i = 0; i < buf.length; i += 1) {
+    c = (crc ^ buf[i]) & 0xff;
+    for (let k = 0; k < 8; k += 1) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    crc = (crc >>> 8) ^ c;
+  }
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
+function chunk(type, body) {
+  const out = Buffer.alloc(12 + body.length);
+  out.writeUInt32BE(body.length, 0);
+  out.write(type, 4, 'latin1');
+  body.copy(out, 8);
+  out.writeUInt32BE(crc32(out.subarray(4, 8 + body.length)), 8 + body.length);
+  return out;
+}
+
+function png(width, height, pixel, filter = 0) {
+  const stride = width * 3;
+  const raw = Buffer.alloc((stride + 1) * height);
+  for (let y = 0; y < height; y += 1) {
+    raw[y * (stride + 1)] = filter;
+    for (let x = 0; x < width; x += 1) {
+      const rgb = pixel(x, y);
+      for (let c = 0; c < 3; c += 1) {
+        const left = x > 0 ? pixel(x - 1, y)[c] : 0;
+        raw[y * (stride + 1) + 1 + 3 * x + c] = filter === 1 ? (rgb[c] - left) & 255 : rgb[c];
+      }
+    }
+  }
+  const head = Buffer.alloc(13);
+  head.writeUInt32BE(width, 0);
+  head.writeUInt32BE(height, 4);
+  head[8] = 8;
+  head[9] = 2;
+  return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', head), chunk('IDAT', zlib.deflateSync(raw)), chunk('IEND', Buffer.alloc(0))]);
+}
+
+test('decodePng reads raw and sub-filtered rows back to the pixels written', () => {
+  const pixel = (x, y) => [x * 20, y * 30, (x + y) * 7];
+  for (const filter of [0, 1]) {
+    const img = decodePng(png(4, 3, pixel, filter));
+    assert.equal(img.width, 4);
+    for (let y = 0; y < 3; y += 1) for (let x = 0; x < 4; x += 1) assert.deepEqual([...img.data.subarray(3 * (4 * y + x), 3 * (4 * y + x) + 3)], pixel(x, y));
+  }
+});
+
+test('clipDiff is zero for equal clips and the summed colour difference otherwise', () => {
+  const flat = png(3, 3, () => [10, 10, 10]);
+  assert.equal(clipDiff(flat, flat), 0);
+  const dot = png(3, 3, (x, y) => (x === 1 && y === 1 ? [40, 10, 30] : [10, 10, 10]));
+  assert.equal(clipDiff(flat, dot), 50);
+  assert.throws(() => clipDiff(flat, png(2, 2, () => [0, 0, 0])), /differ in size/);
 });

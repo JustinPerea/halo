@@ -6,8 +6,9 @@ Every figure is {value, display, source}. `source` is {file, field} for a value 
 {files, field, op} for a derived one: op "mean" is round(sum / count, 4) over the files, "any" is true when any
 file's field is true, "len" is the length of the list at the field of the one file, "count_prefix" (with a
 `prefix` key) counts that list's entries starting with the prefix. `field` is a dot path (list indices as
-integers); file paths are absolute or start with ~/. `value` is always the full value; only `display` shortens
-it. The page prints displays and computes nothing. No Hub call is made, and no value has a default.
+integers). While building, file paths are absolute or start with ~/; the written numbers.json holds them relative
+to --root (the run root, ~/.cache/halo-vis by default), so no local path ships. `value` is always the full value;
+only `display` shortens it. The page prints displays and computes nothing. No Hub call is made, and no value has a default.
 """
 from __future__ import annotations
 
@@ -30,6 +31,7 @@ ROLES = ("base", "tuned")
 SCORE_SETS = ("eval", "fresh", "all")
 SET_LABELS = {"ifeval": "IFEval", "gsm8k": "GSM8K", "mmlu_pro": "MMLU-Pro", "bfcl": "BFCL"}
 HOME = os.path.expanduser("~")
+DEFAULT_ROOT = os.path.join(HOME, ".cache", "halo-vis")
 SHORT = 12
 
 
@@ -54,6 +56,30 @@ def read_source_json(path: str):
         raise NumbersError(f"source file missing: {path}")
     with open(real, encoding="utf-8") as f:
         return json.load(f)
+
+
+def relative_to_root(path: str, root: str) -> str:
+    real = os.path.abspath(expand_path(path))
+    root = os.path.abspath(expand_path(root))
+    if real != root and not real.startswith(root + os.sep):
+        raise NumbersError(f"source file {path} is outside the run root {root}")
+    return os.path.relpath(real, root)
+
+
+def relativise(node, root: str):
+    """Rewrite every source file in a figure tree to a path relative to the run root, in place."""
+    if isinstance(node, dict):
+        source = node.get("source")
+        if isinstance(source, dict):
+            if "file" in source:
+                source["file"] = relative_to_root(source["file"], root)
+            if "files" in source:
+                source["files"] = [relative_to_root(f, root) for f in source["files"]]
+        for v in node.values():
+            relativise(v, root)
+    elif isinstance(node, list):
+        for v in node:
+            relativise(v, root)
 
 
 def get_field(obj, field: str):
@@ -176,7 +202,7 @@ def general_block(dirs: dict) -> list:
 
 
 def build(export_dir: str, runs_root: str, pin: str, hub: str, choice: str, projection_meta: str, out: str,
-          settings_path: str = fill.SETTINGS_PATH) -> dict:
+          settings_path: str = fill.SETTINGS_PATH, root: str = DEFAULT_ROOT) -> dict:
     export_dir = os.path.abspath(export_dir)
     schema_path = os.path.join(export_dir, "schema.json")
     ids_path = os.path.join(export_dir, "ids.json")
@@ -233,8 +259,13 @@ def build(export_dir: str, runs_root: str, pin: str, hub: str, choice: str, proj
     nums["models"]["adapter_commit"]["display"] = abbreviated(nums["models"]["adapter_commit"]["value"])
     nums["positions"]["embedder_revision"]["display"] = abbreviated(nums["positions"]["embedder_revision"]["value"])
     nums["positions"]["coords_sha256"]["display"] = abbreviated(nums["positions"]["coords_sha256"]["value"])
+    relativise(nums, root)
+    text = json.dumps(nums, indent=1)
+    for bad in ("/Users/", ".cache/halo-vis", "~/"):
+        if bad in text:
+            raise NumbersError(f"numbers.json would carry a local path ({bad})")
     with open(out, "w", encoding="utf-8") as f:
-        json.dump(nums, f, indent=1)
+        f.write(text)
         f.write("\n")
     return nums
 
@@ -244,9 +275,10 @@ def main(argv=None) -> int:
     for name in ("export", "runs", "pin", "hub", "choice", "projection-meta", "out"):
         ap.add_argument(f"--{name}", required=True)
     ap.add_argument("--settings", default=fill.SETTINGS_PATH)
+    ap.add_argument("--root", default=DEFAULT_ROOT)
     args = ap.parse_args(argv)
     try:
-        nums = build(args.export, args.runs, args.pin, args.hub, args.choice, args.projection_meta, args.out, args.settings)
+        nums = build(args.export, args.runs, args.pin, args.hub, args.choice, args.projection_meta, args.out, args.settings, args.root)
     except (NumbersError, OSError, KeyError, ValueError) as e:
         print(f"build_numbers: {e}", file=sys.stderr)
         return 2

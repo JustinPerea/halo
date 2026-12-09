@@ -270,6 +270,7 @@ async function main() {
   const tracers = makeTracers(TRACERS, field, basePoints, random);
   const tracerDraw = buildTracerPoints(tracers, registry, data.palette, data.encoding);
   scene.add(tracerDraw.sprite);
+  if (checking && params.get('tracers') === 'off') tracerDraw.sprite.visible = false;
 
   const dataIndexOf = (slot) => (slot < data.schema.N ? slot : attrs.ckStart + state.step * LINES + (slot - data.schema.N));
   const slotOf = (dataIndex) => {
@@ -374,6 +375,43 @@ async function main() {
       const at = 3 * i;
       const hue = attrs.colors.findIndex((c) => Math.fround(c.r) === attrs.color[at] && Math.fround(c.g) === attrs.color[at + 1] && Math.fround(c.b) === attrs.color[at + 2]);
       return { hue, size: attrs.size[i], shape: attrs.shape[i], opacity: attrs.alpha[i], presence: attrs.presence[i] };
+    };
+    state.frames = 0;
+    state.lastPointer = null;
+    canvas.addEventListener('pointermove', (event) => {
+      const rect = canvas.getBoundingClientRect();
+      state.lastPointer = { x: event.clientX - rect.left, y: event.clientY - rect.top };
+    });
+    state.setRingVisible = (on) => {
+      ring.style.visibility = on ? '' : 'hidden';
+    };
+    /* Check-only: draw one instance alone (or none), so a sprite's own pixels can be read with nothing over or beside it. */
+    state.isolateInstance = (i) => {
+      const slot = i === null ? -1 : slotOf(i);
+      if (i !== null && slot < 0) return false;
+      attrs.presence.fill(0);
+      if (slot >= 0) attrs.presence[slot] = 1;
+      points.presence.needsUpdate = true;
+      return true;
+    };
+    state.restoreInstances = () => {
+      attrs.presence.fill(attrs.rules.presence.other_sets, 0, attrs.ckStart);
+      showStep(data, attrs, state.step);
+      points.presence.needsUpdate = true;
+    };
+    /* The pickable point nearest (x, y) in canvas px by a plain scan, and how far the page's pick sits from it. */
+    state.nearestTo = (x, y) => {
+      const [width, height] = canvasSize();
+      const m = matrixOf(camera);
+      let best = Infinity;
+      for (let j = 0; j < attrs.pickable.length; j += 1) {
+        if (!attrs.pickable[j]) continue;
+        const at = projectPoint(m, attrs.position, j, width, height);
+        if (at) best = Math.min(best, Math.hypot(at.x - x, at.y - y));
+      }
+      const slot = state.selected >= 0 ? slotOf(state.selected) : -1;
+      const own = slot >= 0 ? projectPoint(m, attrs.position, slot, width, height) : null;
+      return { nearest: best, picked: own ? Math.hypot(own.x - x, own.y - y) : null };
     };
     state.tracerChecksum = () => {
       let sum = 0;
@@ -504,6 +542,7 @@ async function main() {
       controls.show(head.x, state.target);
     }
     renderer.render(scene, camera);
+    if (checking) state.frames += 1;
   });
   await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
   state.ready = true;

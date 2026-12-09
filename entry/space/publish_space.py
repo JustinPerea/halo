@@ -115,8 +115,11 @@ def read_names(path: str) -> list:
         return [ln.strip().lower().encode() for ln in f if ln.strip()]
 
 
+LOCAL_PATHS = (b"/Users/", b".cache/halo-vis")
+
+
 def scan_stage(folder: str, names: list) -> list:
-    """Problems found in any staged file: a forbidden name (case-insensitive) or a token-shaped string."""
+    """Problems found in any staged file: a forbidden name (case-insensitive), a token-shaped string or a local path."""
     problems = []
     for root, _, files in os.walk(folder):
         for fn in files:
@@ -129,6 +132,8 @@ def scan_stage(folder: str, names: list) -> list:
                 problems.append(f"{rel}: a forbidden name")
             if TOKEN_SHAPE.search(blob):
                 problems.append(f"{rel}: a token-shaped string")
+            if any(path in blob for path in LOCAL_PATHS):
+                problems.append(f"{rel}: a local path")
     return problems
 
 
@@ -193,7 +198,7 @@ def numbers_bytes(args, export_dir: str) -> bytes:
     with tempfile.TemporaryDirectory() as tmp:
         target = os.path.join(tmp, "numbers.json")
         try:
-            build_numbers.build(export_dir, args.runs, args.pin, args.hub, args.choice, args.projection_meta, target, args.settings)
+            build_numbers.build(export_dir, args.runs, args.pin, args.hub, args.choice, args.projection_meta, target, args.settings, args.root)
         except build_numbers.NumbersError as e:
             raise PublishError(f"numbers.json was not built: {e}") from e
         with open(target, "rb") as f:
@@ -431,6 +436,7 @@ def main(argv=None, api=None, client=None) -> int:
     s.add_argument("--choice", default=os.path.join(CACHE, "runs", "curve-1", "choice.json"))
     s.add_argument("--projection-meta", default=os.path.join(CACHE, "viz", "projection-v1", "meta.json"))
     s.add_argument("--settings", default=fill.SETTINGS_PATH)
+    s.add_argument("--root", default=CACHE, help="the run root; numbers.json sources are written relative to it")
     for name in ("publish", "readback"):
         p = sub.add_parser(name)
         p.add_argument("--stage", required=True)

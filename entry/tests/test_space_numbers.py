@@ -27,12 +27,15 @@ def walk(node, found):
     return found
 
 
+ROOT = None
+
+
 def reread(source):
     """An independent reader of a source (dot path, integer list indices)."""
     files = source.get("files") or [source["file"]]
     vals = []
     for f in files:
-        with open(os.path.expanduser(f)) as fh:
+        with open(os.path.join(ROOT, f)) as fh:
             obj = json.load(fh)
         vals.append(reduce(lambda d, k: d[int(k)] if isinstance(d, list) else d[k], source["field"].split("."), obj))
     op = source.get("op")
@@ -59,10 +62,12 @@ class NumbersCase(unittest.TestCase):
             f.write(fx.ids_json())
         self.opts = fx.write_runs(self.t)
         self.out = os.path.join(self.t, "numbers.json")
+        global ROOT
+        ROOT = self.t
 
     def build(self, **over):
         o = {**self.opts, **over}
-        return bn.build(self.export, o["runs"], o["pin"], o["hub"], o["choice"], o["projection_meta"], self.out, o["settings"])
+        return bn.build(self.export, o["runs"], o["pin"], o["hub"], o["choice"], o["projection_meta"], self.out, o["settings"], self.t)
 
 
 class BuildTests(NumbersCase):
@@ -92,6 +97,20 @@ class BuildTests(NumbersCase):
             self.assertEqual(reread(f["source"]), f["value"], f["source"])
         with open(self.out) as fh:
             self.assertEqual(walk(json.load(fh), []), figs)
+
+    def test_no_source_or_value_carries_a_local_path(self):
+        nums = self.build()
+        text = json.dumps(nums)
+        for bad in ("/Users/", ".cache/halo-vis", "~/", self.t):
+            self.assertNotIn(bad, text)
+        for f in walk(nums, []):
+            for name in f["source"].get("files") or [f["source"]["file"]]:
+                self.assertFalse(os.path.isabs(name) or name.startswith("~"), name)
+
+    def test_a_source_outside_the_run_root_is_refused(self):
+        with self.assertRaisesRegex(bn.NumbersError, "outside the run root"):
+            bn.build(self.export, self.opts["runs"], self.opts["pin"], self.opts["hub"], self.opts["choice"],
+                     self.opts["projection_meta"], self.out, self.opts["settings"], os.path.join(self.t, "export"))
 
     def test_display_strings_are_the_stated_formats_and_value_keeps_the_whole_hash(self):
         n = self.build()

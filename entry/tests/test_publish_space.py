@@ -90,7 +90,7 @@ class StageCase(unittest.TestCase):
         err = io.StringIO()
         argv = ["stage", "--out", self.out, "--export", export or self.export, "--source", self.source,
                 "--vendor-pin", self.pin, "--vendor-cache", self.cache, "--names", self.names,
-                *fx.stage_argv(self.opts), *extra]
+                *fx.stage_argv(self.opts), "--root", self.t, *extra]
         with contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
             code = ps.main(argv)
         return code, err.getvalue()
@@ -197,13 +197,21 @@ class StageTests(StageCase):
         self.assertNotEqual(code, 0)
         self.assertIn("text_train.json", err)
 
+    def test_the_stage_scan_refuses_a_local_path(self):
+        for text in (b'{"x": "/Users/someone/file"}', b'{"x": "~/.cache/halo-vis/runs"}'):
+            folder = os.path.join(self.t, "scan")
+            os.makedirs(folder, exist_ok=True)
+            with open(os.path.join(folder, "n.json"), "wb") as f:
+                f.write(text)
+            self.assertEqual(ps.scan_stage(folder, []), ["n.json: a local path"])
+
     def test_export_root_picks_the_folder_by_build(self):
         root = os.path.join(self.t, "root")
         os.makedirs(root)
         os.rename(self.export, os.path.join(root, "export"))
         err = io.StringIO()
         argv = ["stage", "--out", self.out, "--export-root", root, "--source", self.source,
-                "--vendor-pin", self.pin, "--vendor-cache", self.cache, "--names", self.names, *fx.stage_argv(self.opts)]
+                "--vendor-pin", self.pin, "--vendor-cache", self.cache, "--names", self.names, *fx.stage_argv(self.opts), "--root", self.t]
         with contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(ps.main(argv), 0, err.getvalue())
 
@@ -527,7 +535,7 @@ class PageFilesTests(unittest.TestCase):
             with contextlib.redirect_stdout(io.StringIO()):
                 code = ps.main(["stage", "--out", out, "--export", export, "--vendor-pin", pin,
                                 "--vendor-cache", cache, "--names", names, "--inline-data",
-                                *fx.stage_argv(fx.write_runs(os.path.join(t, "numbers-sources")))])
+                                *fx.stage_argv(fx.write_runs(os.path.join(t, "numbers-sources"))), "--root", t])
             self.assertEqual(code, 0)
             with open(os.path.join(out, "index.html"), encoding="utf-8") as f:
                 staged = f.read()

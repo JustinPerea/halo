@@ -6,6 +6,7 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
+import zlib from 'node:zlib';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { seededRandom } from '../field.js';
@@ -14,9 +15,10 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const home = os.homedir();
 const pwRoot = process.env.HALO_VIS_PW || path.join(home, '.cache/halo-vis/browsers');
 const cacheRoot = process.env.PLAYWRIGHT_BROWSERS_PATH || path.join(home, 'Library/Caches/ms-playwright');
-const shotDir = path.join(home, '.cache/halo-vis/viz/shots');
-const HELD = "This training row's text is held until the dataset is public.";
-const SHOWN_STEP = 15;
+let shotDir = path.join(home, '.cache/halo-vis/viz/shots');
+export function setShotDir(dir) { shotDir = dir; }
+export const HELD = "This training row's text is held until the dataset is public.";
+export const SHOWN_STEP = 15;
 
 const FLAGS = new Set(['motion', 'reduced', 'pause', 'channels', 'copy', 'hover', 'keys', 'shots']);
 
@@ -31,7 +33,7 @@ function parseArgs(argv) {
   return out;
 }
 
-function freePort() {
+export function freePort() {
   return new Promise((resolve, reject) => {
     const server = net.createServer();
     server.listen(0, '127.0.0.1', () => {
@@ -42,7 +44,7 @@ function freePort() {
   });
 }
 
-async function waitForServer(port) {
+export async function waitForServer(port) {
   for (let i = 0; i < 50; i += 1) {
     const ok = await new Promise((resolve) => {
       const socket = net.connect(port, '127.0.0.1', () => { socket.destroy(); resolve(true); });
@@ -54,7 +56,7 @@ async function waitForServer(port) {
   throw new Error('the local server did not start');
 }
 
-function seededIndices(schema) {
+export function seededIndices(schema) {
   const { counts, codes } = schema;
   const starts = {};
   let at = 0;
@@ -68,7 +70,7 @@ function seededIndices(schema) {
   ].map(([set, index]) => ({ set, index }));
 }
 
-function expectedTextReader(dir, schema) {
+export function expectedTextReader(dir, schema) {
   const read = (name) => (fs.existsSync(path.join(dir, name)) ? JSON.parse(fs.readFileSync(path.join(dir, name), 'utf8')).lines : null);
   const lines = { train: read('text_train.json'), eval: read('text_eval.json'), checkpoints: read('text_checkpoints.json') };
   const { counts, codes } = schema;
@@ -82,7 +84,7 @@ function expectedTextReader(dir, schema) {
   };
 }
 
-function readU8(dir, name) {
+export function readU8(dir, name) {
   return new Uint8Array(fs.readFileSync(path.join(dir, name)));
 }
 
@@ -131,7 +133,7 @@ function expectedValues(dir, schema, encoding, step) {
   };
 }
 
-async function checkChannels(page, args, schema, encoding, name, mode) {
+export async function checkChannels(page, args, schema, encoding, name, mode) {
   const live = await page.evaluate(() => window.__space.channels());
   const want = encoding.channels.map((c) => ({ attribute: c.attribute, channel: c.channel, field: c.field }));
   const key = (c) => `${c.attribute}|${c.channel}|${c.field}`;
@@ -158,16 +160,16 @@ async function checkChannels(page, args, schema, encoding, name, mode) {
   return true;
 }
 
-const SAMPLES = 12;
+export const SAMPLES = 12;
 const CROWDED_PX = 1.5; // a sample must be told apart from every other drawn point by more than the pointer's rounding
 const MIN_HOVER_HITS = 8;
 
-function build(args) {
+export function build(args) {
   return fs.existsSync(path.join(args.export, 'text_train.json')) ? 'default' : 'notrain';
 }
 
 /* SAMPLES seeded points of one group that the page draws on screen (project() answers inside the canvas). */
-async function sampleOnScreen(page, pool, rand) {
+export async function sampleOnScreen(page, pool, rand, filtered = true) {
   const out = [];
   const order = pool.slice();
   for (let i = order.length - 1; i > 0; i -= 1) {
@@ -176,7 +178,7 @@ async function sampleOnScreen(page, pool, rand) {
   }
   for (const index of order) {
     const at = await page.evaluate((i) => window.__space.project(i), index);
-    if (at && at.x > 4 && at.y > 4 && at.x < 900 && at.y < 580 && !(await page.evaluate(([i, px]) => window.__space.crowded(i, px), [index, CROWDED_PX]))) out.push({ index, at });
+    if (at && at.x > 4 && at.y > 4 && at.x < 900 && at.y < 580 && (!filtered || !(await page.evaluate(([i, px]) => window.__space.crowded(i, px), [index, CROWDED_PX])))) out.push({ index, at });
     if (out.length === SAMPLES) break;
   }
   return out;
@@ -216,13 +218,13 @@ async function takeShots(page, args, schema, name) {
   console.log(`SHOTS_OK ${name}`);
 }
 
-async function resetStep(page) {
+export async function resetStep(page) {
   await page.evaluate((i) => window.__space.setStep(i), SHOWN_STEP);
   await page.waitForFunction(() => window.__space.settled(), null, { timeout: 30000 });
   await page.waitForTimeout(200);
 }
 
-async function hoverAt(page, at) {
+export async function hoverAt(page, at) {
   await page.mouse.move(at.x - 3, at.y - 3);
   await page.mouse.move(at.x, at.y, { steps: 3 });
   await page.waitForTimeout(60);
@@ -230,7 +232,8 @@ async function hoverAt(page, at) {
 }
 
 /* Hover seeded samples of five groups; the panel must show the export's text for whatever got selected. */
-async function checkHover(page, args, schema, expectedText, name, mode) {
+export async function checkHover(page, args, schema, expectedText, name, mode, stats = {}) {
+  stats.filtered = { hits: 0, samples: 0 };
   const setOf = readU8(args.export, 'attr_set.u8');
   const stepOf = readU8(args.export, 'attr_step.u8');
   const steps = schema.codes.steps;
@@ -257,6 +260,8 @@ async function checkHover(page, args, schema, expectedText, name, mode) {
       if (got.selected >= 0 && got.shown !== expectedText(got.selected)) wrongText += 1;
       if (got.selected >= 0 && setOf[got.selected] === g.set && got.shown === expectedText(got.selected)) hits += 1;
     }
+    stats.filtered.hits += hits;
+    stats.filtered.samples += samples.length;
     if (samples.length < SAMPLES || hits < MIN_HOVER_HITS || wrongText) ok = false;
     console.log(`HOVER ${name} ${mode} ${label} ${g.label} hits=${hits}/${samples.length}${wrongText ? ` WRONG_TEXT=${wrongText}` : ''}`);
     await page.mouse.move(2, 2);
@@ -281,7 +286,7 @@ function pickTrain(schema) {
 }
 
 /* Click one sample per set: the click keeps the point, its reading survives the pointer leaving, and the status region holds its sentence. */
-async function checkTap(page, args, schema, name, mode) {
+export async function checkTap(page, args, schema, name, mode) {
   const setOf = readU8(args.export, 'attr_set.u8');
   const stepOf = readU8(args.export, 'attr_step.u8');
   await page.evaluate(() => window.__space.setStep(15));
@@ -313,7 +318,7 @@ async function checkTap(page, args, schema, name, mode) {
 }
 
 /* Keyboard path: Tab reaches the field, an arrow selects, a second arrow moves on screen the right way, Enter keeps, the live region has the sentence, Escape clears, ] steps. */
-async function checkKeys(page, args, schema, name, mode) {
+export async function checkKeys(page, args, schema, name, mode) {
   await page.mouse.move(2, 2);
   await page.evaluate(() => window.__space.setStep(3));
   await page.waitForFunction(() => window.__space.settled(), null, { timeout: 30000 });
@@ -367,7 +372,7 @@ function stagedJson(stage, name) {
 }
 
 /* Every digit run in the rendered about panel must be one that numbers.json (displays, values, clause) or schema.json holds. */
-async function checkCopy(page, args, name, mode) {
+export async function checkCopy(page, args, name, mode) {
   const allowed = new Set();
   const numbers = stagedJson(args.stage, 'numbers.json');
   const schema = JSON.parse(fs.readFileSync(path.join(args.export, 'schema.json'), 'utf8'));
@@ -389,7 +394,7 @@ async function checkCopy(page, args, name, mode) {
   return true;
 }
 
-function launchOptions(spec) {
+export function launchOptions(spec) {
   const options = {};
   if (spec.args) options.args = spec.args;
   if (spec.channel) options.channel = spec.channel;
@@ -397,27 +402,47 @@ function launchOptions(spec) {
   return options;
 }
 
-function allowedPath(urlPath, inline) {
+export function allowedPath(urlPath, inline) {
   if (urlPath === '/' || urlPath === '/index.html' || urlPath === '/style.css') return true;
   if (/^\/[A-Za-z0-9_-]+\.js$/.test(urlPath)) return true;
   if (urlPath.startsWith('/vendor/three/')) return true;
   return !inline && urlPath.startsWith('/data/');
 }
 
-async function measureFps(page) {
-  return page.evaluate(() => new Promise((resolve) => {
-    let frames = 0;
-    const start = performance.now();
-    const tick = (now) => {
-      frames += 1;
-      if (now - start >= 2000) resolve(Math.round((frames * 1000) / (now - start)));
-      else requestAnimationFrame(tick);
-    };
-    requestAnimationFrame(tick);
-  }));
+/* The page's own error string, or null once the field is up. */
+export async function waitReady(page) {
+  await page.waitForFunction(() => (window.__space && window.__space.ready) || window.__spaceError, null, { timeout: 90000 });
+  return page.evaluate(() => window.__spaceError || null);
 }
 
-async function checkReduced(browser, base, query, name, mode) {
+/* The renderer the page reports against the one the engine and mode must give. */
+export async function readBackend(page, mode, spec) {
+  const got = await page.evaluate(() => window.__space.backend);
+  const want = mode === 'webgl' ? 'webgl2' : spec.expectedAutoBackend;
+  return { got, want, ok: got === want };
+}
+
+export async function checkMotion(page, name, mode) {
+  const before = await page.evaluate(() => window.__space.tracerChecksum());
+  await page.waitForTimeout(1000);
+  const after = await page.evaluate(() => window.__space.tracerChecksum());
+  console.log(`MOTION ${name} ${mode} moved=${before !== after}`);
+  return before !== after;
+}
+
+export async function checkPause(page, name, mode) {
+  await page.click('#pause');
+  const before = await page.evaluate(() => window.__space.tracerChecksum());
+  await page.waitForTimeout(1000);
+  const after = await page.evaluate(() => window.__space.tracerChecksum());
+  const paused = await page.evaluate(() => window.__space.paused());
+  await page.click('#pause');
+  const ok = paused && before === after;
+  console.log(`${ok ? 'PAUSE_OK' : 'PAUSE_FAIL'} ${name} ${mode}${ok ? '' : ` paused=${paused} unchanged=${before === after}`}`);
+  return ok;
+}
+
+export async function checkReduced(browser, base, query, name, mode) {
   const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1, reducedMotion: 'reduce' });
   try {
     const page = await context.newPage();
@@ -437,6 +462,227 @@ async function checkReduced(browser, base, query, name, mode) {
   }
 }
 
+/* A non-interlaced 8-bit RGB or RGBA PNG (what a page screenshot is) as {width, height, channels, data}. */
+export function decodePng(buf) {
+  let at = 8;
+  let header = null;
+  const parts = [];
+  while (at < buf.length) {
+    const length = buf.readUInt32BE(at);
+    const type = buf.toString('latin1', at + 4, at + 8);
+    const body = buf.subarray(at + 8, at + 8 + length);
+    if (type === 'IHDR') header = { width: body.readUInt32BE(0), height: body.readUInt32BE(4), depth: body[8], color: body[9], interlace: body[12] };
+    if (type === 'IDAT') parts.push(body);
+    at += 12 + length;
+  }
+  if (!header || header.depth !== 8 || header.interlace !== 0 || ![2, 6].includes(header.color)) throw new Error('unsupported PNG');
+  const channels = header.color === 6 ? 4 : 3;
+  const stride = header.width * channels;
+  const raw = zlib.inflateSync(Buffer.concat(parts));
+  const data = Buffer.alloc(stride * header.height);
+  for (let y = 0; y < header.height; y += 1) {
+    const filter = raw[y * (stride + 1)];
+    for (let x = 0; x < stride; x += 1) {
+      const cur = raw[y * (stride + 1) + 1 + x];
+      const left = x >= channels ? data[y * stride + x - channels] : 0;
+      const up = y > 0 ? data[(y - 1) * stride + x] : 0;
+      const upLeft = x >= channels && y > 0 ? data[(y - 1) * stride + x - channels] : 0;
+      let v = cur;
+      if (filter === 1) v += left;
+      else if (filter === 2) v += up;
+      else if (filter === 3) v += (left + up) >> 1;
+      else if (filter === 4) {
+        const p = left + up - upLeft;
+        const pa = Math.abs(p - left);
+        const pb = Math.abs(p - up);
+        const pc = Math.abs(p - upLeft);
+        v += pa <= pb && pa <= pc ? left : pb <= pc ? up : upLeft;
+      }
+      data[y * stride + x] = v & 255;
+    }
+  }
+  return { width: header.width, height: header.height, channels, data };
+}
+
+/* Sum over a clip's pixels of the absolute colour difference (red, green, blue) between two same-sized PNGs. */
+export function clipDiff(a, b) {
+  const x = decodePng(a);
+  const y = decodePng(b);
+  if (x.width !== y.width || x.height !== y.height) throw new Error('clips differ in size');
+  let sum = 0;
+  for (let i = 0; i < x.width * x.height; i += 1) {
+    for (let c = 0; c < 3; c += 1) sum += Math.abs(x.data[i * x.channels + c] - y.data[i * y.channels + c]);
+  }
+  return sum;
+}
+
+/* The colour-difference-weighted centre of two same-sized PNGs, in clip px (pixel centres at +0.5), and the summed difference. */
+export function diffCentroid(a, b) {
+  const x = decodePng(a);
+  const y = decodePng(b);
+  let sum = 0;
+  let cx = 0;
+  let cy = 0;
+  for (let j = 0; j < x.height; j += 1) {
+    for (let i = 0; i < x.width; i += 1) {
+      let d = 0;
+      for (let c = 0; c < 3; c += 1) d += Math.abs(x.data[(j * x.width + i) * x.channels + c] - y.data[(j * y.width + i) * y.channels + c]);
+      sum += d;
+      cx += d * (i + 0.5);
+      cy += d * (j + 0.5);
+    }
+  }
+  return sum ? { sum, x: cx / sum, y: cy / sum } : { sum, x: NaN, y: NaN };
+}
+
+export const DRAWN_CLIP = 9; // CSS px square around a picked point
+export const DRAWN_CENTRE_PX = 1; // the sprite's pixels must centre within this of the projected point // CSS px square around a picked point
+export const DRAWN_MIN_DIFF = 24; // summed colour difference a lone sprite must leave against an empty frame; a still frame measures 0
+export const DRAWN_NOISE_MAX = 6; // the same clip twice must differ by no more than this
+export const RING_CLIP = 41;
+export const RING_MIN_DIFF = 400;
+const PICKS_PER_SET = 5;
+
+function clipAround(at, size) {
+  const half = (size - 1) / 2;
+  return { x: Math.round(at.x) - half, y: Math.round(at.y) - half, width: size, height: size };
+}
+
+async function frames(page, count) {
+  const start = await page.evaluate(() => window.__space.frames);
+  await page.waitForFunction((n) => window.__space.frames >= n, start + count, { timeout: 10000 });
+}
+
+function poolOf(schema, setOf, stepOf, set, step) {
+  const pool = [];
+  for (let i = 0; i < schema.N; i += 1) if (setOf[i] === set && (set !== 3 || stepOf[i] === step)) pool.push(i);
+  return pool;
+}
+
+/* Unfiltered samples of five groups: the picked index is the drawn point nearest the pointer the engine delivered (0.5 px ties), and its text is the export's. */
+export async function checkPickNearest(page, args, schema, expectedText, name, mode, stats = {}) {
+  const setOf = readU8(args.export, 'attr_set.u8');
+  const stepOf = readU8(args.export, 'attr_step.u8');
+  const steps = schema.codes.steps;
+  const rand = seededRandom(20261211);
+  const groups = [
+    { label: 'train', set: 0, step: null }, { label: 'base', set: 1, step: null }, { label: 'tuned', set: 2, step: null },
+    { label: 'checkpoint8', set: 3, step: steps.indexOf(8) }, { label: 'checkpoint116', set: 3, step: steps.indexOf(116) },
+  ];
+  stats.unfiltered = { samples: 0, hits: 0, exact: 0, textMatch: 0, nearest: 0, worstGap: 0 };
+  for (const g of groups) {
+    if (g.step !== null) {
+      await page.evaluate((i) => window.__space.setStep(i), g.step);
+      await page.waitForFunction(() => window.__space.settled(), null, { timeout: 30000 });
+      await page.waitForTimeout(200);
+    }
+    const samples = await sampleOnScreen(page, poolOf(schema, setOf, stepOf, g.set, g.step), rand, false);
+    for (const { index, at } of samples) {
+      const got = await hoverAt(page, at);
+      const probe = await page.evaluate(() => ({ pointer: window.__space.lastPointer }));
+      const near = probe.pointer ? await page.evaluate(([x, y]) => window.__space.nearestTo(x, y), [probe.pointer.x, probe.pointer.y]) : null;
+      stats.unfiltered.samples += 1;
+      if (got.selected >= 0 && got.shown === expectedText(got.selected)) stats.unfiltered.textMatch += 1;
+      if (got.selected >= 0 && setOf[got.selected] === g.set && got.shown === expectedText(got.selected)) stats.unfiltered.hits += 1;
+      if (got.selected === index) stats.unfiltered.exact += 1;
+      if (near && near.picked !== null && near.picked <= near.nearest + 0.5) stats.unfiltered.nearest += 1;
+      if (near && near.picked !== null) stats.unfiltered.worstGap = Math.max(stats.unfiltered.worstGap, near.picked - near.nearest);
+    }
+    await page.mouse.move(2, 2);
+  }
+  await resetStep(page);
+  const u = stats.unfiltered;
+  const ok = u.samples > 0 && u.textMatch === u.samples && u.nearest === u.samples;
+  console.log(`${ok ? 'PICK_NEAREST_OK' : 'PICK_NEAREST_FAIL'} ${name} ${mode} samples=${u.samples} hits=${u.hits} exact=${u.exact} textMatch=${u.textMatch} nearest=${u.nearest} worstGap=${u.worstGap.toFixed(3)}px`);
+  return ok;
+}
+
+/* On a kept selection of each set the ring draws: the clip around the point differs with and without the selection. */
+export async function checkRing(page, args, schema, name, mode, stats = {}) {
+  const setOf = readU8(args.export, 'attr_set.u8');
+  const stepOf = readU8(args.export, 'attr_step.u8');
+  await resetStep(page);
+  const rand = seededRandom(31);
+  stats.ring = {};
+  let ok = true;
+  for (const [set, label] of [[0, 'train'], [1, 'base'], [2, 'tuned'], [3, 'checkpoint']]) {
+    const [sample] = await sampleOnScreen(page, poolOf(schema, setOf, stepOf, set, SHOWN_STEP), rand, true);
+    if (!sample) { ok = false; stats.ring[label] = null; continue; }
+    await page.mouse.move(sample.at.x, sample.at.y);
+    await page.mouse.click(sample.at.x, sample.at.y);
+    await frames(page, 3);
+    const at = await page.evaluate(() => window.__space.project(window.__space.selected));
+    const kept = await page.evaluate(() => window.__space.kept);
+    const clip = clipAround(at, RING_CLIP);
+    const withRing = await page.screenshot({ clip });
+    await page.keyboard.press('Escape');
+    await page.mouse.move(2, 2);
+    await frames(page, 3);
+    const without = await page.screenshot({ clip });
+    const diff = clipDiff(withRing, without);
+    stats.ring[label] = diff;
+    if (!kept || diff < RING_MIN_DIFF) ok = false;
+  }
+  console.log(`${ok ? 'RING_OK' : 'RING_FAIL'} ${name} ${mode} ${JSON.stringify(stats.ring)}`);
+  return ok;
+}
+
+/* With the tracer sprite and the ring hidden, the picked instance drawn alone against an empty frame leaves pixels in the clip at its projection,
+   centred on that projection; the same clip twice differs by nothing. Isolating beats hiding one instance: a later, opaque sprite can cover it. */
+export async function checkDrawnAtPick(page, args, schema, name, mode, stats = {}) {
+  const setOf = readU8(args.export, 'attr_set.u8');
+  const stepOf = readU8(args.export, 'attr_step.u8');
+  await resetStep(page);
+  await page.evaluate(() => window.__space.setRingVisible(false));
+  const rand = seededRandom(41);
+  stats.drawn = { checked: 0, noise: 0, minDiff: Infinity, worstOffset: 0, failed: [] };
+  for (const [set, label] of [[0, 'train'], [1, 'base'], [2, 'tuned'], [3, 'checkpoint']]) {
+    const samples = await sampleOnScreen(page, poolOf(schema, setOf, stepOf, set, SHOWN_STEP), rand, false);
+    let used = 0;
+    for (const { at } of samples) {
+      if (used === PICKS_PER_SET) break;
+      const got = await hoverAt(page, at);
+      if (got.selected < 0) continue;
+      const picked = got.selected;
+      const where = await page.evaluate((i) => window.__space.project(i), picked);
+      await page.mouse.move(2, 2);
+      const clip = clipAround(where, DRAWN_CLIP);
+      await page.evaluate(() => window.__space.isolateInstance(null));
+      await frames(page, 3);
+      const empty = await page.screenshot({ clip });
+      const emptyAgain = await page.screenshot({ clip });
+      await page.evaluate((i) => window.__space.isolateInstance(i), picked);
+      await frames(page, 3);
+      const alone = await page.screenshot({ clip });
+      await page.evaluate(() => window.__space.restoreInstances());
+      await frames(page, 2);
+      const noise = clipDiff(empty, emptyAgain);
+      const found = diffCentroid(empty, alone);
+      const offset = Number.isNaN(found.x) ? Infinity : Math.hypot(found.x - (where.x - clip.x), found.y - (where.y - clip.y));
+      used += 1;
+      stats.drawn.checked += 1;
+      stats.drawn.noise = Math.max(stats.drawn.noise, noise);
+      stats.drawn.minDiff = Math.min(stats.drawn.minDiff, found.sum);
+      stats.drawn.worstOffset = Math.max(stats.drawn.worstOffset, offset);
+      if (noise > DRAWN_NOISE_MAX || found.sum < DRAWN_MIN_DIFF || offset > DRAWN_CENTRE_PX) stats.drawn.failed.push({ label, index: picked, diff: found.sum, noise, offset });
+    }
+    if (used < PICKS_PER_SET) stats.drawn.failed.push({ label, short: used });
+  }
+  await page.evaluate(() => window.__space.setRingVisible(true));
+  const ok = stats.drawn.checked === 4 * PICKS_PER_SET && stats.drawn.failed.length === 0;
+  console.log(`${ok ? 'DRAWN_OK' : 'DRAWN_FAIL'} ${name} ${mode} checked=${stats.drawn.checked} minDiff=${stats.drawn.minDiff} worstOffset=${stats.drawn.worstOffset.toFixed(2)}px noise=${stats.drawn.noise}${ok ? '' : ` failed=${JSON.stringify(stats.drawn.failed)}`}`);
+  return ok;
+}
+
+/* Frames the page rendered over `seconds`, after a warm-up, from its own counter. */
+export async function measureFrames(page, seconds = 3, warm = 1500) {
+  await page.waitForTimeout(warm);
+  const a = await page.evaluate(() => ({ frames: window.__space.frames, t: performance.now() }));
+  await page.waitForTimeout(seconds * 1000);
+  const b = await page.evaluate(() => ({ frames: window.__space.frames, t: performance.now() }));
+  return Math.round(((b.frames - a.frames) * 1000) / (b.t - a.t) * 10) / 10;
+}
+
 async function runOne({ pw, name, spec, mode, base, args, schema, seeds, expectedText, inline }) {
   const launcher = pw[spec.launcher];
   const browser = await launcher.launch(launchOptions(spec));
@@ -454,34 +700,17 @@ async function runOne({ pw, name, spec, mode, base, args, schema, seeds, expecte
     page.on('pageerror', (e) => console.log(`PAGEERROR ${name} ${mode} ${e.message}`));
     const query = `?check=1${mode === 'webgl' ? '&renderer=webgl' : ''}`;
     await page.goto(`${base}/index.html${query}`);
-    await page.waitForFunction(() => (window.__space && window.__space.ready) || window.__spaceError, null, { timeout: 90000 });
-    const failed = await page.evaluate(() => window.__spaceError || null);
+    const failed = await waitReady(page);
     if (failed) throw new Error(`page error: ${failed}`);
     result.backend = await page.evaluate(() => window.__space.backend);
     result.count = await page.evaluate(() => window.__space.count);
-    const want = mode === 'webgl' ? 'webgl2' : spec.expectedAutoBackend;
-    if (result.backend !== want) {
-      console.log(`BACKEND_MISMATCH ${name} ${mode} got=${result.backend} want=${want}`);
+    const backend = await readBackend(page, mode, spec);
+    if (!backend.ok) {
+      console.log(`BACKEND_MISMATCH ${name} ${mode} got=${backend.got} want=${backend.want}`);
       result.mismatch = true;
       return result;
     }
-    if (args.motion) {
-      const before = await page.evaluate(() => window.__space.tracerChecksum());
-      await page.waitForTimeout(1000);
-      const after = await page.evaluate(() => window.__space.tracerChecksum());
-      console.log(`MOTION ${name} ${mode} moved=${before !== after}`);
-      if (before === after) result.noMotion = true;
-    }
-    if (args.pause) {
-      await page.click('#pause');
-      const before = await page.evaluate(() => window.__space.tracerChecksum());
-      await page.waitForTimeout(1000);
-      const after = await page.evaluate(() => window.__space.tracerChecksum());
-      const paused = await page.evaluate(() => window.__space.paused());
-      if (paused && before === after) console.log(`PAUSE_OK ${name} ${mode}`);
-      else { console.log(`PAUSE_FAIL ${name} ${mode} paused=${paused} unchanged=${before === after}`); result.noPause = true; }
-      await page.click('#pause');
-    }
+    if (args.motion && !(await checkMotion(page, name, mode))) result.noMotion = true;
     if (args.channels) {
       const encoding = JSON.parse(fs.readFileSync(path.join(here, '..', 'encoding.json'), 'utf8'));
       if (!(await checkChannels(page, args, schema, encoding, name, mode))) result.noChannels = true;
@@ -489,9 +718,10 @@ async function runOne({ pw, name, spec, mode, base, args, schema, seeds, expecte
     if (args.copy && !(await checkCopy(page, args, name, mode))) result.noCopy = true;
     if (args.shots) await takeShots(page, args, schema, name);
     if (args.keys && !(await checkKeys(page, args, schema, name, mode))) result.noKeys = true;
+    if (args.pause && !(await checkPause(page, name, mode))) result.noPause = true;
     if (args.hover && !(await checkHover(page, args, schema, expectedText, name, mode))) result.noHover = true;
     if (args.hover && !(await checkTap(page, args, schema, name, mode))) result.noTap = true;
-    result.fps = await measureFps(page);
+    result.fps = await measureFrames(page, 2, 500);
     const shot = path.join(shotDir, `${args.tag}-${name}-${mode}.png`);
     const png = await page.screenshot({ path: shot });
     result.shotBytes = png.length;
@@ -567,4 +797,4 @@ async function main() {
   process.exit(allOk ? 0 : 1);
 }
 
-main().catch((e) => { console.log(`PROBE_FATAL ${e.message}`); process.exit(2); });
+if (process.argv[1] === fileURLToPath(import.meta.url)) main().catch((e) => { console.log(`PROBE_FATAL ${e.message}`); process.exit(2); });
