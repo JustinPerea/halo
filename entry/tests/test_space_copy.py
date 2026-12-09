@@ -62,6 +62,14 @@ def css_rules(src):
 
 
 class CopyTests(unittest.TestCase):
+    def test_the_judge_paragraph_is_shown_once_and_each_point_carries_a_short_tag(self):
+        about, reading = read("about.js"), read("reading.js")
+        self.assertEqual(about.count("n.judge_clause"), 1)
+        self.assertIn('id="judge-note"', read("index.html"))
+        self.assertNotIn("judge.status", reading)
+        self.assertNotIn("judge_clause", reading)
+        self.assertRegex(reading, r"JUDGE_TAG = 'judge not validated'")
+
     def test_the_static_page_text_holds_no_digit(self):
         text = visible_html()
         self.assertTrue(text)

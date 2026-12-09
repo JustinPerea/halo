@@ -3,7 +3,7 @@ import { Fn, abs, float, instanceIndex, int, instancedArray, instancedBufferAttr
 import { bloom } from './vendor/three/BloomNode.js';
 import { loadData } from './loader.js';
 import { renderLegend } from './legend.js';
-import { renderAbout } from './about.js';
+import { renderAbout, renderJudgeNote } from './about.js';
 import { ARROWS, neighbour, pick, projectPoint, reachOf } from './pick.js';
 import { describe, newIntent, newLevels, offsetsOf, readingIntent, readingText, setOf, showReading, stepLevels, textOf } from './reading.js';
 import { advancePlayhead, jumpPlayhead, settled, stepSpring } from './playhead.js';
@@ -34,7 +34,7 @@ const reading = {
   meta: document.getElementById('meta'),
   text: document.getElementById('reading-text'),
   detail: document.getElementById('reading-detail'),
-  judge: document.getElementById('reading-judge'),
+  judge: document.getElementById('reading-judge-value'),
   clause: document.getElementById('reading-clause'),
 };
 const liveEl = document.getElementById('live');
@@ -311,6 +311,7 @@ async function main() {
   placeLines(data, attrs, head.x);
   const controls = wireControls(data, moved);
   renderLegend(document.getElementById('legend'), data.encoding, data.palette, data.schema);
+  renderJudgeNote(document.getElementById('judge-note'), data.numbers);
   renderAbout(document.getElementById('about'), data.numbers);
 
   const renderer = new THREE.WebGPURenderer({ canvas, antialias: true, forceWebGL: params.get('renderer') === 'webgl' });

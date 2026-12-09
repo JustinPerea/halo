@@ -56,6 +56,12 @@ function generalLine(row) {
   return `${change}. No run flagged a drop.`;
 }
 
+/* The judge paragraph is shown once, here, from numbers.json (the run-time clause, which equals schema.json judge.status). */
+export function renderJudgeNote(root, n) {
+  root.appendChild(el('h2', 'How sure the judge is'));
+  root.appendChild(el('p', plainClause(n.judge_clause)));
+}
+
 export function renderAbout(root, n) {
   root.appendChild(el('h2', 'What is in the field'));
   root.appendChild(el('p', `${text(n.counts.train)} training rows, ${text(n.counts.base)} base model lines, ${text(n.counts.tuned)} tuned model lines and ${text(n.counts.checkpoint)} checkpoint lines make ${text(n.total)} points.`, 'note'));
@@ -72,10 +78,6 @@ export function renderAbout(root, n) {
   root.appendChild(el('p', 'How often the line asked for the stronger feeling is judged the stronger one, a tie counting half. Each figure is the mean over the seeds.', 'note'));
   root.appendChild(scoreTable(n));
   root.appendChild(seedList(n));
-  const judge = el('div', undefined, 'judge');
-  judge.appendChild(el('h3', 'How sure the judge is'));
-  judge.appendChild(el('p', plainClause(n.judge_clause)));
-  root.appendChild(judge);
 
   root.appendChild(el('h2', 'Other abilities after tuning'));
   root.appendChild(el('p', 'Means over the runs, each run scoring the base and the tuned model on the same items.', 'note'));

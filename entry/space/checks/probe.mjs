@@ -339,7 +339,8 @@ export async function checkKeys(page, args, schema, name, mode) {
   const reading = await page.evaluate(() => window.__space.readingText());
   const clause = schema.judge.status.replace(/^\[/, '').replace(/\]$/, '');
   const hasValue = reading.includes('Judge value');
-  const shown = reading.includes('Feeling') && reading.includes('Asked strength') && (hasValue ? reading.includes(clause) : /no judge value/.test(reading));
+  const noteText = await page.evaluate(() => document.getElementById('judge-note').textContent);
+  const shown = reading.includes('Feeling') && reading.includes('Asked strength') && (hasValue ? reading.includes('judge not validated') && !reading.includes(clause) : /no judge value/.test(reading)) && noteText.includes(clause);
   await page.screenshot({ path: path.join(shotDir, `reading-${build(args)}-${name}.png`) });
   await page.keyboard.press('Escape');
   const cleared = await page.evaluate(() => window.__space.selected === -1);
@@ -371,7 +372,7 @@ function stagedJson(stage, name) {
   return JSON.parse(fs.readFileSync(path.join(stage, 'data', name), 'utf8'));
 }
 
-/* Every digit run in the rendered about panel must be one that numbers.json (displays, values, clause) or schema.json holds. */
+/* Every digit run in the rendered about panel and the judge note must be one that numbers.json (displays, values, clause) or schema.json holds. */
 export async function checkCopy(page, args, name, mode) {
   const allowed = new Set();
   const numbers = stagedJson(args.stage, 'numbers.json');
@@ -379,9 +380,11 @@ export async function checkCopy(page, args, name, mode) {
   const pool = leaves(numbers, []).concat(leaves(schema, []));
   for (const s of pool) for (const t of s.match(DIGITS) || []) allowed.add(t);
   const shown = await page.evaluate(() => {
-    const walker = document.createTreeWalker(document.getElementById('about'), NodeFilter.SHOW_TEXT);
     const parts = [];
-    while (walker.nextNode()) parts.push(walker.currentNode.textContent);
+    for (const id of ['judge-note', 'about']) {
+      const walker = document.createTreeWalker(document.getElementById(id), NodeFilter.SHOW_TEXT);
+      while (walker.nextNode()) parts.push(walker.currentNode.textContent);
+    }
     return parts.join(' ');
   });
   const tokens = shown.match(DIGITS) || [];

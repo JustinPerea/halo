@@ -32,10 +32,15 @@ body {
 #reading p { margin: 0; overflow-wrap: anywhere; }
 #meta { margin-bottom: 12px; font-size: 14px; color: var(--text-2); }
 #reading-text { white-space: pre-wrap; }
-#reading-detail, #reading-judge, #reading-clause { margin-top: 12px; font-size: 14px; color: var(--text-2); }
+#reading-detail, #reading-judge { margin-top: 12px; font-size: 14px; color: var(--text-2); }
 #reading-judge { margin-top: 4px; }
-#reading-clause { margin-top: 8px; }
-#reading-clause:empty, #reading-judge:empty, #reading-detail:empty { display: none; }
+#reading-clause { margin-left: 8px; padding: 2px 6px; font-size: 12px; background: var(--canvas); border-radius: 4px; }
+#reading-clause:empty { display: none; }
+#reading-judge:has(#reading-judge-value:empty) { display: none; }
+#reading-detail:empty { display: none; }
+#judge-note { margin: 24px 0 0; padding-top: 16px; border-top: 1px solid var(--rule); }
+#judge-note h2 { margin: 0 0 8px; font-size: 14px; font-weight: 600; line-height: 1.4; }
+#judge-note p { margin: 0; font-size: 14px; color: var(--text-2); overflow-wrap: anywhere; }
 #legend, #about { margin: 24px 0 0; padding-top: 16px; border-top: 1px solid var(--rule); }
 #legend h2, #about h2 { margin: 20px 0 8px; font-size: 14px; font-weight: 600; line-height: 1.4; }
 #legend h2:first-child, #about h2:first-child { margin-top: 0; }
@@ -58,9 +63,6 @@ body {
 #about summary:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
 #about .seeds { margin: 8px 0 0; padding: 0; list-style: none; }
 #about .seeds li { margin-top: 6px; overflow-wrap: anywhere; }
-#about .judge { margin-top: 16px; padding: 12px; background: var(--canvas); border-radius: 6px; }
-#about .judge h3 { margin: 0; font-size: 14px; font-weight: 600; line-height: 1.4; }
-#about .judge p { margin-top: 4px; font-size: 14px; color: var(--text-2); }
 #backend[hidden] { display: none; }
 
 #controls { flex: 0 0 auto; padding: 12px 24px 16px; background: var(--panel); border-top: 1px solid var(--rule); }

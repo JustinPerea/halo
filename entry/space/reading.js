@@ -10,6 +10,9 @@ export function plainClause(clause) {
   return clause.replace(/^\[/, '').replace(/\]$/, '');
 }
 
+/* Beside each judge value; the full paragraph is shown once, under its own heading. */
+export const JUDGE_TAG = 'judge not validated';
+
 export function offsetsOf(schema) {
   const starts = [];
   let at = 0;
@@ -59,7 +62,7 @@ export function describe(data, offsets, i) {
   const judge = byte === codes.none_u8 || byte === undefined
     ? (s === 0 ? 'This training row has no judge value.' : 'This line has no judge value.')
     : `Judge value ${((byte / top) * max).toFixed(2)} of ${max}.`;
-  const clause = byte === codes.none_u8 ? null : plainClause(data.schema.judge.status);
+  const clause = byte === codes.none_u8 ? null : JUDGE_TAG;
   const shownText = held ? "This training row's text is held until the dataset is public." : text;
   const detail = `Feeling ${feeling}. Asked strength ${strength}.`;
   const sentence = `${source}. ${detail} ${judge} ${shownText}`;
