@@ -271,8 +271,8 @@ def _vllm_model(args, base_id, adapter, items, out_dir):
     port = vllm_io.free_port()
     cmd = vllm_io.serve_command(base_id, port, revision=args.revision, lora=adapter, lora_name=args.lora_name,
                                 max_lora_rank=args.max_lora_rank, seed=0,
-                                max_model_len=need,
-                                gpu_memory_utilization=args.gpu_memory_utilization)
+                                max_model_len=need, gpu_memory_utilization=args.gpu_memory_utilization,
+                                extra=args.serve_arg)
     with vllm_io.Server(command=cmd, port=port, log_path=str(out_dir / "vllm_general.log"),
                         log=lambda m: print(m, file=sys.stderr, flush=True)) as srv:
         model.connect(srv.url)
@@ -299,6 +299,9 @@ def main(argv=None):
     ap.add_argument("--lora-name", default="tuned", help="vllm backend: the adapter's served name")
     ap.add_argument("--max-lora-rank", type=int, default=64)
     ap.add_argument("--workers", type=int, default=32, help="vllm backend: requests in flight")
+    ap.add_argument("--serve-arg", action="append", default=[],
+                    help="vllm backend: one token added to the server's `vllm serve` line, written "
+                         "--serve-arg=--flag (repeat it for a flag's value); unused with --server-url")
     ap.add_argument("--gpu-memory-utilization", type=float, default=0.85)
     ap.add_argument("--self-test", action="store_true", help="score gold and empty replies; no model")
     args = ap.parse_args(argv)

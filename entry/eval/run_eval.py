@@ -53,6 +53,7 @@ from feeling_notes.bank import validate  # noqa: E402
 from make_items import item_line  # noqa: E402
 
 SETTINGS_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "eval_settings.json")
+ROUTES_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "serve_routes.json")
 STEPS = ("items", "lines", "judge", "general", "score")
 NAMESPACES = ("eval", "fresh")
 PAIR_CELL = [None, "pair"]
@@ -367,6 +368,16 @@ def compare(run_a: str, run_b: str, settings: dict) -> str:
 
 # ---- the command -------------------------------------------------------------------------------------------
 
+def resolve_route(name: str | None, path: str = ROUTES_PATH) -> list:
+    """The vLLM tokens of a serving route in serve_routes.json; no name means no tokens."""
+    if not name:
+        return []
+    routes = read_json(path)["routes"]
+    if name not in routes:
+        raise SystemExit(f"unknown route {name!r} in {os.path.basename(path)}; known: {', '.join(routes)}")
+    return list(routes[name])
+
+
 def run_general_check(args, out_dir: str) -> dict:
     """The general check on the model under test (and, with --lora, on its base too); returns its report."""
     sys.path.insert(0, os.path.join(_ENTRY, "general_check"))
@@ -378,6 +389,7 @@ def run_general_check(args, out_dir: str) -> dict:
         argv += ["--lora-name", args.lora_name, "--max-lora-rank", str(args.max_lora_rank),
                  "--gpu-memory-utilization", str(args.gpu_memory_utilization),
                  "--workers", str(args.workers or 32)]
+        argv += [f"--serve-arg={t}" for t in args.serve_arg]
         if os.environ.get("VLLM_SERVER_URL"):
             argv += ["--server-url", os.environ["VLLM_SERVER_URL"]]
     else:
@@ -527,6 +539,8 @@ def main(argv=None, tokenizer=None, transformers_backend=None) -> int:
     ap.add_argument("--serve-arg", action="append", default=[],
                     help="one token added to the generation server's `vllm serve` line, written "
                          "--serve-arg=--flag (repeat it for a flag's value); the judge server never gets them")
+    ap.add_argument("--route", help="a serving route of eval/serve_routes.json: its tokens go to the generation "
+                                    "server and the general check's server, before any --serve-arg")
     ap.add_argument("--served-name", help="the model name the generation server knows (default: --model, or "
                                           "--lora-name with --lora)")
     ap.add_argument("--out")
@@ -547,6 +561,7 @@ def main(argv=None, tokenizer=None, transformers_backend=None) -> int:
     ap.add_argument("--seed", type=int, help="the run's sampling seed (default: the settings' generation seed); "
                                              "the judges rerun with three")
     args = ap.parse_args(argv)
+    args.serve_arg = resolve_route(args.route) + args.serve_arg
     settings = read_json(args.settings)
     if args.seed is not None:
         settings["generation"]["seed"] = args.seed
@@ -590,7 +605,7 @@ def main(argv=None, tokenizer=None, transformers_backend=None) -> int:
             return 2
     os.makedirs(args.out, exist_ok=True)
     run = {"role": args.role, "model": args.model, "revision": args.revision, "lora": args.lora,
-           "serve_args": args.serve_arg,
+           "route": args.route, "serve_args": args.serve_arg,
            "bank_sha256": hashlib.sha256(open(args.bank, "rb").read()).hexdigest(),
            "settings_sha256": settings_sha(settings)}
     run_path = os.path.join(args.out, "run.json")

@@ -346,6 +346,53 @@ class EndToEndTests(unittest.TestCase):
         self.assertEqual(self.run_cmd(out)[0], 0)
         self.assertEqual(run_eval.read_json(os.path.join(out, "run.json"))["serve_args"], [])
 
+    def test_route_reaches_the_generation_server_the_general_server_and_run_json(self):
+        sys.path.insert(0, os.path.join(run_eval._ENTRY, "general_check"))
+        import run_general
+        hf = ["--config-format", "hf", "--load-format", "hf", "--tokenizer-mode", "hf"]
+        seen = []
+
+        def fake_main(argv):
+            seen.append(argv)
+            out = argv[argv.index("--out") + 1]
+            os.makedirs(out, exist_ok=True)
+            run_eval.write_json(os.path.join(out, "report.json"), {"sets": [], "server_launch": "vllm serve x"})
+            return 0
+
+        frozen = os.path.join(self.tmp.name, "frozen-route.json")
+        run_eval.write_json(frozen, settings(frozen=True))
+        out = os.path.join(self.tmp.name, "route")
+        args = ["--settings", frozen, "--bank", self.bank_path, "--role", "base", "--model", "base/m",
+                "--out", out, "--steps", "items,general", "--route", "hf", "--serve-arg=--extra"]
+        real, run_general.main = run_general.main, fake_main
+        try:
+            self.assertEqual(run_eval.main(args), 0)
+        finally:
+            run_general.main = real
+        forwarded = [a.split("=", 1)[1] for a in seen[0] if a.startswith("--serve-arg=")]
+        self.assertEqual(forwarded, hf + ["--extra"])
+        run = run_eval.read_json(os.path.join(out, "run.json"))
+        self.assertEqual((run["route"], run["serve_args"]), ("hf", hf + ["--extra"]))
+        self.assertEqual(run_eval.main(args[:-1] + ["--route", "mistral"]), 2)
+        self.assertEqual(run_eval.main(args[:args.index("--route")]), 2)
+
+    def test_route_flags_reach_the_generation_server_and_not_the_judge(self):
+        gen, judge = ServeArgTests.commands(None, ["--config-format", "hf", "--load-format", "hf"])
+        self.assertEqual(gen[-4:], ["--config-format", "hf", "--load-format", "hf"])
+        self.assertNotIn("--load-format", judge)
+
+    def test_unknown_route_lists_the_known_ones(self):
+        with self.assertRaises(SystemExit) as cm:
+            run_eval.resolve_route("nope")
+        self.assertIn("hf", str(cm.exception))
+        self.assertIn("mistral", str(cm.exception))
+
+    def test_no_route_means_no_tokens_and_a_null_route_in_run_json(self):
+        self.assertEqual(run_eval.resolve_route(None), [])
+        out = os.path.join(self.tmp.name, "no-route")
+        self.assertEqual(self.run_cmd(out)[0], 0)
+        self.assertIsNone(run_eval.read_json(os.path.join(out, "run.json"))["route"])
+
     def test_judge_path_defaults_to_transformers(self):
         """Amendment 1 named the transformers path (run2/compare_cuda.json: 0 differing order calls against 1)."""
         seen = []

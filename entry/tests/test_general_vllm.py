@@ -215,6 +215,50 @@ class MainTests(unittest.TestCase):
         rep = json.load(open(os.path.join(self.tmp.name, "g", "report.json")))
         self.assertEqual(rep["server_launch"], " ".join(cmd))
 
+    def test_serve_args_reach_its_own_server_only(self):
+        import model_io
+        started = []
+
+        class FakeServer:
+            def __init__(self, command, port, log_path, log):
+                started.append(command)
+                self.launch = " ".join(command)
+
+            def __enter__(self):
+                self.stub = Stub().__enter__()
+                self.url = self.stub.url + "/v1"
+                return self
+
+            def __exit__(self, *exc):
+                self.stub.__exit__()
+
+        real = (model_io.load_tokenizer, vllm_io.Server)
+        model_io.load_tokenizer = lambda adapter, model_id, revision=None: CharTokenizer()
+        vllm_io.Server = FakeServer
+        out = os.path.join(self.tmp.name, "g")
+        try:
+            rc = run_general.main(["--backend", "vllm", "--model", "base/m", "--adapter", "/a", "--sets", "gsm8k",
+                                   "--out", out, "--serve-arg=--config-format", "--serve-arg=hf"])
+        finally:
+            model_io.load_tokenizer, vllm_io.Server = real
+        self.assertEqual(rc, 0)
+        self.assertEqual(started[0][-2:], ["--config-format", "hf"])
+        rep = json.load(open(os.path.join(out, "report.json")))
+        self.assertIn("--config-format hf", rep["server_launch"])
+
+    def test_serve_args_are_ignored_on_a_given_server(self):
+        import model_io
+        real_tok = model_io.load_tokenizer
+        model_io.load_tokenizer = lambda adapter, model_id, revision=None: CharTokenizer()
+        try:
+            with Stub() as srv:
+                rc = run_general.main(["--backend", "vllm", "--server-url", srv.url, "--model", "base/m",
+                                       "--adapter", "/a", "--sets", "gsm8k", "--out", os.path.join(self.tmp.name, "g"),
+                                       "--serve-arg=--config-format", "--serve-arg=hf"])
+        finally:
+            model_io.load_tokenizer = real_tok
+        self.assertEqual(rc, 0)
+
 
 if __name__ == "__main__":
     unittest.main()

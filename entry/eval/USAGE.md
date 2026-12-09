@@ -22,6 +22,7 @@ python eval/run_eval.py --compare runs/base-s0 runs/tuned-s0
 | --- | --- |
 | `--model ID` | The model under test, a Hub id or a path. With `--lora`, the base model under the adapter. |
 | `--revision SHA` | The model's revision (optional). |
+| `--route NAME` | A serving route of `eval/serve_routes.json` (`hf` is the measured one). Its vLLM flags go to the generation server and to the general check's server, never the judge; `run.json` records the route and a folder run with another route is refused. |
 | `--lora ADAPTER` | A LoRA adapter folder or Hub id. vLLM serves it beside the base model, and the general check scores both. |
 | `--role base` or `--role tuned` | Labels the run. `tuned` is refused until `eval_settings.json` is frozen. |
 | `--seed N` | The run's sampling seed. Each request's seed is a hash of N, the item and the sample, so runs with different seeds share no request seed. |
