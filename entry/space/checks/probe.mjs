@@ -1088,6 +1088,7 @@ export async function checkOpening(browser, base, query, name, mode) {
     result.activeAt1s = await page.evaluate(() => window.__space.openingActive());
     const view1 = (await page.evaluate(() => window.__space.cameraMatrices())).view;
     result.differsAt1s = !sameBits(view1, reading);
+    result.lightAt1s = await page.evaluate(() => window.__space.openingLight());
     await page.waitForTimeout(1000);
     await page.keyboard.press('a');
     const pressed = Date.now();
@@ -1095,6 +1096,8 @@ export async function checkOpening(browser, base, query, name, mode) {
     result.endedWithin = (Date.now() - pressed) / 1000;
     const end = (await page.evaluate(() => window.__space.cameraMatrices())).view;
     result.landsOnReadingPose = sameBits(end, reading);
+    await page.waitForFunction(() => window.__space.openingLight() > 0.98, null, { timeout: 5000 });
+    result.lightRises = true;
   } catch (e) {
     result.error = String(e.message).split('\n')[0];
   } finally {
@@ -1104,12 +1107,13 @@ export async function checkOpening(browser, base, query, name, mode) {
   try {
     const { page } = still;
     result.reducedActive = await page.evaluate(() => window.__space.openingActive());
+    result.reducedLight = await page.evaluate(() => window.__space.openingLight());
     const reading = (await page.evaluate(() => window.__space.readingPose())).view;
     result.reducedAtReadingPose = sameBits((await page.evaluate(() => window.__space.cameraMatrices())).view, reading);
   } finally {
     await still.context.close();
   }
-  const ok = result.activeAt1s === true && result.differsAt1s === true && result.landsOnReadingPose === true && result.reducedActive === false && result.reducedAtReadingPose === true && !result.error;
+  const ok = result.activeAt1s === true && result.differsAt1s === true && result.landsOnReadingPose === true && result.lightAt1s < 0.6 && result.lightRises === true && result.reducedActive === false && result.reducedLight === 1 && result.reducedAtReadingPose === true && !result.error;
   console.log(`${ok ? 'OPENING_OK' : 'OPENING_FAIL'} ${name} ${mode} ${JSON.stringify(result)}`);
   return { pass: ok, ...result };
 }

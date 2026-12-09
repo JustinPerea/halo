@@ -179,6 +179,8 @@ class EncodingTests(unittest.TestCase):
             if key == "opening":
                 self.assertTrue(entry.get("ends_on"))
                 self.assertNotIn("reading_level", entry)
+                self.assertGreater(entry["light_level"], 0)
+                self.assertLess(entry["light_level"], 1)
             else:
                 self.assertGreaterEqual(entry["reading_level"], 0)
                 self.assertLess(entry["reading_level"], 1)

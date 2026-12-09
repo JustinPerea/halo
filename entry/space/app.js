@@ -27,6 +27,7 @@ const CLIP_CAPACITY = 256;
 const DECORATION_LAYER = 1;
 const BLOOM_MODULE = 'vendor/three/BloomNode.js';
 const BLOOM_LOOK = { strength: 0.5, radius: 0.5, threshold: 0.25 };
+const OPENING_LIGHT_RISE = 0.9; // seconds: the spring that lifts the opening's lowered light back to full once the opening lands or is ended
 const CORE_BLOOM = 0.2; // the share of the data pass's light that feeds the bloom input
 
 const canvas = document.getElementById('field');
@@ -358,6 +359,8 @@ async function main() {
   const readingLevels = Object.fromEntries(['trail', 'glow', 'wave', 'bloom'].map((key) => [key, decorationRules[key].reading_level]));
   const levels = newLevels(Object.keys(readingLevels));
   const intro = { x: opening ? 0 : 1, v: 0 };
+  const openingLevel = decorationRules.opening.light_level;
+  const openingLight = { x: opening ? openingLevel : 1, v: 0 };
   const level = { trail: uniform(1), glow: uniform(1), wave: uniform(1) };
   const depth = buildDepth();
   const tracers = buildTracers({ count: tracerCount, field, basePoints, seed, register: (spec) => registry.push(spec), palette: data.palette, encoding: data.encoding, depth, level: level.trail });
@@ -563,6 +566,7 @@ async function main() {
     state.trailCheck = () => tracers.trailCheck(renderer, seededRandom(71));
     state.decorationLevel = () => Object.fromEntries(Object.entries(levels).map(([key, spring]) => [key, spring.x]));
     state.waveLift = () => lift.x;
+    state.openingLight = () => openingLight.x;
     state.lowPower = () => ({
       active: lowPower.active, reason: lowPower.reason, decoration: decorationOn, work: { ...work }, lineVisible: !lowPowerEls.root.hidden, line: lowPowerEls.line.textContent,
     });
@@ -774,10 +778,13 @@ async function main() {
     stepLevels(levels, readingIntent(intent, readingInput(), dt), readingLevels, dt, reduced);
     if (reduced) jumpPlayhead(intro, 1);
     else stepSpring(intro, 1, dt);
-    level.trail.value = levels.trail.x * intro.x;
+    const openingHeld = Boolean(opening && opening.active && !opening.interrupted);
+    if (reduced) jumpPlayhead(openingLight, 1);
+    else stepSpring(openingLight, openingHeld ? openingLevel : 1, dt, OPENING_LIGHT_RISE);
+    level.trail.value = levels.trail.x * intro.x * openingLight.x;
     level.glow.value = levels.glow.x * intro.x;
     level.wave.value = levels.wave.x;
-    post.bloomNode.strength.value = bloomBase * levels.bloom.x;
+    post.bloomNode.strength.value = bloomBase * levels.bloom.x * openingLight.x;
     camera.updateMatrixWorld();
     depth.frame(camera.position.distanceTo(centre), frame.radius);
     if (shown.h !== head.x || shown.target !== state.target) {
@@ -829,6 +836,7 @@ async function main() {
       lift.v = 0;
       for (const spring of Object.values(levels)) Object.assign(spring, { x: 1, v: 0 });
       Object.assign(intro, { x: 0, v: 0 });
+      Object.assign(openingLight, { x: openingLevel, v: 0 });
       Object.assign(intent, newIntent(data.encoding.reading_intent));
       pointer.on = false;
       opening = createOpening(keys, frame.reading, frame.distance);

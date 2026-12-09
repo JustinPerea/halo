@@ -47,8 +47,8 @@
      "shows": "How far the checkpoint lines moved between two training steps. The moving lines glow brighter where the move was larger."},
     {"key": "bloom", "label": "Light halo", "reading_level": 0.35, "from": "the light of the tracers, trails, glows and points",
      "shows": "A soft halo around bright light, so where light gathers reads as brighter."},
-    {"key": "opening", "label": "Opening camera", "ends_on": "the reading view", "from": "the framed view and where the checkpoint lines moved most",
-     "shows": "A short camera move that ends on the reading view. Any key, press, scroll or touch skips it."}
+    {"key": "opening", "label": "Opening camera", "ends_on": "the reading view", "light_level": 0.2, "from": "the framed view and where the checkpoint lines moved most",
+     "shows": "A short camera move that ends on the reading view. The trails and the halo are held lower while it runs, so each point keeps its feeling's colour. Any key, press, scroll or touch skips it."}
   ],
   "reading_intent": {"dwell_ms": 250, "release_reach": 1.5},
   "low_power": {
