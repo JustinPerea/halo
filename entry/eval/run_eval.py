@@ -523,7 +523,7 @@ def load_tokenizer(settings):
     return AutoTokenizer.from_pretrained(j["model"], revision=j["revision"])
 
 
-def main(argv=None, tokenizer=None, transformers_backend=None) -> int:
+def build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--settings", default=SETTINGS_PATH)
     ap.add_argument("--compare", nargs=2, metavar=("RUN_A", "RUN_B"))
@@ -560,6 +560,11 @@ def main(argv=None, tokenizer=None, transformers_backend=None) -> int:
     ap.add_argument("--gpu-memory-utilization", type=float, default=0.85)
     ap.add_argument("--seed", type=int, help="the run's sampling seed (default: the settings' generation seed); "
                                              "the judges rerun with three")
+    return ap
+
+
+def main(argv=None, tokenizer=None, transformers_backend=None) -> int:
+    ap = build_parser()
     args = ap.parse_args(argv)
     args.serve_arg = resolve_route(args.route) + args.serve_arg
     settings = read_json(args.settings)

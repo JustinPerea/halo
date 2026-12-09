@@ -334,6 +334,22 @@ if __name__ == "__main__":
     unittest.main()
 
 
+class EvalCommandTests(unittest.TestCase):
+    """The published eval command serves on the route the scores were measured on; nothing is run here."""
+
+    def test_the_command_names_the_hf_route_and_its_arguments_parse(self):
+        import shlex
+        from eval import run_eval
+        command = json.load(open(fill.SETTINGS_PATH))["eval_command"]
+        run = next(part for part in command.split(" && ") if "run_eval.py" in part)
+        tokens = shlex.split(run)
+        args = run_eval.build_parser().parse_args(tokens[tokens.index("entry/eval/run_eval.py") + 1:])
+        self.assertEqual(args.route, "hf")
+        self.assertEqual(run_eval.resolve_route(args.route),
+                         ["--config-format", "hf", "--load-format", "hf", "--tokenizer-mode", "hf"])
+        self.assertEqual((args.role, args.seed), ("tuned", 0))
+
+
 class JudgeNote(unittest.TestCase):
     """The judge's check against the team lead's labels goes beside every order figure when it failed."""
     FAIL = {"verdict": "FAIL", "agreed": 48, "decided": 63, "pass_mark": 0.8,
