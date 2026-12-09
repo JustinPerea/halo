@@ -1,0 +1,9 @@
+{
+ "name": "halo-vis-space-checks",
+ "private": true,
+ "version": "0.0.0",
+ "description": "Browser checks for the Space; not shipped",
+ "dependencies": {
+  "playwright": "1.65.2"
+ }
+}

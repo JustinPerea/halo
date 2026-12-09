@@ -1,0 +1,201 @@
+// Browser probe for a staged Space folder: backend, frame rate, nonblank screenshot, hover text, request list.
+//   node probe.mjs --stage DIR --export DIR --engines chromium-webgpu|all|a,b --modes auto,webgl --tag NAME
+// Playwright comes from HALO_VIS_PW (default ~/.cache/halo-vis/browsers); the page is served by a child
+// http.server on 127.0.0.1 that this script starts and stops by its own pid.
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import net from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const home = os.homedir();
+const pwRoot = process.env.HALO_VIS_PW || path.join(home, '.cache/halo-vis/browsers');
+const cacheRoot = process.env.PLAYWRIGHT_BROWSERS_PATH || path.join(home, 'Library/Caches/ms-playwright');
+const shotDir = path.join(home, '.cache/halo-vis/viz/shots');
+const HELD = 'The training text is held until the dataset is public.';
+const SHOWN_STEP = 15;
+
+function parseArgs(argv) {
+  const out = { engines: 'all', modes: 'auto,webgl', tag: 'probe' };
+  for (let i = 0; i < argv.length; i += 2) out[argv[i].replace(/^--/, '')] = argv[i + 1];
+  if (!out.stage || !out.export) throw new Error('--stage and --export are required');
+  return out;
+}
+
+function freePort() {
+  return new Promise((resolve, reject) => {
+    const server = net.createServer();
+    server.listen(0, '127.0.0.1', () => {
+      const { port } = server.address();
+      server.close(() => resolve(port));
+    });
+    server.on('error', reject);
+  });
+}
+
+async function waitForServer(port) {
+  for (let i = 0; i < 50; i += 1) {
+    const ok = await new Promise((resolve) => {
+      const socket = net.connect(port, '127.0.0.1', () => { socket.destroy(); resolve(true); });
+      socket.on('error', () => resolve(false));
+    });
+    if (ok) return;
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  throw new Error('the local server did not start');
+}
+
+function seededIndices(schema) {
+  const { counts, codes } = schema;
+  const starts = {};
+  let at = 0;
+  for (const set of codes.set) { starts[set] = at; at += counts[set]; }
+  const perStep = counts.checkpoint / codes.steps.length;
+  return [
+    ['train', starts.train + Math.floor(counts.train * 0.37)],
+    ['base', starts.base + Math.floor(counts.base * 0.5)],
+    ['tuned', starts.tuned + Math.floor(counts.tuned * 0.21)],
+    ['checkpoint', starts.checkpoint + SHOWN_STEP * perStep + Math.floor(perStep * 0.45)],
+  ].map(([set, index]) => ({ set, index }));
+}
+
+function expectedTextReader(dir, schema) {
+  const read = (name) => (fs.existsSync(path.join(dir, name)) ? JSON.parse(fs.readFileSync(path.join(dir, name), 'utf8')).lines : null);
+  const lines = { train: read('text_train.json'), eval: read('text_eval.json'), checkpoints: read('text_checkpoints.json') };
+  const { counts, codes } = schema;
+  const starts = {};
+  let at = 0;
+  for (const set of codes.set) { starts[set] = at; at += counts[set]; }
+  return (i) => {
+    if (i < counts.train) return lines.train ? lines.train[i] : HELD;
+    if (i >= starts.checkpoint) return lines.checkpoints[i - starts.checkpoint];
+    return lines.eval[i - starts.base];
+  };
+}
+
+function launchOptions(spec) {
+  const options = {};
+  if (spec.args) options.args = spec.args;
+  if (spec.channel) options.channel = spec.channel;
+  if (spec.revisionPath) options.executablePath = path.join(cacheRoot, spec.revisionPath);
+  return options;
+}
+
+function allowedPath(urlPath, inline) {
+  if (urlPath === '/' || urlPath === '/index.html' || urlPath === '/style.css') return true;
+  if (/^\/[A-Za-z0-9_-]+\.js$/.test(urlPath)) return true;
+  if (urlPath.startsWith('/vendor/three/')) return true;
+  return !inline && urlPath.startsWith('/data/');
+}
+
+async function measureFps(page) {
+  return page.evaluate(() => new Promise((resolve) => {
+    let frames = 0;
+    const start = performance.now();
+    const tick = (now) => {
+      frames += 1;
+      if (now - start >= 2000) resolve(Math.round((frames * 1000) / (now - start)));
+      else requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  }));
+}
+
+async function runOne({ pw, name, spec, mode, base, args, schema, seeds, expectedText, inline }) {
+  const launcher = pw[spec.launcher];
+  const browser = await launcher.launch(launchOptions(spec));
+  const version = browser.version();
+  const result = { name, mode, version, ok: false };
+  try {
+    const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1 });
+    const page = await context.newPage();
+    const stray = [];
+    page.on('request', (req) => {
+      const url = new URL(req.url());
+      if (url.protocol === 'data:') return;
+      if (url.origin !== base || !allowedPath(url.pathname, inline)) stray.push(req.url());
+    });
+    page.on('pageerror', (e) => console.log(`PAGEERROR ${name} ${mode} ${e.message}`));
+    const query = `?check=1${mode === 'webgl' ? '&renderer=webgl' : ''}`;
+    await page.goto(`${base}/index.html${query}`);
+    await page.waitForFunction(() => (window.__space && window.__space.ready) || window.__spaceError, null, { timeout: 90000 });
+    const failed = await page.evaluate(() => window.__spaceError || null);
+    if (failed) throw new Error(`page error: ${failed}`);
+    result.backend = await page.evaluate(() => window.__space.backend);
+    result.count = await page.evaluate(() => window.__space.count);
+    const want = mode === 'webgl' ? 'webgl2' : spec.expectedAutoBackend;
+    if (result.backend !== want) {
+      console.log(`BACKEND_MISMATCH ${name} ${mode} got=${result.backend} want=${want}`);
+      result.mismatch = true;
+      return result;
+    }
+    result.fps = await measureFps(page);
+    const shot = path.join(shotDir, `${args.tag}-${name}-${mode}.png`);
+    const png = await page.screenshot({ path: shot });
+    result.shotBytes = png.length;
+    let hits = 0;
+    for (const { set, index } of seeds) {
+      const at = await page.evaluate((i) => window.__space.project(i), index);
+      if (!at) { console.log(`HOVER_MISS ${name} ${mode} ${set} ${index}: not on screen`); continue; }
+      await page.mouse.move(at.x - 1, at.y - 1);
+      await page.mouse.move(at.x, at.y, { steps: 3 });
+      await page.waitForTimeout(80);
+      const selected = await page.evaluate(() => window.__space.selected);
+      const shown = await page.evaluate(() => document.getElementById('reading-text').textContent);
+      if (selected >= 0 && shown === expectedText(selected)) hits += 1;
+      else console.log(`HOVER_MISS ${name} ${mode} ${set} ${index}: selected ${selected}`);
+      if (selected !== index) console.log(`HOVER_NEAR ${name} ${mode} ${set} wanted ${index} picked ${selected}`);
+    }
+    result.hits = hits;
+    result.stray = stray;
+    result.ok = hits === seeds.length && png.length > 15000 && stray.length === 0 && result.count === schema.N;
+  } finally {
+    await browser.close();
+  }
+  return result;
+}
+
+async function main() {
+  const args = parseArgs(process.argv.slice(2));
+  const engines = JSON.parse(fs.readFileSync(path.join(here, 'engines.json'), 'utf8'));
+  const names = args.engines === 'all' ? engines.all : args.engines.split(',');
+  const modes = args.modes.split(',');
+  const schema = JSON.parse(fs.readFileSync(path.join(args.export, 'schema.json'), 'utf8'));
+  const seeds = seededIndices(schema);
+  const expectedText = expectedTextReader(args.export, schema);
+  const inline = fs.existsSync(path.join(args.stage, 'data.js'));
+  fs.mkdirSync(shotDir, { recursive: true });
+  const pw = await import(pathToFileURL(path.join(pwRoot, 'node_modules/playwright/index.mjs')).href);
+  const port = await freePort();
+  const server = spawn('python3', ['-m', 'http.server', String(port), '--bind', '127.0.0.1', '--directory', args.stage], { stdio: 'ignore' });
+  let allOk = true;
+  try {
+    await waitForServer(port);
+    const base = `http://127.0.0.1:${port}`;
+    outer: for (const name of names) {
+      for (const mode of modes) {
+        let r;
+        try {
+          r = await runOne({ pw: pw.default || pw, name, spec: engines[name], mode, base, args, schema, seeds, expectedText, inline });
+        } catch (e) {
+          console.log(`PROBE_ERROR ${name} ${mode} ${String(e.message).split('\n')[0]}`);
+          allOk = false;
+          continue;
+        }
+        if (r.mismatch) { allOk = false; break outer; }
+        console.log(`PROBE ${name} ${mode} version=${r.version} backend=${r.backend} points=${r.count} fps=${r.fps} hits=${r.hits}/${seeds.length} shot=${r.shotBytes}B`);
+        if (inline && r.stray.length === 0) console.log(`NOFETCH_OK ${name} ${mode}`);
+        if (r.stray.length) console.log(`STRAY_REQUESTS ${name} ${mode} ${r.stray.join(' ')}`);
+        if (!r.ok) allOk = false;
+      }
+    }
+  } finally {
+    server.kill();
+  }
+  if (allOk) console.log('PROBE_OK');
+  process.exit(allOk ? 0 : 1);
+}
+
+main().catch((e) => { console.log(`PROBE_FATAL ${e.message}`); process.exit(2); });
