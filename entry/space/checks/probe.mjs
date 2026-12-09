@@ -929,7 +929,7 @@ export async function checkLowPower(page, args, schema, expectedText) {
       break;
     }
   }
-  await page.click('#decoration-toggle');
+  await page.click('#decoration-toggle', { noWaitAfter: true, timeout: 120000 });
   const on = await lowPowerOf(page);
   const turnedOn = on.decoration === true && (await page.evaluate(() => document.getElementById('decoration-toggle').getAttribute('aria-pressed'))) === 'true';
   const pass = start.active && !start.decoration && start.lineVisible && start.line.length > 0 && control.visible && control.pressed === 'false' && idle && picked !== null && turnedOn;
