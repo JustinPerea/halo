@@ -5,7 +5,12 @@
 Every figure is {value, display, source}. `source` is {file, field} for a value read as it stands, or
 {files, field, op} for a derived one: op "mean" is round(sum / count, 4) over the files, "any" is true when any
 file's field is true, "len" is the length of the list at the field of the one file, "count_prefix" (with a
-`prefix` key) counts that list's entries starting with the prefix. `field` is a dot path (list indices as
+`prefix` key) counts that list's entries starting with the prefix, "count_having" (with `key` and `has`) counts the
+entries whose `key` list holds `has`; an empty field is the file's whole value. The position ops read the export's
+positions.f32 and schema.json (files, in that order): "step_move" is the distance between the mean positions of the
+checkpoint lines at the first two steps, "later_move_min" and "later_move_max" are the least and greatest distance
+of the later steps' means from the first step's, "fit_radius" is the RMS distance of the training, base and tuned
+lines from their mean. `field` is a dot path (list indices as
 integers). While building, file paths are absolute or start with ~/; the written numbers.json holds them relative
 to --root (the run root, ~/.cache/halo-vis by default), so no local path ships. `value` is always the full value;
 only `display` shortens it. The page prints displays and computes nothing. No Hub call is made, and no value has a default.
@@ -13,7 +18,9 @@ only `display` shortens it. The page prints displays and computes nothing. No Hu
 from __future__ import annotations
 
 import argparse
+import array
 import json
+import math
 import os
 import re
 import sys
@@ -35,6 +42,8 @@ SET_LABELS = {"ifeval": "IFEval", "gsm8k": "GSM8K", "mmlu_pro": "MMLU-Pro", "bfc
 HOME = os.path.expanduser("~")
 DEFAULT_ROOT = os.path.join(HOME, ".cache", "halo-vis")
 SHORT = 12
+POSITION_OPS = ("step_move", "later_move_min", "later_move_max", "fit_radius")
+FIT_SETS = ("train", "base", "tuned")
 
 
 class NumbersError(ValueError):
@@ -98,7 +107,7 @@ def strings(node):
 
 
 def get_field(obj, field: str):
-    for key in field.split("."):
+    for key in field.split(".") if field else ():
         try:
             obj = obj[int(key)] if isinstance(obj, list) else obj[key]
         except (KeyError, IndexError, ValueError, TypeError) as e:
@@ -106,9 +115,45 @@ def get_field(obj, field: str):
     return obj
 
 
+def read_positions(path: str) -> list:
+    """The export's points as (x, y, z) tuples."""
+    flat = array.array("f")
+    with open(expand_path(path), "rb") as f:
+        flat.frombytes(f.read())
+    return [tuple(flat[i:i + 3]) for i in range(0, len(flat), 3)]
+
+
+def mean_point(points: list) -> tuple:
+    return tuple(sum(p[k] for p in points) / len(points) for k in range(3))
+
+
+def distance(a: tuple, b: tuple) -> float:
+    return math.sqrt(sum((a[k] - b[k]) ** 2 for k in range(3)))
+
+
+def position_value(op: str, files: list) -> float:
+    """A position figure: the export's checkpoint lines are step-major, the same count at every step."""
+    schema = read_source_json(files[1])
+    points = read_positions(files[0])
+    counts, steps = schema["counts"], schema["codes"]["steps"]
+    if len(points) != schema["N"]:
+        raise NumbersError(f"{files[0]} holds {len(points)} points, schema.json says {schema['N']}")
+    fit = points[:sum(counts[s] for s in FIT_SETS)]
+    lines = points[-counts["checkpoint"]:]
+    per_step = counts["checkpoint"] // len(steps)
+    means = [mean_point(lines[i * per_step:(i + 1) * per_step]) for i in range(len(steps))]
+    moves = [distance(means[0], m) for m in means]
+    if op == "fit_radius":
+        centre = mean_point(fit)
+        return round(math.sqrt(sum(distance(p, centre) ** 2 for p in fit) / len(fit)), 4)
+    return round({"step_move": moves[1], "later_move_min": min(moves[2:]), "later_move_max": max(moves[2:])}[op], 4)
+
+
 def resolve(source: dict):
     """The value a source gives, read from its file(s); the round trip of every figure."""
     files = source.get("files") or [source["file"]]
+    if source.get("op") in POSITION_OPS:
+        return position_value(source["op"], files)
     values = [get_field(read_source_json(f), source["field"]) for f in files]
     op = source.get("op")
     if op is None:
@@ -123,6 +168,8 @@ def resolve(source: dict):
         return len(values[0])
     if op == "count_prefix":
         return sum(1 for x in values[0] if str(x).startswith(source["prefix"]))
+    if op == "count_having":
+        return sum(1 for x in values[0] if source["has"] in x[source["key"]])
     raise NumbersError(f"unknown op {op}")
 
 
@@ -157,6 +204,58 @@ def delta_text(value) -> str:
 
 def abbreviated(value) -> str:
     return str(value)[:SHORT]
+
+
+def shown(source: dict, fmt) -> dict:
+    node = figure(source)
+    node["display"] = fmt(node["value"])
+    return node
+
+
+def two_places(value) -> str:
+    return f"{value:.2f}"
+
+
+def curve_block(choice: str, candidates: dict, schema_path: str, steps: list) -> dict:
+    """The checkpoint curve: dev order score and held-apart IFEval share per candidate checkpoint."""
+    sch = short_path(schema_path)
+    rows = []
+    for i, step in enumerate(steps):
+        key = f"ck{step}"
+        if key in candidates:
+            rows.append({"step": figure({"file": sch, "field": f"codes.steps.{i}"}),
+                         "dev_order": shown({"file": choice, "field": f"candidates.{key}.D"}, score_text),
+                         "ifeval": shown({"file": choice, "field": f"candidates.{key}.F"}, score_text)})
+    if len(rows) != len(candidates):
+        raise NumbersError("the choice file's candidates are not all steps of schema.json")
+    return {"rows": rows}
+
+
+def jump_block(positions_path: str, schema_path: str) -> dict:
+    """The first training step's move of the checkpoint lines against the fitted cloud's size."""
+    sch = short_path(schema_path)
+    files = [short_path(positions_path), sch]
+    return {"from_step": figure({"file": sch, "field": "codes.steps.0"}),
+            "to_step": figure({"file": sch, "field": "codes.steps.1"}),
+            "move": shown({"files": files, "field": "", "op": "step_move"}, two_places),
+            "later_min": shown({"files": files, "field": "", "op": "later_move_min"}, two_places),
+            "later_max": shown({"files": files, "field": "", "op": "later_move_max"}, two_places),
+            "radius": shown({"files": files, "field": "", "op": "fit_radius"}, two_places)}
+
+
+def overlap_block(overlap: str) -> dict:
+    ov = short_path(overlap)
+    return {"threshold": shown({"file": ov, "field": "eval.near_threshold"}, score_text),
+            **{f"{ns}_{key}": shown({"file": ov, "field": f"{ns}.{field}"}, fmt)
+               for ns in ("eval", "fresh")
+               for key, field, fmt in (("max", "max_jaccard", score_text), ("exact", "exact", count), ("near", "near", count))}}
+
+
+def collisions_block(scan_reviewed: str) -> dict:
+    sc = short_path(scan_reviewed)
+    return {"total": shown({"file": sc, "field": "", "op": "len"}, count),
+            "training": shown({"file": sc, "field": "", "op": "count_having", "key": "sources", "has": "text_train"}, count),
+            "shared": shown({"file": sc, "field": "", "op": "count_having", "key": "sources", "has": "text_eval"}, count)}
 
 
 def run_dirs(runs_root: str) -> dict:
@@ -217,7 +316,8 @@ def general_block(dirs: dict) -> list:
 
 
 def build(export_dir: str, runs_root: str, pin: str, hub: str, choice: str, projection_meta: str, out: str,
-          judge_check_path: str = judge_check.JUDGE_CHECK_PATH, root: str = DEFAULT_ROOT) -> dict:
+          judge_check_path: str = judge_check.JUDGE_CHECK_PATH, root: str = DEFAULT_ROOT,
+          overlap: str | None = None, scan_reviewed: str | None = None) -> dict:
     export_dir = os.path.abspath(export_dir)
     schema_path = os.path.join(export_dir, "schema.json")
     ids_path = os.path.join(export_dir, "ids.json")
@@ -261,6 +361,15 @@ def build(export_dir: str, runs_root: str, pin: str, hub: str, choice: str, proj
             "metric": one(projection_meta, "umap.metric"), "random_state": one(projection_meta, "umap.random_state"),
         },
     }
+    candidates = read_source_json(choice).get("candidates")
+    if candidates:
+        nums["curve"] = curve_block(short_path(choice), candidates, schema_path, schema["codes"]["steps"])
+    if candidates:
+        nums["jump"] = jump_block(os.path.join(export_dir, "positions.f32"), schema_path)
+    if overlap:
+        nums["overlap"] = overlap_block(overlap)
+    if scan_reviewed:
+        nums["collisions"] = collisions_block(scan_reviewed)
     for node in nums["counts"].values():
         node["display"] = count(node["value"])
     for node in nums["items"].values():
@@ -291,9 +400,12 @@ def main(argv=None) -> int:
         ap.add_argument(f"--{name}", required=True)
     ap.add_argument("--judge-check", default=judge_check.JUDGE_CHECK_PATH)
     ap.add_argument("--root", default=DEFAULT_ROOT)
+    ap.add_argument("--overlap", help="phase-2-overlap.json; adds the overlap figures")
+    ap.add_argument("--scan-reviewed", help="scan-reviewed.json; adds the collision counts")
     args = ap.parse_args(argv)
     try:
-        nums = build(args.export, args.runs, args.pin, args.hub, args.choice, args.projection_meta, args.out, args.judge_check, args.root)
+        nums = build(args.export, args.runs, args.pin, args.hub, args.choice, args.projection_meta, args.out, args.judge_check, args.root,
+                     args.overlap, args.scan_reviewed)
     except (NumbersError, OSError, KeyError, ValueError) as e:
         print(f"build_numbers: {e}", file=sys.stderr)
         return 2

@@ -30,6 +30,8 @@ ALLOWED = (
     ("eval/go_no_go.json", "qwen3_4b_base_dev", "names the first entry's base as the source of a reference score"),
     ("submission/settings.json", "(ft-hf, Qwen3-4B)",
      "credits the first entry by its track and base, which the writeup must do"),
+    ("space/writeup.py", 'FIRST_ENTRY = "ft-hf, Qwen3-4B"',
+     "credits the first entry by its track and base in the writeup, as the directive asks"),
     ("eval/judge.py", "Qwen3-style", "describes a family of chat templates the judge handles, not this entry's model"),
     ("general_check/scorers.py", "Qwen and others", "names a tool-call format some models emit, not this entry's model"),
     ("viz/point_sets.py", '"feeling-lines-sft", "halo_train.jsonl"',

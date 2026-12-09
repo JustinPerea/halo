@@ -1,5 +1,5 @@
 {
-  "about": "Every third-party model and dataset the entry uses, with the version used and its licence. Licences are the `license` field of each repository's card metadata on the Hugging Face Hub (https://huggingface.co/api/models/<id> or /api/datasets/<id>), read on the date given. For the models called through a provider, the provider serves its own copy under the listed id; the revision is the Hub repository's head on the read date, not a revision the provider states. fill_cards.py refuses a run whose generating models are not listed here.",
+  "about": "Every third-party model and dataset the entry uses, with the version used and its licence. Licences are the `license` field of each repository's card metadata on the Hugging Face Hub (https://huggingface.co/api/models/<id> or /api/datasets/<id>), read on the date given. For the models called through a provider, the provider serves its own copy under the listed id; the revision is the Hub repository's head on the read date, not a revision the provider states. fill_cards.py refuses a run whose generating models are not listed here. `libraries` lists code vendored into the Space; the cards and the manifest do not read it.",
   "models": {
     "mistralai/Ministral-3-8B-Instruct-2512-BF16": {
       "role": "base model",
@@ -14,6 +14,14 @@
       "licence": "apache-2.0",
       "licence_source": "https://huggingface.co/api/models/google/gemma-4-12B-it (cardData.license; license_link https://ai.google.dev/gemma/docs/gemma_4_license)",
       "read": "2026-12-04"
+    },
+    "BAAI/bge-base-en-v1.5": {
+      "role": "embedder of the lines' positions in the Space",
+      "revision": "a5beb1e3e68b9ab74eb54cfd186867f64f240e1a",
+      "licence": "mit",
+      "licence_source": "https://huggingface.co/api/models/BAAI/bge-base-en-v1.5 (cardData.license)",
+      "read": "2026-12-09",
+      "in_builds_on": false
     },
     "reflection/Beam-1.0": {
       "role": "data generator: scene banks",
@@ -83,6 +91,15 @@
       "licence": "apache-2.0",
       "licence_source": "https://huggingface.co/api/datasets/gorilla-llm/Berkeley-Function-Calling-Leaderboard (cardData.license)",
       "read": "2026-12-04"
+    }
+  },
+  "libraries": {
+    "three.js": {
+      "role": "renders the Space's field, vendored unmodified",
+      "version": "0.187.0",
+      "licence": "mit",
+      "licence_source": "https://registry.npmjs.org/three/0.187.0 (package LICENSE, sha256 in entry/space/VENDOR.json)",
+      "read": "2026-12-09"
     }
   }
 }
