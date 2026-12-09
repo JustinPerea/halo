@@ -30,6 +30,7 @@ from huggingface_hub.errors import RepositoryNotFoundError
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
+import build_field  # noqa: E402
 from cards.publish_adapter import PublishError, read_json  # noqa: E402
 
 REPO = "JustinGoodMachines/feeling-lines-field"
@@ -188,6 +189,10 @@ def stage(args) -> dict:
     pin = read_json(args.vendor_pin)
     vendored = vendor_files(pin, args.vendor_cache)
     export = read_export(export_folder(args), args.no_train_text)
+    try:
+        export.update(build_field.build_from(json.loads(export["schema.json"]), export["positions.f32"], export["attr_set.u8"]))
+    except build_field.FieldError as e:
+        raise PublishError(f"the flow field was not built: {e}") from e
     prepare_out(out)
     page = {}
     for name in sorted(os.listdir(args.source)):

@@ -1,6 +1,7 @@
 import * as THREE from './vendor/three/three.webgpu.js';
 import { abs, float, instancedBufferAttribute, select, smoothstep, uv, vec3 } from './vendor/three/three.tsl.js';
 import { loadData } from './loader.js';
+import { advect, makeField, makeTracers, seededRandom } from './field.js';
 
 const params = new URLSearchParams(location.search);
 const FEELING_HEX = [0xf0e442, 0x0072b2, 0xd55e00, 0xe69f00, 0xcc79a7, 0x009e73, 0x56b4e9, 0x8a93a3];
@@ -8,6 +9,9 @@ const SET_SHAPE = [0, 1, 0, 3];
 const SET_ALPHA = [0.28, 0.9, 0.95, 0.95];
 const SHOWN_STEP = 15;
 const NONE_U8 = 255;
+const TRACERS = 30000;
+const TRACER_PX = 2;
+const TRACER_MAX_ALPHA = 0.5;
 
 const canvas = document.getElementById('field');
 const ring = document.getElementById('ring');
@@ -99,6 +103,24 @@ function buildPoints(data, attrs) {
   return points;
 }
 
+function buildTracerPoints(tracers) {
+  const posAttr = new THREE.InstancedBufferAttribute(tracers.pos, 3);
+  posAttr.setUsage(THREE.DynamicDrawUsage);
+  const alphaAttr = new THREE.InstancedBufferAttribute(tracers.alpha, 1);
+  alphaAttr.setUsage(THREE.DynamicDrawUsage);
+  const material = new THREE.PointsNodeMaterial({ transparent: true, depthWrite: false, sizeAttenuation: false });
+  material.positionNode = instancedBufferAttribute(posAttr);
+  material.sizeNode = float(TRACER_PX);
+  const alpha = instancedBufferAttribute(alphaAttr);
+  const d = uv().sub(0.5).mul(2).length();
+  material.colorNode = vec3(0.84, 0.86, 0.9);
+  material.opacityNode = alpha.mul(TRACER_MAX_ALPHA).mul(float(1).sub(smoothstep(0.8, 1, d)));
+  const sprite = new THREE.Sprite(material);
+  sprite.count = tracers.count;
+  sprite.frustumCulled = false;
+  return { sprite, posAttr, alphaAttr };
+}
+
 function frameCamera(camera, positions) {
   const n = positions.length / 3;
   const center = new THREE.Vector3();
@@ -167,8 +189,15 @@ async function main() {
   const camera = new THREE.PerspectiveCamera(40, 1, 0.1, 100);
   scene.add(buildPoints(data, attrs));
   frameCamera(camera, data.positions);
+  const field = makeField(data.field.meta, data.field.data, data.field.weight);
+  const baseStart = offsets[1];
+  const basePoints = data.positions.subarray(3 * baseStart, 3 * (baseStart + data.schema.counts.base));
+  const random = params.get('check') === '1' ? seededRandom(1) : Math.random;
+  const tracers = makeTracers(TRACERS, field, basePoints, random);
+  const tracerDraw = buildTracerPoints(tracers);
+  scene.add(tracerDraw.sprite);
 
-  const state = { ready: false, backend, count: data.schema.N, selected: -1 };
+  const state = { ready: false, backend, count: data.schema.N, selected: -1, paused: false };
 
   function resize() {
     const rect = canvas.getBoundingClientRect();
@@ -205,9 +234,24 @@ async function main() {
       return at && attrs.visible[i] ? { x: rect.left + at.x, y: rect.top + at.y } : null;
     };
     state.textOf = (i) => textOf(data, offsets, i);
+    state.tracerChecksum = () => {
+      let sum = 0;
+      for (let i = 0; i < tracers.pos.length; i += 1) sum += tracers.pos[i] * ((i % 7) + 1);
+      return sum;
+    };
   }
 
-  renderer.setAnimationLoop(() => renderer.render(scene, camera));
+  let last = performance.now();
+  renderer.setAnimationLoop((now) => {
+    const dt = Math.min(0.1, (now - last) / 1000);
+    last = now;
+    if (!state.paused) {
+      advect(tracers, field, basePoints, dt, random);
+      tracerDraw.posAttr.needsUpdate = true;
+      tracerDraw.alphaAttr.needsUpdate = true;
+    }
+    renderer.render(scene, camera);
+  });
   await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
   state.ready = true;
 }

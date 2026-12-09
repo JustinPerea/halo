@@ -17,9 +17,15 @@ const shotDir = path.join(home, '.cache/halo-vis/viz/shots');
 const HELD = 'The training text is held until the dataset is public.';
 const SHOWN_STEP = 15;
 
+const FLAGS = new Set(['motion', 'reduced', 'pause', 'channels']);
+
 function parseArgs(argv) {
   const out = { engines: 'all', modes: 'auto,webgl', tag: 'probe' };
-  for (let i = 0; i < argv.length; i += 2) out[argv[i].replace(/^--/, '')] = argv[i + 1];
+  for (let i = 0; i < argv.length; i += 1) {
+    const key = argv[i].replace(/^--/, '');
+    if (FLAGS.has(key)) out[key] = true;
+    else { out[key] = argv[i + 1]; i += 1; }
+  }
   if (!out.stage || !out.export) throw new Error('--stage and --export are required');
   return out;
 }
@@ -131,6 +137,13 @@ async function runOne({ pw, name, spec, mode, base, args, schema, seeds, expecte
       result.mismatch = true;
       return result;
     }
+    if (args.motion) {
+      const before = await page.evaluate(() => window.__space.tracerChecksum());
+      await page.waitForTimeout(1000);
+      const after = await page.evaluate(() => window.__space.tracerChecksum());
+      console.log(`MOTION ${name} ${mode} moved=${before !== after}`);
+      if (before === after) result.noMotion = true;
+    }
     result.fps = await measureFps(page);
     const shot = path.join(shotDir, `${args.tag}-${name}-${mode}.png`);
     const png = await page.screenshot({ path: shot });
@@ -150,7 +163,7 @@ async function runOne({ pw, name, spec, mode, base, args, schema, seeds, expecte
     }
     result.hits = hits;
     result.stray = stray;
-    result.ok = hits === seeds.length && png.length > 15000 && stray.length === 0 && result.count === schema.N;
+    result.ok = !result.noMotion && hits === seeds.length && png.length > 15000 && stray.length === 0 && result.count === schema.N;
   } finally {
     await browser.close();
   }

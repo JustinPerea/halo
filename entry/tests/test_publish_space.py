@@ -6,6 +6,7 @@ import io
 import json
 import os
 import re
+import struct
 import sys
 import tempfile
 import types
@@ -20,6 +21,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import publish_space as ps  # noqa: E402
 from test_space_vendor import MEMBERS, synthetic_tarball  # noqa: E402
 
+FIELD_FILES = ("field.f32", "field_weight.f32", "field.json")
 PAGE_SCRIPT = b'<script type="module" src="./app.js"></script>'
 FIXTURE_PAGE = {
     "index.html": b"<!doctype html><meta charset=utf-8><link rel=stylesheet href=./style.css>" + PAGE_SCRIPT,
@@ -30,15 +32,16 @@ FIXTURE_PAGE = {
 
 
 def fixture_export(tmp, with_train=True, name="export"):
-    """A 3-point export folder with every schema file and a correct schema.json."""
+    """A 5-point export folder (one training row, two base and tuned pairs) with every schema file and a correct schema.json."""
     folder = os.path.join(tmp, name)
     os.makedirs(folder)
-    files = {"positions.f32": bytes(range(36)), "attr_set.u8": b"\x00\x01\x03",
+    positions = struct.pack("<15f", 1, 2, 3, 2, 3, 4, 3, 4, 5, 2.5, 3.5, 4.5, 3.5, 4.5, 5.5)
+    files = {"positions.f32": positions, "attr_set.u8": b"\x00\x01\x01\x02\x02",
              "ids.json": b'{"items":["a"],"subset":["a"]}',
              "text_eval.json": b'{"lines":["x"]}', "text_checkpoints.json": b'{"lines":["y"]}'}
     if with_train:
         files["text_train.json"] = b'{"lines":["z"]}'
-    schema = {"N": 3, "files": {n: {"dtype": "x", "shape": None, "bytes": len(b),
+    schema = {"N": 5, "counts": {"train": 1, "base": 2, "tuned": 2}, "files": {n: {"dtype": "x", "shape": None, "bytes": len(b),
                                     "sha256": hashlib.sha256(b).hexdigest()} for n, b in files.items()}}
     for n, b in files.items():
         with open(os.path.join(folder, n), "wb") as f:
@@ -103,12 +106,14 @@ class StageTests(StageCase):
         self.assertEqual(code, 0, err)
         want = ["README.md", "app.js", "index.html", "loader.js", "space-build.json", "style.css",
                 "vendor/three/LICENSE", "vendor/three/three.core.js", "vendor/three/three.tsl.js",
-                "vendor/three/three.webgpu.js", "data/schema.json"] + [f"data/{n}" for n in self.export_files]
+                "vendor/three/three.webgpu.js", "data/schema.json"] + [f"data/{n}" for n in (*self.export_files, *FIELD_FILES)]
         self.assertEqual(self.listing(), sorted(want))
         for n, b in self.export_files.items():
             self.assertEqual(self.read(f"data/{n}"), b)
         manifest = json.loads(self.read("space-build.json"))
         self.assertEqual((manifest["repo"], manifest["build"]), (ps.REPO, "default"))
+        self.assertEqual(len(self.read("data/field.f32")), 32 ** 3 * 12)
+        self.assertEqual(json.loads(self.read("data/field.json"))["n_vectors"], 2)
         self.assertEqual(manifest["files"]["index.html"]["sha256"], hashlib.sha256(self.read("index.html")).hexdigest())
         self.assertNotIn("space-build.json", manifest["files"])
 
@@ -154,6 +159,8 @@ class StageTests(StageCase):
             got = item["data"].encode() if item["enc"] == "text" else base64.b64decode(item["data"])
             self.assertEqual(got, b)
         self.assertIn("schema.json", payload)
+        for n in FIELD_FILES:
+            self.assertIn(n, payload)
         index = self.read("index.html").decode()
         self.assertLess(index.index("./data.js"), index.index("./app.js"))
         self.assertEqual(json.loads(self.read("space-build.json"))["build"], "inline")
