@@ -8,6 +8,7 @@ The Hub token is read from the environment by huggingface_hub (run it under the 
 from __future__ import annotations
 
 import argparse
+import base64
 import hashlib
 import json
 import os
@@ -89,24 +90,36 @@ def verify_vendor(space_dir: str, vendor_pin_path: str) -> int:
     return len(want)
 
 
-def decode_inline_text(data_js: bytes) -> dict:
-    """File name to text for each text payload of a staged data.js (the base64 payloads are not text and are left out)."""
+def decode_inline_payloads(data_js: bytes) -> dict:
+    """File name to scannable text for every payload of a staged data.js; fails closed.
+
+    A text payload is its own text. A base64 payload is decoded and read as UTF-8 with errors replaced, its null
+    bytes turned to spaces so the checker reads it as text. An unknown encoding or malformed base64 raises.
+    """
     body = data_js.decode("utf-8").strip()
     if not body.startswith(DATA_PREFIX) or not body.endswith(";"):
         raise GateError("step 4 decode: data.js is not the inline payload form")
     payload = json.loads(body[len(DATA_PREFIX):-1])
     out = {}
     for name, item in payload.items():
-        if item.get("enc") != "text":
-            continue
         if os.path.basename(name) != name or name.startswith("."):
             raise GateError("step 4 decode: a payload name is not a plain file name")
-        out[name] = item["data"]
+        enc = item.get("enc")
+        if enc == "text":
+            out[name] = item["data"]
+        elif enc == "base64":
+            try:
+                raw = base64.b64decode(item["data"], validate=True)
+            except ValueError:
+                raise GateError(f"step 4 decode: payload {name} is not valid base64") from None
+            out[name] = raw.decode("utf-8", errors="replace").replace("\x00", " ")
+        else:
+            raise GateError(f"step 4 decode: payload {name} has an unknown encoding {enc!r}")
     return out
 
 
 def build_scan_folder(space_dir: str, scan_dir: str) -> int:
-    """Decoded text payloads at data/<name>.txt beside the Space's own code files; returns the payload count."""
+    """Every decoded payload at data/<name>.txt beside the Space's own code files; returns the payload count."""
     os.makedirs(os.path.join(scan_dir, "data"))
     for rel in list_files(space_dir):
         if rel.split(os.sep)[0] == VENDOR_DIR or rel in NOT_CODE:
@@ -118,7 +131,7 @@ def build_scan_folder(space_dir: str, scan_dir: str) -> int:
     if not os.path.isfile(data_js):
         raise GateError("step 4 decode: the Space has no data.js")
     with open(data_js, "rb") as f:
-        texts = decode_inline_text(f.read())
+        texts = decode_inline_payloads(f.read())
     for name, text in texts.items():
         with open(os.path.join(scan_dir, "data", name + ".txt"), "w", encoding="utf-8") as f:
             f.write(text)

@@ -143,11 +143,12 @@ class VendorTests(unittest.TestCase):
 
 
 class DecodeTests(unittest.TestCase):
-    def test_text_payloads_only_at_data_name_txt(self):
+    def test_every_payload_is_written_at_data_name_txt(self):
         h = Harness(self)
         h.run()
         scan = os.path.join(h.work, "scan")
-        self.assertEqual(sorted(os.listdir(os.path.join(scan, "data"))), ["schema.json.txt", "text_eval.json.txt"])
+        self.assertEqual(sorted(os.listdir(os.path.join(scan, "data"))),
+                         ["positions.f32.txt", "schema.json.txt", "text_eval.json.txt"])
         with open(os.path.join(scan, "data", "text_eval.json.txt"), encoding="utf-8") as f:
             self.assertEqual(f.read(), PAYLOAD["text_eval.json"].decode())
 
@@ -162,12 +163,33 @@ class DecodeTests(unittest.TestCase):
 
     def test_not_the_payload_form_fails(self):
         with self.assertRaises(gate.GateError):
-            gate.decode_inline_text(b"alert(1);")
+            gate.decode_inline_payloads(b"alert(1);")
 
     def test_payload_name_with_a_path_fails(self):
         blob = b'globalThis.__spaceData = {"a/b.json":{"enc":"text","data":"x"}};\n'
         with self.assertRaises(gate.GateError):
-            gate.decode_inline_text(blob)
+            gate.decode_inline_payloads(blob)
+
+    def test_unknown_encoding_raises_naming_the_payload(self):
+        blob = b'globalThis.__spaceData = {"p.bin":{"enc":"hex","data":"00"}};\n'
+        with self.assertRaisesRegex(gate.GateError, "p.bin"):
+            gate.decode_inline_payloads(blob)
+
+    def test_malformed_base64_raises(self):
+        blob = b'globalThis.__spaceData = {"p.f32":{"enc":"base64","data":"@@not base64"}};\n'
+        with self.assertRaisesRegex(gate.GateError, "p.f32"):
+            gate.decode_inline_payloads(blob)
+
+    def test_string_planted_in_base64_payload_reaches_the_scan_folder(self):
+        planted = b"\x00\x01 planted-marker-string \xff\x00"
+        out = gate.decode_inline_payloads(ps.inline_payload({"p.f32": planted}))
+        self.assertIn("planted-marker-string", out["p.f32"])
+        self.assertNotIn("\x00", out["p.f32"])
+        h = Harness(self)
+        h.extra_space_files = {"data.js": ps.inline_payload({**PAYLOAD, "extra.f32": planted})}
+        h.run()
+        with open(os.path.join(h.work, "scan", "data", "extra.f32.txt"), encoding="utf-8") as f:
+            self.assertIn("planted-marker-string", f.read())
 
 
 class VerdictTests(unittest.TestCase):
