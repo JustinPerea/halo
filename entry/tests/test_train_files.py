@@ -212,7 +212,7 @@ class RouteTests(unittest.TestCase):
         self.assertEqual(set(table["routes"]), {"hf", "mistral", "merged"})
         self.assertEqual(table["routes"]["hf"], ["--config-format", "hf", "--load-format", "hf",
                                                  "--tokenizer-mode", "hf"])
-        self.assertIsNone(table["chosen"])  # set by plan 01-04 after the serving test
+        self.assertEqual(table["chosen"], "hf")  # set by plan 01-04 after the serving test
 
     def test_named_route_wins_over_chosen(self):
         self.assertEqual(self.route_flags("b", self.table("a")), ("b", ["--y"]))
