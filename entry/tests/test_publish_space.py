@@ -21,7 +21,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import publish_space as ps  # noqa: E402
 from test_space_vendor import MEMBERS, synthetic_tarball  # noqa: E402
 
-FIELD_FILES = ("field.f32", "field_weight.f32", "field.json")
+FIELD_FILES = ("field.f32", "field_weight.f32", "field.json", "palette.json", "encoding.json")
 PAGE_SCRIPT = b'<script type="module" src="./app.js"></script>'
 FIXTURE_PAGE = {
     "index.html": b"<!doctype html><meta charset=utf-8><link rel=stylesheet href=./style.css>" + PAGE_SCRIPT,
@@ -73,6 +73,9 @@ class StageCase(unittest.TestCase):
         for n, b in FIXTURE_PAGE.items():
             with open(os.path.join(self.source, n), "wb") as f:
                 f.write(b)
+        for n in ("palette.json", "encoding.json"):
+            with open(os.path.join(self.source, n), "w") as f:
+                f.write('{"name": "%s"}' % n)
         with open(os.path.join(self.source, "publish_space.py"), "w") as f:
             f.write("# not a page file")
         self.names = os.path.join(self.t, "names.txt")
@@ -123,6 +126,12 @@ class StageTests(StageCase):
         code, err = self.run_stage()
         self.assertNotEqual(code, 0)
         self.assertIn("positions.f32", err)
+
+    def test_a_source_without_the_encoding_file_is_refused(self):
+        os.remove(os.path.join(self.source, "encoding.json"))
+        code, err = self.run_stage()
+        self.assertNotEqual(code, 0)
+        self.assertIn("encoding.json", err)
 
     def test_readme_frontmatter(self):
         self.run_stage()

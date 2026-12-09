@@ -1,0 +1,34 @@
+{
+  "version": 1,
+  "scale": {"judge_max": 4, "judge_byte_max": 254, "judge_byte_none": 255},
+  "ids": {"shape": {"disc": 0, "ring": 1, "diamond": 2}},
+  "sets": ["train", "base", "tuned", "checkpoint"],
+  "channels": [
+    {"attribute": "position", "channel": "position", "field": "positions.f32", "legend_key": "position",
+     "rule": {"kind": "copy", "note": "the export's three coordinates; checkpoint lines are drawn at positions between their measured steps while the step control moves"}},
+    {"attribute": "color", "channel": "hue", "field": "attr_feeling.u8", "legend_key": "hue",
+     "rule": {"kind": "palette_index", "palette": "palette.json feelings, in order"}},
+    {"attribute": "size", "channel": "size", "field": "attr_judge.u8", "legend_key": "size",
+     "rule": {"kind": "linear_px", "applies_to": ["base", "tuned", "checkpoint"], "px_at_judge_0": 4, "px_at_judge_4": 10,
+              "px_when_no_value": 4, "fixed_px": {"train": 3}}},
+    {"attribute": "shape", "channel": "shape", "field": "attr_set.u8", "legend_key": "shape",
+     "rule": {"kind": "by_set", "values": {"train": "disc", "base": "ring", "tuned": "disc", "checkpoint": "diamond"}}},
+    {"attribute": "alpha", "channel": "opacity", "field": "attr_set.u8", "legend_key": "shape",
+     "rule": {"kind": "by_set", "values": {"train": 0.28, "base": 0.9, "tuned": 0.95, "checkpoint": 0.95}}},
+    {"attribute": "presence", "channel": "step presence", "field": "attr_step.u8", "legend_key": "step",
+     "rule": {"kind": "by_step_distance", "applies_to": ["checkpoint"], "distance_0": 0, "distance_1": 0.1, "farther": 0,
+              "other_sets": 1, "note": "the current step is drawn by the moving lines, so its fixed copy is hidden; neighbouring steps stay faint and cannot be picked"}},
+    {"attribute": "tracerPosition", "channel": "tracer position", "field": "field.f32", "legend_key": "drift",
+     "rule": {"kind": "advect", "note": "moves by the field at its position times the speed in field.json; no other term"}},
+    {"attribute": "tracerAlpha", "channel": "tracer opacity", "field": "field.f32", "legend_key": "drift",
+     "rule": {"kind": "field_magnitude", "max_alpha": 0.3, "note": "the local field size over the mean displacement in field.json, at most 1, times max_alpha"}}
+  ],
+  "legend": {
+    "position": "Each point sits where its line falls by what it says; points close together say similar things.",
+    "hue": "Hue is the feeling the line was written for. The grey is a line with no feeling.",
+    "size": "Size is the judge's expected strength of that feeling in a model line, from 0 to 4. Training rows have no judge value and share one small size.",
+    "shape": "Shape and brightness show the set: a small dim disc is a training row, a ring is a base model line, a bright disc is a tuned model line, a diamond is a checkpoint line.",
+    "step": "The step control shows one training checkpoint at a time. The steps either side stay faint and cannot be picked.",
+    "drift": "The drift follows where the tuned model's lines moved, on average, from the base model's lines for the same items; speed is the size of that move. A base line and its tuned line are different texts, so this is an average over a region, not a path any one line took."
+  }
+}

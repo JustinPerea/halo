@@ -41,6 +41,7 @@ TOKEN_SHAPE = re.compile(rb"hf_\w{20,}|Bearer ")
 # The Space host adds this one script to index.html when it serves it.
 HOST_INJECTION = re.compile(rb"<script>window\.huggingface=.*?</script>", re.S)
 PAGE_STYLE = "style.css"
+PAGE_DATA = ("palette.json", "encoding.json")  # page inputs that travel with the data files
 MANIFEST = "space-build.json"
 RUNTIME_FAILED = {"CONFIG_ERROR", "BUILD_ERROR", "RUNTIME_ERROR", "NO_APP_FILE"}
 
@@ -189,6 +190,12 @@ def stage(args) -> dict:
     pin = read_json(args.vendor_pin)
     vendored = vendor_files(pin, args.vendor_cache)
     export = read_export(export_folder(args), args.no_train_text)
+    for name in PAGE_DATA:
+        path = os.path.join(args.source, name)
+        if not os.path.isfile(path):
+            raise PublishError(f"{args.source} has no {name}")
+        with open(path, "rb") as f:
+            export[name] = f.read()
     try:
         export.update(build_field.build_from(json.loads(export["schema.json"]), export["positions.f32"], export["attr_set.u8"]))
     except build_field.FieldError as e:

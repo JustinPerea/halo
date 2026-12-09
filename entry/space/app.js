@@ -1,17 +1,14 @@
 import * as THREE from './vendor/three/three.webgpu.js';
 import { abs, float, instancedBufferAttribute, select, smoothstep, uv, vec3 } from './vendor/three/three.tsl.js';
 import { loadData } from './loader.js';
+import { renderLegend } from './legend.js';
 import { advect, makeField, makeTracers, seededRandom } from './field.js';
 
 const params = new URLSearchParams(location.search);
-const FEELING_HEX = [0xf0e442, 0x0072b2, 0xd55e00, 0xe69f00, 0xcc79a7, 0x009e73, 0x56b4e9, 0x8a93a3];
-const SET_SHAPE = [0, 1, 0, 3];
-const SET_ALPHA = [0.28, 0.9, 0.95, 0.95];
 const SHOWN_STEP = 15;
 const NONE_U8 = 255;
 const TRACERS = 30000;
 const TRACER_PX = 2;
-const TRACER_MAX_ALPHA = 0.5;
 
 const canvas = document.getElementById('field');
 const ring = document.getElementById('ring');
@@ -63,62 +60,134 @@ function metaOf(data, offsets, i) {
   return parts.join(', ');
 }
 
-function buildAttributes(data, offsets) {
-  const n = data.schema.N;
-  const rgba = new Float32Array(n * 4);
-  const size = new Float32Array(n);
-  const shape = new Float32Array(n);
-  const visible = new Uint8Array(n);
-  const color = new THREE.Color();
-  for (let i = 0; i < n; i += 1) {
-    const s = setOf(offsets, i);
-    const feeling = Math.min(data.attrs.feeling[i], FEELING_HEX.length - 1);
-    color.setHex(FEELING_HEX[feeling]);
-    const show = s !== 3 || data.attrs.step[i] === SHOWN_STEP;
-    const judge = data.attrs.judge[i];
-    rgba.set([color.r, color.g, color.b, show ? SET_ALPHA[s] : 0], i * 4);
-    size[i] = show ? (judge === NONE_U8 ? 4 : 4 + (judge / 254) * 5) : 0;
-    shape[i] = SET_SHAPE[s];
-    visible[i] = show ? 1 : 0;
-  }
-  return { rgba, size, shape, visible };
+const LINES = 300;
+
+function rule(encoding, attribute) {
+  return encoding.channels.find((c) => c.attribute === attribute).rule;
 }
 
-function buildPoints(data, attrs) {
+/* Per-instance arrays. Instances 0..N-1 are the export's points; N..N+299 are the lines the step control moves. */
+function buildAttributes(data, offsets) {
+  const { schema, encoding, palette } = data;
+  const n = schema.N;
+  const total = n + LINES;
+  const colors = palette.feelings.map((f) => new THREE.Color().setHex(parseInt(f.hex.slice(1), 16)));
+  const rules = {
+    size: rule(encoding, 'size'),
+    shape: rule(encoding, 'shape'),
+    alpha: rule(encoding, 'alpha'),
+    presence: rule(encoding, 'presence'),
+  };
+  const attrs = {
+    position: new Float32Array(3 * total),
+    color: new Float32Array(3 * total),
+    size: new Float32Array(total),
+    shape: new Float32Array(total),
+    alpha: new Float32Array(total),
+    presence: new Float32Array(total),
+    pickable: new Uint8Array(total),
+    colors,
+    rules,
+    ckStart: offsets[3],
+  };
+  attrs.position.set(data.positions);
+  const sizeOf = (setName, judge) => {
+    if (rules.size.fixed_px[setName] !== undefined) return rules.size.fixed_px[setName];
+    if (judge === NONE_U8) return rules.size.px_when_no_value;
+    return rules.size.px_at_judge_0 + ((rules.size.px_at_judge_4 - rules.size.px_at_judge_0) * judge) / encoding.scale.judge_byte_max;
+  };
+  attrs.sizeOf = sizeOf;
+  attrs.setLine = (slot, dataIndex) => {
+    const s = setOf(offsets, dataIndex);
+    const setName = schema.codes.set[s];
+    const feeling = Math.min(data.attrs.feeling[dataIndex], colors.length - 1);
+    const c = colors[feeling];
+    attrs.color.set([c.r, c.g, c.b], 3 * slot);
+    attrs.size[slot] = sizeOf(setName, data.attrs.judge[dataIndex]);
+    attrs.shape[slot] = encoding.ids.shape[rules.shape.values[setName]];
+    attrs.alpha[slot] = rules.alpha.values[setName];
+  };
+  for (let i = 0; i < n; i += 1) {
+    attrs.setLine(i, i);
+    attrs.pickable[i] = setOf(offsets, i) === 3 ? 0 : 1;
+    attrs.presence[i] = rules.presence.other_sets;
+  }
+  return attrs;
+}
+
+/* The step-dependent values: presence of the fixed checkpoint copies, and the moving lines' look. */
+function showStep(data, attrs, step) {
+  const n = data.schema.N;
+  const { presence } = attrs.rules;
+  for (let i = attrs.ckStart; i < n; i += 1) {
+    const distance = Math.abs(data.attrs.step[i] - step);
+    attrs.presence[i] = distance === 0 ? presence.distance_0 : distance === 1 ? presence.distance_1 : presence.farther;
+  }
+  for (let j = 0; j < LINES; j += 1) {
+    attrs.setLine(n + j, attrs.ckStart + step * LINES + j);
+    attrs.presence[n + j] = 1;
+    attrs.pickable[n + j] = 1;
+  }
+}
+
+/* Moving lines sit between the measured positions of two steps; h is the playhead in step units. */
+function placeLines(data, attrs, h) {
+  const lo = Math.floor(h);
+  const hi = Math.min(lo + 1, data.schema.codes.steps.length - 1);
+  const frac = h - lo;
+  const n = data.schema.N;
+  for (let j = 0; j < LINES; j += 1) {
+    const a = 3 * (attrs.ckStart + lo * LINES + j);
+    const b = 3 * (attrs.ckStart + hi * LINES + j);
+    for (let k = 0; k < 3; k += 1) attrs.position[3 * (n + j) + k] = data.positions[a + k] + (data.positions[b + k] - data.positions[a + k]) * frac;
+  }
+}
+
+/* Every instanced attribute the page creates goes through here, so __space.channels() lists them all. */
+function instanced(registry, spec, array, itemSize, dynamic) {
+  const attribute = new THREE.InstancedBufferAttribute(array, itemSize);
+  if (dynamic) attribute.setUsage(THREE.DynamicDrawUsage);
+  registry.push({ attribute: spec.attribute, channel: spec.channel, field: spec.field });
+  return { node: instancedBufferAttribute(attribute), attribute };
+}
+
+function buildPoints(data, attrs, registry) {
   const material = new THREE.PointsNodeMaterial({ transparent: true, depthWrite: false, sizeAttenuation: false });
-  material.positionNode = instancedBufferAttribute(new THREE.InstancedBufferAttribute(data.positions, 3));
-  material.sizeNode = instancedBufferAttribute(new THREE.InstancedBufferAttribute(attrs.size, 1));
-  const rgba = instancedBufferAttribute(new THREE.InstancedBufferAttribute(attrs.rgba, 4));
-  const shape = instancedBufferAttribute(new THREE.InstancedBufferAttribute(attrs.shape, 1));
+  const position = instanced(registry, { attribute: 'position', channel: 'position', field: 'positions.f32' }, attrs.position, 3, true);
+  const color = instanced(registry, { attribute: 'color', channel: 'hue', field: 'attr_feeling.u8' }, attrs.color, 3, true);
+  const size = instanced(registry, { attribute: 'size', channel: 'size', field: 'attr_judge.u8' }, attrs.size, 1, true);
+  const shape = instanced(registry, { attribute: 'shape', channel: 'shape', field: 'attr_set.u8' }, attrs.shape, 1, false);
+  const alpha = instanced(registry, { attribute: 'alpha', channel: 'opacity', field: 'attr_set.u8' }, attrs.alpha, 1, false);
+  const presence = instanced(registry, { attribute: 'presence', channel: 'step presence', field: 'attr_step.u8' }, attrs.presence, 1, true);
+  material.positionNode = position.node;
+  material.sizeNode = size.node;
   const p = uv().sub(0.5).mul(2);
   const d = p.length();
   const disc = float(1).sub(smoothstep(0.8, 1, d));
   const ringShape = disc.mul(smoothstep(0.45, 0.6, d));
   const diamond = float(1).sub(smoothstep(0.8, 1, abs(p.x).add(abs(p.y))));
-  material.colorNode = vec3(rgba.x, rgba.y, rgba.z);
-  material.opacityNode = rgba.w.mul(select(shape.equal(1), ringShape, select(shape.equal(3), diamond, disc)));
-  const points = new THREE.Sprite(material);
-  points.count = data.schema.N;
-  points.frustumCulled = false;
-  return points;
+  material.colorNode = color.node;
+  material.opacityNode = alpha.node.mul(presence.node).mul(select(shape.node.equal(1), ringShape, select(shape.node.equal(2), diamond, disc)));
+  const sprite = new THREE.Sprite(material);
+  sprite.count = attrs.size.length;
+  sprite.frustumCulled = false;
+  return { sprite, position: position.attribute, size: size.attribute, color: color.attribute, presence: presence.attribute };
 }
 
-function buildTracerPoints(tracers) {
-  const posAttr = new THREE.InstancedBufferAttribute(tracers.pos, 3);
-  posAttr.setUsage(THREE.DynamicDrawUsage);
-  const alphaAttr = new THREE.InstancedBufferAttribute(tracers.alpha, 1);
-  alphaAttr.setUsage(THREE.DynamicDrawUsage);
+function buildTracerPoints(tracers, registry, palette, encoding) {
+  const position = instanced(registry, { attribute: 'tracerPosition', channel: 'tracer position', field: 'field.f32' }, tracers.pos, 3, true);
+  const alpha = instanced(registry, { attribute: 'tracerAlpha', channel: 'tracer opacity', field: 'field.f32' }, tracers.alpha, 1, true);
   const material = new THREE.PointsNodeMaterial({ transparent: true, depthWrite: false, sizeAttenuation: false });
-  material.positionNode = instancedBufferAttribute(posAttr);
+  material.positionNode = position.node;
   material.sizeNode = float(TRACER_PX);
-  const alpha = instancedBufferAttribute(alphaAttr);
   const d = uv().sub(0.5).mul(2).length();
-  material.colorNode = vec3(0.84, 0.86, 0.9);
-  material.opacityNode = alpha.mul(TRACER_MAX_ALPHA).mul(float(1).sub(smoothstep(0.8, 1, d)));
+  const tint = new THREE.Color().setHex(parseInt(palette.tracer.slice(1), 16));
+  material.colorNode = vec3(tint.r, tint.g, tint.b);
+  material.opacityNode = alpha.node.mul(rule(encoding, 'tracerAlpha').max_alpha).mul(float(1).sub(smoothstep(0.8, 1, d)));
   const sprite = new THREE.Sprite(material);
   sprite.count = tracers.count;
   sprite.frustumCulled = false;
-  return { sprite, posAttr, alphaAttr };
+  return { sprite, posAttr: position.attribute, alphaAttr: alpha.attribute };
 }
 
 function frameCamera(camera, positions) {
@@ -156,12 +225,12 @@ function project(camera, positions, i, width, height) {
   };
 }
 
-function pick(camera, attrs, positions, width, height, mx, my) {
+function pick(camera, attrs, width, height, mx, my) {
   let best = -1;
   let bestScore = Infinity;
-  for (let i = 0; i < attrs.visible.length; i += 1) {
-    if (!attrs.visible[i]) continue;
-    const at = project(camera, positions, i, width, height);
+  for (let i = 0; i < attrs.pickable.length; i += 1) {
+    if (!attrs.pickable[i]) continue;
+    const at = project(camera, attrs.position, i, width, height);
     if (!at) continue;
     const reach = Math.max(8, attrs.size[i] / 2 + 4);
     const d2 = (at.x - mx) ** 2 + (at.y - my) ** 2;
@@ -179,25 +248,38 @@ async function main() {
   const data = await loadData();
   const offsets = offsetsOf(data.schema);
   const attrs = buildAttributes(data, offsets);
+  const registry = [];
+  const checking = params.get('check') === '1';
+  const state = { ready: false, backend: null, count: data.schema.N, selected: -1, paused: false, step: SHOWN_STEP };
+  showStep(data, attrs, state.step);
+  placeLines(data, attrs, state.step);
+  renderLegend(document.getElementById('legend'), data.encoding, data.palette, data.schema);
+
   const renderer = new THREE.WebGPURenderer({ canvas, antialias: true, forceWebGL: params.get('renderer') === 'webgl' });
   await renderer.init();
-  renderer.setClearColor(0x0b0d12, 1);
-  const backend = renderer.backend.isWebGPUBackend ? 'webgpu' : 'webgl2';
-  backendEl.textContent = `Drawn with ${backend === 'webgpu' ? 'WebGPU' : 'WebGL2'}.`;
+  renderer.setClearColor(parseInt(data.palette.field.slice(1), 16), 1);
+  state.backend = renderer.backend.isWebGPUBackend ? 'webgpu' : 'webgl2';
+  if (checking) backendEl.textContent = state.backend;
 
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(40, 1, 0.1, 100);
-  scene.add(buildPoints(data, attrs));
+  const points = buildPoints(data, attrs, registry);
+  scene.add(points.sprite);
   frameCamera(camera, data.positions);
   const field = makeField(data.field.meta, data.field.data, data.field.weight);
   const baseStart = offsets[1];
   const basePoints = data.positions.subarray(3 * baseStart, 3 * (baseStart + data.schema.counts.base));
-  const random = params.get('check') === '1' ? seededRandom(1) : Math.random;
+  const random = checking ? seededRandom(1) : Math.random;
   const tracers = makeTracers(TRACERS, field, basePoints, random);
-  const tracerDraw = buildTracerPoints(tracers);
+  const tracerDraw = buildTracerPoints(tracers, registry, data.palette, data.encoding);
   scene.add(tracerDraw.sprite);
 
-  const state = { ready: false, backend, count: data.schema.N, selected: -1, paused: false };
+  const dataIndexOf = (slot) => (slot < data.schema.N ? slot : attrs.ckStart + state.step * LINES + (slot - data.schema.N));
+  const slotOf = (dataIndex) => {
+    if (setOf(offsets, dataIndex) !== 3) return dataIndex;
+    const local = dataIndex - attrs.ckStart;
+    return Math.floor(local / LINES) === state.step ? data.schema.N + (local % LINES) : -1;
+  };
 
   function resize() {
     const rect = canvas.getBoundingClientRect();
@@ -207,33 +289,42 @@ async function main() {
     camera.updateProjectionMatrix();
   }
 
-  function choose(i) {
+  function choose(slot) {
+    const i = dataIndexOf(slot);
     state.selected = i;
     const text = textOf(data, offsets, i);
     metaEl.textContent = metaOf(data, offsets, i);
     textEl.textContent = text === null ? 'The training text is held until the dataset is public.' : text;
     const rect = canvas.getBoundingClientRect();
-    const at = project(camera, data.positions, i, rect.width, rect.height);
+    const at = project(camera, attrs.position, slot, rect.width, rect.height);
     ring.hidden = false;
     ring.style.transform = `translate(${at.x}px, ${at.y}px)`;
   }
 
   canvas.addEventListener('pointermove', (event) => {
     const rect = canvas.getBoundingClientRect();
-    const i = pick(camera, attrs, data.positions, rect.width, rect.height, event.clientX - rect.left, event.clientY - rect.top);
-    if (i >= 0 && i !== state.selected) choose(i);
+    const slot = pick(camera, attrs, rect.width, rect.height, event.clientX - rect.left, event.clientY - rect.top);
+    if (slot >= 0 && dataIndexOf(slot) !== state.selected) choose(slot);
   });
   window.addEventListener('resize', resize);
   resize();
 
-  if (params.get('check') === '1') {
+  if (checking) {
     window.__space = state;
     state.project = (i) => {
+      const slot = slotOf(i);
+      if (slot < 0) return null;
       const rect = canvas.getBoundingClientRect();
-      const at = project(camera, data.positions, i, rect.width, rect.height);
-      return at && attrs.visible[i] ? { x: rect.left + at.x, y: rect.top + at.y } : null;
+      const at = project(camera, attrs.position, slot, rect.width, rect.height);
+      return at ? { x: rect.left + at.x, y: rect.top + at.y } : null;
     };
     state.textOf = (i) => textOf(data, offsets, i);
+    state.channels = () => registry.map((r) => ({ ...r }));
+    state.instanceValues = (i) => {
+      const at = 3 * i;
+      const hue = attrs.colors.findIndex((c) => Math.fround(c.r) === attrs.color[at] && Math.fround(c.g) === attrs.color[at + 1] && Math.fround(c.b) === attrs.color[at + 2]);
+      return { hue, size: attrs.size[i], shape: attrs.shape[i], opacity: attrs.alpha[i], presence: attrs.presence[i] };
+    };
     state.tracerChecksum = () => {
       let sum = 0;
       for (let i = 0; i < tracers.pos.length; i += 1) sum += tracers.pos[i] * ((i % 7) + 1);

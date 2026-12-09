@@ -1,0 +1,17 @@
+{
+  "field": "#0B0D12",
+  "panel": "#101319",
+  "text": "#D7DCE5",
+  "text_secondary": "#9AA3B2",
+  "tracer": "#D7DCE5",
+  "feelings": [
+    {"code": "happiness", "hex": "#F0E442", "okabe_ito": "yellow"},
+    {"code": "sadness", "hex": "#0072B2", "okabe_ito": "blue"},
+    {"code": "stress", "hex": "#D55E00", "okabe_ito": "vermillion"},
+    {"code": "irritation", "hex": "#E69F00", "okabe_ito": "orange"},
+    {"code": "guilt", "hex": "#CC79A7", "okabe_ito": "reddish purple"},
+    {"code": "shame", "hex": "#009E73", "okabe_ito": "bluish green"},
+    {"code": "pride", "hex": "#56B4E9", "okabe_ito": "sky blue"},
+    {"code": "none", "hex": "#6B7280", "okabe_ito": null}
+  ]
+}

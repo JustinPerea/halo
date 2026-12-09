@@ -29,4 +29,13 @@ body {
 #panel h1 { margin: 0 0 16px; font-size: 20px; font-weight: 600; line-height: 1.25; }
 #meta { margin: 0 0 12px; font-size: 14px; color: var(--text-2); }
 #reading-text { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
-#backend { margin: 24px 0 0; font-size: 12px; color: var(--text-2); }
+#legend { margin: 24px 0 0; padding-top: 16px; border-top: 1px solid var(--rule); }
+#legend h2 { margin: 20px 0 8px; font-size: 14px; font-weight: 600; line-height: 1.4; }
+#legend h2:first-child { margin-top: 0; }
+#legend ul { margin: 0; padding: 0; list-style: none; }
+#legend li { display: flex; align-items: center; gap: 8px; font-size: 14px; line-height: 24px; }
+#legend .swatches { display: grid; grid-template-columns: 1fr 1fr; column-gap: 12px; }
+#legend svg { flex: 0 0 24px; }
+#legend .note { margin: 8px 0 0; font-size: 14px; color: var(--text-2); }
+#legend .status { margin: 8px 0 0; font-size: 12px; line-height: 1.5; color: var(--text-2); overflow-wrap: anywhere; }
+#backend[hidden] { display: none; }

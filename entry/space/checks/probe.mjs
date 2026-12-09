@@ -8,6 +8,7 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { seededRandom } from '../field.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const home = os.homedir();
@@ -81,6 +82,82 @@ function expectedTextReader(dir, schema) {
   };
 }
 
+function readU8(dir, name) {
+  return new Uint8Array(fs.readFileSync(path.join(dir, name)));
+}
+
+/* One point per feeling and one per set, chosen by seed from the export's own attribute files. */
+function channelSeeds(dir, schema) {
+  const set = readU8(dir, 'attr_set.u8');
+  const feeling = readU8(dir, 'attr_feeling.u8');
+  const rand = seededRandom(20261209);
+  const pickFrom = (test) => {
+    const pool = [];
+    for (let i = 0; i < schema.N; i += 1) if (test(i)) pool.push(i);
+    return pool[Math.floor(rand() * pool.length)];
+  };
+  const out = [];
+  schema.codes.feeling.forEach((name, f) => out.push({ what: `feeling ${name}`, index: pickFrom((i) => feeling[i] === f) }));
+  schema.codes.set.forEach((name, s) => out.push({ what: `set ${name}`, index: pickFrom((i) => set[i] === s) }));
+  return out.filter((o) => o.index !== undefined);
+}
+
+function expectedValues(dir, schema, encoding, step) {
+  const set = readU8(dir, 'attr_set.u8');
+  const feeling = readU8(dir, 'attr_feeling.u8');
+  const judge = readU8(dir, 'attr_judge.u8');
+  const stepOf = readU8(dir, 'attr_step.u8');
+  const rule = (a) => encoding.channels.find((c) => c.attribute === a).rule;
+  const size = rule('size');
+  const presence = rule('presence');
+  return (i) => {
+    const setName = schema.codes.set[set[i]];
+    let px;
+    if (size.fixed_px[setName] !== undefined) px = size.fixed_px[setName];
+    else if (judge[i] === encoding.scale.judge_byte_none) px = size.px_when_no_value;
+    else px = size.px_at_judge_0 + ((size.px_at_judge_4 - size.px_at_judge_0) * judge[i]) / encoding.scale.judge_byte_max;
+    let show = presence.other_sets;
+    if (setName === 'checkpoint') {
+      const d = Math.abs(stepOf[i] - step);
+      show = d === 0 ? presence.distance_0 : d === 1 ? presence.distance_1 : presence.farther;
+    }
+    return {
+      hue: Math.min(feeling[i], schema.codes.feeling.length - 1),
+      size: px,
+      shape: encoding.ids.shape[rule('shape').values[setName]],
+      opacity: rule('alpha').values[setName],
+      presence: show,
+    };
+  };
+}
+
+async function checkChannels(page, args, schema, encoding, name, mode) {
+  const live = await page.evaluate(() => window.__space.channels());
+  const want = encoding.channels.map((c) => ({ attribute: c.attribute, channel: c.channel, field: c.field }));
+  const key = (c) => `${c.attribute}|${c.channel}|${c.field}`;
+  const liveKeys = live.map(key).sort();
+  const wantKeys = want.map(key).sort();
+  if (JSON.stringify(liveKeys) !== JSON.stringify(wantKeys)) {
+    const first = liveKeys.find((k) => !wantKeys.includes(k)) || wantKeys.find((k) => !liveKeys.includes(k)) || 'order or count';
+    console.log(`CHANNELS_FAIL ${name} ${mode} attribute list differs at ${first}`);
+    return false;
+  }
+  const step = await page.evaluate(() => window.__space.step);
+  const expect = expectedValues(args.export, schema, encoding, step);
+  for (const { what, index } of channelSeeds(args.export, schema)) {
+    const got = await page.evaluate((i) => window.__space.instanceValues(i), index);
+    const exp = expect(index);
+    for (const k of Object.keys(exp)) {
+      if (Math.abs(got[k] - exp[k]) > 1e-5) {
+        console.log(`CHANNELS_FAIL ${name} ${mode} ${what} point ${index}: ${k} is ${got[k]}, encoding says ${exp[k]}`);
+        return false;
+      }
+    }
+  }
+  console.log(`CHANNELS_OK ${name} ${mode}`);
+  return true;
+}
+
 function launchOptions(spec) {
   const options = {};
   if (spec.args) options.args = spec.args;
@@ -144,6 +221,10 @@ async function runOne({ pw, name, spec, mode, base, args, schema, seeds, expecte
       console.log(`MOTION ${name} ${mode} moved=${before !== after}`);
       if (before === after) result.noMotion = true;
     }
+    if (args.channels) {
+      const encoding = JSON.parse(fs.readFileSync(path.join(here, '..', 'encoding.json'), 'utf8'));
+      if (!(await checkChannels(page, args, schema, encoding, name, mode))) result.noChannels = true;
+    }
     result.fps = await measureFps(page);
     const shot = path.join(shotDir, `${args.tag}-${name}-${mode}.png`);
     const png = await page.screenshot({ path: shot });
@@ -163,7 +244,7 @@ async function runOne({ pw, name, spec, mode, base, args, schema, seeds, expecte
     }
     result.hits = hits;
     result.stray = stray;
-    result.ok = !result.noMotion && hits === seeds.length && png.length > 15000 && stray.length === 0 && result.count === schema.N;
+    result.ok = !result.noMotion && !result.noChannels && hits === seeds.length && png.length > 15000 && stray.length === 0 && result.count === schema.N;
   } finally {
     await browser.close();
   }
