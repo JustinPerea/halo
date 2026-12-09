@@ -13,6 +13,7 @@ import yaml
 ENTRY = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ENTRY)
 from cards import fill_cards  # noqa: E402
+from eval import run_eval  # noqa: E402
 
 TP = fill_cards.read_json(os.path.join(ENTRY, "cards", "third_party.json"))
 BASE = "mistralai/Ministral-3-8B-Instruct-2512-BF16"
@@ -253,6 +254,47 @@ class NewSectionTests(unittest.TestCase):
         other = self.put("o.json", {"run": "r2", "data": {"sha256": "e" * 64, "rows": 7}, "result": res})
         with self.assertRaises(fill_cards.FillError):
             fill_cards.repro_text([a, other])
+
+
+class EvalSection(unittest.TestCase):
+    """The card's eval section from scored runs of several seeds: means and each seed, the judge status on
+    every figure line, and refusals for a role or seed set that does not match."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+
+    def run_dir(self, role, seed, value, model=BASE):
+        st = copy.deepcopy(run_eval.read_json(run_eval.SETTINGS_PATH))
+        st["generation"]["seed"] = seed
+        block = {"pairs": 300, "comparisons": 900, "high": 1, "tie": 1, "low": 1, "score": value,
+                 "interval_95": [round(value - 0.05, 4), round(value + 0.05, 4)]}
+        d = os.path.join(self.tmp.name, f"eval-{role}-seed{seed}")
+        os.makedirs(d)
+        run_eval.write_json(os.path.join(d, "score.json"), {
+            "model": model, "role": role, "lora": "x" if role == "tuned" else None, "settings": st,
+            "pairs_sha256": "p" * 64, "summary": {"all": block, "eval": block, "fresh": block}})
+        return d
+
+    def runs(self, seeds=(0, 1)):
+        return [self.run_dir(r, s, 0.5 if r == "base" else 0.75) for r in ("base", "tuned") for s in seeds]
+
+    def test_means_and_every_figure_line_carry_the_judge_status(self):
+        text = fill_cards.eval_section(self.runs(), BASE)
+        figures = [ln for ln in text.splitlines() if ln.startswith("- order")]
+        self.assertEqual(len(figures), 8 + 4 + 2)  # eval and fresh: each seed of both roles, the means, the mean difference
+        for ln in figures:
+            self.assertIn("provisional until the final judge is named]", ln)
+        self.assertTrue(any("order mean of 2 seeds tuned minus base eval: 0.25" in ln for ln in figures))
+        self.assertFalse(any("minus base eval seed" in ln for ln in figures))
+        self.assertTrue(text.startswith("Seeds 0, 1 of the eval command, 2 runs per role."))
+
+    def test_refuses_a_missing_seed_and_another_model(self):
+        runs = self.runs()
+        with self.assertRaises(fill_cards.FillError):
+            fill_cards.eval_section(runs[:3], BASE)
+        with self.assertRaises(fill_cards.FillError):
+            fill_cards.eval_section(runs, "other/model")
 
 
 if __name__ == "__main__":

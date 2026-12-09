@@ -13,6 +13,8 @@ Writes DIR/model/README.md and DIR/dataset/README.md from model_card.md and data
                  no RUN holds the dataset build.
   LEDGER.md      the platform ledger (providers/ledger.py); its rows give calls and tokens per model, limited to
                  rows whose purpose is one of the --ledger-purpose values when given (repeat the flag).
+  --score-runs   run folders (score.json each) of every seed and both roles; the card's eval section lists the means
+                 over seeds and each seed's figures, each line carrying the judge status.
   SCORE.json     the eval command's score.json for the base model and for the fine-tuned one; the general check
                  comes from the fine-tuned run's report (base and adapter sides) unless --general names reports.
   --general      general_check/run_general.py report.json files, one per run, for the general check's table.
@@ -34,11 +36,17 @@ from collections import Counter
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ENTRY = os.path.dirname(HERE)
+sys.path.insert(0, ENTRY)
+
+from eval import report_scores  # noqa: E402
+from submission import fill as submission_fill  # noqa: E402
+
 PENDING = "PENDING"
 WORDS = ("none", "slight", "mild", "moderate", "strong")
 SECTIONS = ("template", "people", "places", "topics", "kinds")
 # A provider's slug (the ledger's name for it) to its service name (the sources' name), as datagen/common.SERVICES.
 SERVICES = {"baseten": "Baseten", "nebius": "Nebius Token Factory", "openrouter": "OpenRouter", "mock": "mock"}
+CARD_NAMESPACES = ("eval", "fresh")
 TRAINING_KEYS = ("lora_r", "lora_alpha", "lora_target_modules", "per_device_train_batch_size",
                  "gradient_accumulation_steps", "num_train_epochs", "learning_rate", "lr_scheduler_type",
                  "warmup_steps", "max_length", "packing", "seed", "data_seed", "full_determinism")
@@ -235,12 +243,32 @@ def training_settings(config_path: str) -> tuple:
 def eval_lead(score: dict) -> str:
     """The line above the eval table: which eval seed it shows, and the judge's check against the team lead's
     labels when it failed (submission/fill.judge_note, the same words as the manifest)."""
-    sys.path.insert(0, ENTRY)
-    from submission import fill  # here, not at the top: fill imports this module
     seed = score.get("settings", {}).get("generation", {}).get("seed")
-    note = fill.judge_note(read_json(fill.SETTINGS_PATH))
+    note = submission_fill.judge_note(read_json(submission_fill.SETTINGS_PATH))
     lead = f"Eval seed {seed}; the manifest's result gives every seed." if seed is not None else ""
     return (lead + (f" {note[0].upper()}{note[1:]}." if note else "")).strip()
+
+
+def eval_section(run_dirs: list, base: str) -> str:
+    """The card's eval section from scored runs of every seed: the means over seeds first, then each seed's
+    figure, one line each, every line ending with the judge status (report_scores.judge_clause), provisional."""
+    runs = report_scores.load_runs(run_dirs)
+    judge = report_scores.check_runs(runs)
+    for r in runs:
+        s = r["score"]
+        if s.get("model") != base or bool(s.get("lora")) != (r["role"] == "tuned"):
+            raise FillError(f"{r['dir']} is for {s.get('model')} with lora {s.get('lora')}, "
+                            f"not the {r['role']} role of {base}")
+    seeds = {role: sorted(r["seed"] for r in runs if r["role"] == role) for role in report_scores.ROLES}
+    if not seeds["base"] or seeds["base"] != seeds["tuned"]:
+        raise FillError(f"the base and tuned runs cover different seeds: {seeds}")
+    clause = report_scores.judge_clause(judge, read_json(submission_fill.SETTINGS_PATH), True)
+    lines = report_scores.order_lines(runs, clause, CARD_NAMESPACES, per_seed_diffs=False)
+    means = [ln for ln in lines if ln.startswith("order mean")]
+    each = [ln for ln in lines if not ln.startswith("order mean")]
+    lead = (f"Seeds {', '.join(map(str, seeds['base']))} of the eval command, {len(seeds['base'])} runs per role. "
+            "Means first, then each seed's score with its 95% interval.")
+    return "\n\n".join((lead, "\n".join(f"- {ln}" for ln in means), "\n".join(f"- {ln}" for ln in each)))
 
 
 def eval_table(base: dict | None, tuned: dict | None) -> str | None:
@@ -380,8 +408,11 @@ def model_values(args, tp: dict, card_data_sha256: str | None = None) -> dict:
                             "the base run has no adapter and the tuned run has one")
     if base_s and tuned_s and base_s.get("pairs_sha256") != tuned_s.get("pairs_sha256"):
         raise FillError("the base and tuned runs read different pairs (pairs_sha256 differs)")
-    v["eval_table"] = eval_table(base_s, tuned_s)
-    if v["eval_table"]:
+    if args.score_runs:
+        v["eval_table"] = eval_section(args.score_runs, base)
+    else:
+        v["eval_table"] = eval_table(base_s, tuned_s)
+    if v["eval_table"] and not args.score_runs:
         v["eval_table"] = eval_lead(base_s or tuned_s) + "\n\n" + v["eval_table"]
     v["general_table"] = general_table_runs(args.general) or general_table(tuned_s)
     v["dev_lines_table"] = dev_lines_table(args.dev_lines, args.dev_columns)
@@ -401,6 +432,9 @@ def main(argv=None) -> int:
     ap.add_argument("--base-revision", help="the base model revision the training run loaded (default: the config's model_revision)")
     ap.add_argument("--train-config", default=os.path.join(ENTRY, "train", "sft_feeling_lines_lora_ministral3.yaml"))
     ap.add_argument("--train-file", help="a halo_train.jsonl: fills the training rows and file sha256 without --run")
+    ap.add_argument("--score-runs", nargs="+", metavar="DIR",
+                    help="scored run folders of every seed, base and tuned: the eval section shows the means over "
+                         "seeds and each seed, instead of one --base-score/--tuned-score pair")
     ap.add_argument("--allow-mock", action="store_true")
     ap.add_argument("--general", nargs="*", default=[], help="general_check/run_general.py reports, one per run")
     ap.add_argument("--dev-lines", help="eval/line_checks.py --json output for the dev lines")

@@ -80,11 +80,12 @@ def interval(block: dict) -> str:
     return f"[{lo}, {hi}]"
 
 
-def order_lines(runs: list, clause: str) -> list:
-    """One line per figure: each run's score, the mean over seeds per role, and tuned minus base."""
+def order_lines(runs: list, clause: str, namespaces: tuple = NAMESPACES, per_seed_diffs: bool = True) -> list:
+    """One line per figure: each run's score, the mean over seeds per role, and tuned minus base (per seed too
+    unless per_seed_diffs is off), for the given namespaces."""
     out, score = [], {}
     for r in sorted(runs, key=lambda r: (ROLES.index(r["role"]), r["seed"])):
-        for ns in NAMESPACES:
+        for ns in namespaces:
             if ns in r["score"]["summary"]:
                 b = r["score"]["summary"][ns]
                 score[(r["role"], ns, r["seed"])] = b["score"]
@@ -92,17 +93,18 @@ def order_lines(runs: list, clause: str) -> list:
                            f"{clause}")
     keys = sorted(score, key=lambda k: (ROLES.index(k[0]), NAMESPACES.index(k[1]), k[2]))
     for role in ROLES:
-        for ns in NAMESPACES:
+        for ns in namespaces:
             vals = [score[k] for k in keys if k[:2] == (role, ns)]
             if vals:
                 out.append(f"order mean of {len(vals)} seeds {role} {ns}: {round(sum(vals) / len(vals), 4)} {clause}")
     diffs = {}
-    for ns in NAMESPACES:
+    for ns in namespaces:
         for seed in sorted({k[2] for k in keys}):
             if ("base", ns, seed) in score and ("tuned", ns, seed) in score:
                 d = round(score[("tuned", ns, seed)] - score[("base", ns, seed)], 4)
                 diffs.setdefault(ns, []).append(d)
-                out.append(f"order tuned minus base {ns} seed {seed}: {d} {clause}")
+                if per_seed_diffs:
+                        out.append(f"order tuned minus base {ns} seed {seed}: {d} {clause}")
     for ns, vals in diffs.items():
         out.append(f"order mean of {len(vals)} seeds tuned minus base {ns}: {round(sum(vals) / len(vals), 4)} {clause}")
     return out
