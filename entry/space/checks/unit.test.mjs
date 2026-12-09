@@ -451,3 +451,29 @@ test('stepLevels springs to the reading level without passing it, back to exactl
   stepLevels(levels, true, readingLevels, 1 / 60, true);
   assert.equal(levels.glow.x, 0.3);
 });
+
+test('on the film clock (1/30 s steps, 435 frames) the pose and wave-light sequences repeat exactly, and the last pose is the reading pose', () => {
+  const schema = JSON.parse(stagedFile('schema.json').toString('utf8'));
+  const positions = floats(stagedFile('positions.f32'));
+  const steps = schema.codes.steps.length;
+  const lines = schema.counts.checkpoint / steps;
+  const lights = waveLight(stepMovement(positions, offsetsOf(schema)[3], lines, steps));
+  const keys = openingKeys({ ...frame, reading });
+  const runFilm = () => {
+    const run = createOpening(keys, reading, frame.distance);
+    const poses = [];
+    const waves = [];
+    for (let i = 0; i < 435; i += 1) {
+      const step = openingStepAt(run.t, steps - 1);
+      waves.push(lights[Math.min(step, lights.length - 1)]);
+      poses.push(JSON.stringify(run.step(1 / 30)));
+    }
+    return { poses, waves, active: run.active, last: run.step(1 / 30) };
+  };
+  const first = runFilm();
+  const second = runFilm();
+  assert.deepEqual(first.poses, second.poses);
+  assert.deepEqual(first.waves, second.waves);
+  assert.ok(!first.active, 'the opening has landed before the last frame');
+  assert.equal(JSON.stringify(first.last), JSON.stringify(reading));
+});

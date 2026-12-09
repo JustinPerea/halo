@@ -15,6 +15,9 @@ import { peakRegion, stepMovement, waveLight } from './wave.js';
 import { createOpening, openingKeys, openingStepAt } from './opening.js';
 
 const params = new URLSearchParams(location.search);
+const FILM_STEP = 1 / 30; // seconds
+const FILM_FRAMES = 435;
+const FILM_SELECT_FRAME = 360; // the opening's last second: the line is kept as the camera lands
 const SHOWN_STEP = 15;
 const PLAY_HOLD_SECONDS = 1.2;
 const NONE_U8 = 255;
@@ -133,6 +136,7 @@ const dataPosition = (x, y, z) => vec3(x, y, z);
 
 function pageSeed(query, checking) {
   if (query.has('seed')) return Number(query.get('seed')) >>> 0;
+  if (query.get('film') === '1') throw new Error('film mode needs ?seed=');
   if (checking) return 1;
   return crypto.getRandomValues(new Uint32Array(1))[0];
 }
@@ -289,8 +293,10 @@ async function main() {
   const registry = [];
   const probe = {};
   const checking = params.get('check') === '1';
+  const filming = params.get('film') === '1';
+  if (filming) document.body.classList.add('film');
   const reducedQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
-  const openingOn = !reducedQuery.matches && (!checking || params.get('opening') === '1');
+  const openingOn = !reducedQuery.matches && (!checking || filming || params.get('opening') === '1');
   const startStep = openingOn ? 0 : SHOWN_STEP;
   const state = { ready: false, backend: null, count: data.schema.N, selected: -1, kept: false, step: startStep, target: startStep };
   let paused = reducedQuery.matches;
@@ -321,7 +327,7 @@ async function main() {
   placeCamera(camera, frame.reading);
   const readingView = Array.from(camera.matrixWorldInverse.elements);
   const keys = openingKeys({ centre: frame.centre, distance: frame.distance, direction: frame.direction, hot: peakRegion(data.positions, offsets[3], LINES, data.schema.codes.steps.length), reading: frame.reading });
-  const opening = openingOn ? createOpening(keys, frame.reading, frame.distance) : null;
+  let opening = openingOn ? createOpening(keys, frame.reading, frame.distance) : null;
   if (opening) placeCamera(camera, opening.pose());
   const field = makeField(data.field.meta, data.field.data, data.field.weight);
   const baseStart = offsets[1];
@@ -720,8 +726,95 @@ async function main() {
     }
   }
 
-  let last = performance.now();
   let shown = { h: NaN, target: NaN };
+  const presented = () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  /* Film mode: no loop and no clock. frame(i) is the page after i updates of FILM_STEP from the seeded start, so any frame can be reached from a fresh page, and any other frame by a replay from the start. */
+  async function buildFilm() {
+    renderer.setAnimationLoop(null);
+    const tunedFirst = offsets[2];
+    const tuned = data.schema.counts[data.schema.codes.set[2]];
+    placeCamera(camera, frame.reading);
+    const onScreen = (slot) => {
+      const [width, height] = canvasSize();
+      const at = projectPoint(matrixOf(camera), attrs.position, slot, width, height);
+      return Boolean(at) && at.x > 0 && at.y > 0 && at.x < width && at.y < height;
+    };
+    const rand = seededRandom(seed);
+    let skip = Number(params.get('skip') || 0);
+    let line = -1;
+    for (let tries = 0; line < 0 && tries < 100 * tuned; tries += 1) {
+      const candidate = tunedFirst + Math.floor(rand() * tuned);
+      if (onScreen(candidate) && skip-- === 0) line = candidate;
+    }
+    if (line < 0) throw new Error('film: no tuned line on screen to keep');
+    placeCamera(camera, opening.pose());
+
+    const reset = () => {
+      clearSelection();
+      state.step = startStep;
+      state.target = startStep;
+      paused = false;
+      playing = false;
+      hold = 0;
+      head.x = startStep;
+      head.v = 0;
+      showStep(data, attrs, state.step);
+      placeLines(data, attrs, head.x);
+      points.position.needsUpdate = true;
+      points.size.needsUpdate = true;
+      points.color.needsUpdate = true;
+      points.presence.needsUpdate = true;
+      syncLights();
+      lift.x = 0;
+      lift.v = 0;
+      for (const spring of Object.values(levels)) Object.assign(spring, { x: 1, v: 0 });
+      Object.assign(intro, { x: 0, v: 0 });
+      Object.assign(intent, newIntent(data.encoding.reading_intent));
+      pointer.on = false;
+      opening = createOpening(keys, frame.reading, frame.distance);
+      placeCamera(camera, opening.pose());
+      tracers.reset();
+      shown = { h: NaN, target: NaN };
+    };
+    const advance = (k) => {
+      if (k === FILM_SELECT_FRAME) {
+        choose(line, false);
+        state.kept = true;
+      }
+      update(FILM_STEP);
+    };
+    let at = -1;
+    const film = {
+      ready: false,
+      frames: FILM_FRAMES,
+      selected: line,
+      async frame(i) {
+        if (at >= 0 && i === at + 1) advance(i);
+        else {
+          reset();
+          for (let k = 1; k <= i; k += 1) advance(k);
+        }
+        at = i;
+        post.pipeline.render();
+        await presented();
+      },
+      lift: () => lift.x,
+      checksum: () => tracers.checksum(renderer),
+    };
+    reset();
+    post.pipeline.render();
+    await presented();
+    post.pipeline.render();
+    await presented();
+    film.ready = true;
+    return film;
+  }
+
+  if (filming) {
+    window.__film = await buildFilm();
+    return;
+  }
+  let last = performance.now();
   renderer.setAnimationLoop((now) => {
     const dt = Math.min(0.1, (now - last) / 1000);
     last = now;
@@ -729,8 +822,9 @@ async function main() {
     post.pipeline.render();
     if (checking) state.frames += 1;
   });
-  await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  await presented();
   state.ready = true;
+
 }
 
 main().catch((error) => {

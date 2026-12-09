@@ -179,6 +179,11 @@ export function buildTracers({ count, field, basePoints, seed, register, palette
       dt.value = seconds;
       renderer.compute(kernel);
     },
+    /* Back to the seeded start: the CPU copies were never written by the kernel, so uploading them again restores it. */
+    reset() {
+      state.value.needsUpdate = true;
+      meta.value.needsUpdate = true;
+    },
     /* The trails from the state as it stands; run every frame, paused or not. */
     drawTrails(renderer) {
       renderer.compute(trailKernel);
