@@ -1,11 +1,13 @@
 /* The tracer state on the GPU: the advect kernel, a TSL mirror of field.js's hash and trilinear rule, and their drawing. */
 import * as THREE from './vendor/three/three.webgpu.js';
 import {
-  Fn, If, float, instanceIndex, instancedArray, int, ivec3, length, min, smoothstep, texture3DLoad, uint, uniform, uv, vec3, vec4,
+  Fn, If, float, instanceIndex, instancedArray, int, ivec3, length, min, smoothstep, storage, texture3DLoad, uint, uniform, uv, varying, vec3, vec4, vertexIndex,
 } from './vendor/three/three.tsl.js';
-import { HASH, advect, makeTracers } from './field.js';
+import { HASH, advect, makeTracers, traceBack } from './field.js';
 
 const FIELD_CHANNELS = 4;
+const TRAIL_SEGMENTS = 8;
+const TRAIL_VERTICES = TRAIL_SEGMENTS + 1;
 
 /* One RGBA32F volume: the field vector in xyz and its support weight in w, x fastest, as field.js lays them out. */
 function fieldTexture(field) {
@@ -68,10 +70,12 @@ function sampleNode(field, texture) {
 }
 
 /* The tracers' GPU buffers and kernel. Buffers register through `register`, as every buffer the page creates does. */
-export function buildTracers({ count, field, basePoints, seed, register, palette, encoding }) {
+export function buildTracers({ count, field, basePoints, seed, register, palette, encoding, depth, level }) {
   const start = makeTracers(count, field, basePoints, seed);
-  const stateArray = new Float32Array(4 * count);
-  const metaArray = new Float32Array(4 * count);
+  /* One row per trail vertex: the trail kernel dispatches count x 9 and three binds every storage buffer per instance, so each buffer it reads must cover that. */
+  const rows = count * TRAIL_VERTICES;
+  const stateArray = new Float32Array(4 * rows);
+  const metaArray = new Float32Array(4 * rows);
   for (let i = 0; i < count; i += 1) {
     stateArray.set([start.pos[3 * i], start.pos[3 * i + 1], start.pos[3 * i + 2], start.age[i]], 4 * i);
     metaArray.set([start.life[i], start.generation[i], 0, 0], 4 * i);
@@ -86,6 +90,8 @@ export function buildTracers({ count, field, basePoints, seed, register, palette
   register({ attribute: 'tracerPosition', channel: 'tracer position', field: 'field.f32' });
   register({ attribute: 'tracerAlpha', channel: 'tracer opacity', field: 'field.f32' });
   register({ attribute: 'tracerSpawn', channel: 'tracer spawn point', field: 'positions.f32' });
+  register({ attribute: 'trailVertex', channel: 'trail vertex', field: 'field.f32' });
+  const trailRule = encoding.channels.find((c) => c.attribute === 'trailVertex').rule;
 
   const texture = fieldTexture(field);
   const sample = sampleNode(field, texture);
@@ -125,23 +131,82 @@ export function buildTracers({ count, field, basePoints, seed, register, palette
   const d = uv().sub(0.5).mul(2).length();
   const tint = new THREE.Color().setHex(parseInt(palette.tracer.slice(1), 16));
   material.colorNode = vec3(tint.r, tint.g, tint.b);
-  material.opacityNode = meta.toAttribute().z.mul(encoding.channels.find((c) => c.attribute === 'tracerAlpha').rule.max_alpha).mul(float(1).sub(smoothstep(0.8, 1, d)));
+  material.opacityNode = meta.toAttribute().z.mul(encoding.channels.find((c) => c.attribute === 'tracerAlpha').rule.max_alpha).mul(float(1).sub(smoothstep(0.8, 1, d))).mul(depth.light()).mul(level);
   material.blending = THREE.AdditiveBlending;
   const sprite = new THREE.Sprite(material);
   sprite.count = count;
   sprite.frustumCulled = false;
 
+  /* The trail kernel: vertex k of tracer i is k backward steps of the field's streamline, each over min(age, trail_seconds) / 8,
+     the TSL mirror of field.js traceBack. The tracer's state is read through pixel buffer textures, since it is not the invocation's own row. */
+  const stateRead = storage(state.value, 'vec4', rows).setPBO(true).toReadOnly();
+  const metaRead = storage(meta.value, 'vec4', rows).setPBO(true).toReadOnly();
+  const verts = instancedArray(rows, 'vec4');
+  const trailKernel = Fn(() => {
+    const tracer = instanceIndex.div(uint(TRAIL_VERTICES));
+    const k = instanceIndex.sub(tracer.mul(uint(TRAIL_VERTICES)));
+    const here = stateRead.element(tracer);
+    const tag = metaRead.element(tracer);
+    const h = min(here.w, float(trailRule.trail_seconds)).div(TRAIL_SEGMENTS).mul(speed);
+    const p = here.xyz.toVar();
+    for (let i = 0; i < TRAIL_SEGMENTS; i += 1) {
+      If(k.greaterThan(uint(i)), () => {
+        p.subAssign(sample(p).xyz.mul(h));
+      });
+    }
+    verts.element(instanceIndex).assign(vec4(p, tag.z.mul(float(1).sub(float(k).div(TRAIL_SEGMENTS)))));
+  })().compute(rows);
+
+  /* One line segment per instance, between two neighbouring vertices of the one array the kernel wrote. */
+  const vertsRead = storage(verts.value, 'vec4', rows).setPBO(true).toReadOnly();
+  const trailMaterial = new THREE.LineBasicNodeMaterial({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending });
+  const tracerOfSegment = instanceIndex.div(uint(TRAIL_SEGMENTS));
+  const trailVertex = vertsRead.element(tracerOfSegment.mul(uint(TRAIL_VERTICES)).add(instanceIndex.sub(tracerOfSegment.mul(uint(TRAIL_SEGMENTS)))).add(vertexIndex));
+  trailMaterial.positionNode = trailVertex.xyz;
+  trailMaterial.colorNode = vec3(tint.r, tint.g, tint.b);
+  trailMaterial.opacityNode = varying(trailVertex.w).mul(trailRule.max_alpha).mul(depth.light()).mul(level);
+  const trailGeometry = new THREE.InstancedBufferGeometry();
+  trailGeometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(6), 3));
+  trailGeometry.instanceCount = count * TRAIL_SEGMENTS;
+  const trails = new THREE.LineSegments(trailGeometry, trailMaterial);
+  trails.frustumCulled = false;
+
   const tracers = {
-    sprite, count, frozen: false,
-    /* One kernel step; skipped while a check holds the state still. */
+    sprite, trails, count, frozen: false,
+    /* One advect step, skipped while a check holds the state still. */
     step(renderer, seconds) {
       if (tracers.frozen) return;
       dt.value = seconds;
       renderer.compute(kernel);
     },
+    /* The trails from the state as it stands; run every frame, paused or not. */
+    drawTrails(renderer) {
+      renderer.compute(trailKernel);
+    },
     async readState(renderer) {
       const [at, tag] = await Promise.all([renderer.getArrayBufferAsync(state.value), renderer.getArrayBufferAsync(meta.value)]);
-      return { state: new Float32Array(at), meta: new Float32Array(tag) };
+      return { state: new Float32Array(at, 0, 4 * count), meta: new Float32Array(tag, 0, 4 * count) };
+    },
+    /* The trail vertices of these tracers as the kernel left them: 9 points of x, y, z, alpha each. */
+    async trailVertices(renderer, list) {
+      const all = new Float32Array(await renderer.getArrayBufferAsync(verts.value));
+      return list.map((i) => Array.from(all.subarray(4 * TRAIL_VERTICES * i, 4 * TRAIL_VERTICES * (i + 1))));
+    },
+    /* Trail vertices of 64 seeded tracers old enough to have a trail, against field.js traceBack from the same read-back state. */
+    async trailCheck(renderer, pickIndex) {
+      const { state: at } = await tracers.readState(renderer);
+      const wanted = [];
+      for (let tries = 0; wanted.length < 64 && tries < 10 * count; tries += 1) {
+        const i = Math.floor(pickIndex() * count);
+        if (at[4 * i + 3] > 0.3 && !wanted.includes(i)) wanted.push(i);
+      }
+      const got = await tracers.trailVertices(renderer, wanted);
+      const out = { tracers: wanted.length, maxDelta: 0, extent: Math.max(...field.meta.extent) };
+      wanted.forEach((i, n) => {
+        const ref = traceBack(field, at[4 * i], at[4 * i + 1], at[4 * i + 2], Math.min(at[4 * i + 3], trailRule.trail_seconds), TRAIL_SEGMENTS);
+        for (let v = 0; v < TRAIL_VERTICES; v += 1) for (let a = 0; a < 3; a += 1) out.maxDelta = Math.max(out.maxDelta, Math.abs(got[n][4 * v + a] - ref[3 * v + a]));
+      });
+      return out;
     },
     async checksum(renderer) {
       const { state: at } = await tracers.readState(renderer);

@@ -79,4 +79,10 @@ export function renderLegend(root, encoding, palette, schema) {
   root.appendChild(el('p', encoding.legend.drift, 'note'));
   root.appendChild(el('h2', 'Position'));
   root.appendChild(el('p', encoding.legend.position, 'note'));
+
+  root.appendChild(el('h2', 'Decoration'));
+  root.appendChild(el('p', encoding.legend.decoration, 'note'));
+  const decoration = el('ul', undefined, 'decoration');
+  for (const entry of encoding.decoration) decoration.appendChild(el('li', `${entry.label}. ${entry.shows}`));
+  root.appendChild(decoration);
 }

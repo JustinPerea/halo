@@ -1,6 +1,8 @@
 /* What the page says about a point. The export gives the text; the schema gives the codes. Text goes in with
    textContent only. */
 
+import { jumpPlayhead, settled, stepSpring } from './playhead.js';
+
 const NONE_ITEM = 65535;
 
 /* The run-time clause is bracketed; on the page the brackets are dropped and nothing else changes. */
@@ -77,4 +79,58 @@ export function showReading(els, reading) {
 
 export function readingText(els) {
   return [els.meta, els.text, els.detail, els.judge, els.clause].map((e) => e.textContent).filter(Boolean).join('\n');
+}
+
+/* A fresh reading-intent state for the rule in encoding.json `reading_intent`. */
+export function newIntent({ dwell_ms: dwellMs, release_reach: releaseReach }) {
+  return { engaged: false, candidate: -1, restMs: 0, dwellMs, releaseReach };
+}
+
+/*
+ * Whether the decoration should dim because a line is being read. A kept selection engages at once. A hover engages only
+ * after the pointer rests within pick reach of one point for dwellMs. Nothing kept: it lets go only once the pointer is
+ * off the canvas or `gap` px from the point read, more than releaseReach times that point's pick reach (`reach`),
+ * so a pointer sweeping across points never switches it. input: {kept, onCanvas, over (slot within pick reach or -1), gap, reach}.
+ */
+export function readingIntent(state, input, dt) {
+  if (input.kept) {
+    state.engaged = true;
+    state.candidate = -1;
+    state.restMs = 0;
+    return true;
+  }
+  if (!input.onCanvas) {
+    state.engaged = false;
+    state.candidate = -1;
+    state.restMs = 0;
+    return false;
+  }
+  if (input.over >= 0) {
+    if (input.over === state.candidate) state.restMs += dt * 1000;
+    else {
+      state.candidate = input.over;
+      state.restMs = 0;
+    }
+    if (state.restMs >= state.dwellMs) state.engaged = true;
+  } else {
+    state.candidate = -1;
+    state.restMs = 0;
+    if (state.engaged && input.gap > state.releaseReach * input.reach) state.engaged = false;
+  }
+  return state.engaged;
+}
+
+/* One spring per decoration layer, {x, v}, resting at 1. */
+export function newLevels(keys) {
+  return Object.fromEntries(keys.map((key) => [key, { x: 1, v: 0 }]));
+}
+
+/* Spring every level to its reading level while a line is read and back to 1 after, on the playhead's settle spring; `snap` jumps (reduced motion). */
+export function stepLevels(levels, engaged, readingLevels, dt, snap) {
+  for (const [key, level] of Object.entries(levels)) {
+    const target = engaged ? readingLevels[key] : 1;
+    if (snap) jumpPlayhead(level, target);
+    else if (settled(level, target)) jumpPlayhead(level, target);
+    else stepSpring(level, target, dt);
+  }
 }

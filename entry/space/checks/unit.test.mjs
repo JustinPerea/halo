@@ -6,8 +6,13 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import zlib from 'node:zlib';
-import { advect, hashU32, makeField, makeTracers, respawnSlot, sampleField, seededRandom } from '../field.js';
+import { advect, hashU32, makeField, makeTracers, respawnSlot, sampleField, seededRandom, traceBack } from '../field.js';
 import { advancePlayhead, settled, stepSpring } from '../playhead.js';
+import {
+  OPENING_SECONDS, SETTLE, TRAVEL, createOpening, endPose, openingKeys, openingPose, openingStepAt, stepSpring2,
+} from '../opening.js';
+import { newIntent, newLevels, offsetsOf, readingIntent, stepLevels } from '../reading.js';
+import { peakRegion, stepMovement, waveLight } from '../wave.js';
 import { ARROWS, neighbour, pick, projectPoint } from '../pick.js';
 import { clipDiff, decodePng } from './probe.mjs';
 
@@ -248,4 +253,188 @@ test('clipDiff is zero for equal clips and the summed colour difference otherwis
   const dot = png(3, 3, (x, y) => (x === 1 && y === 1 ? [40, 10, 30] : [10, 10, 10]));
   assert.equal(clipDiff(flat, dot), 50);
   assert.throws(() => clipDiff(flat, png(2, 2, () => [0, 0, 0])), /differ in size/);
+});
+
+/* A linear rotation-and-stretch field: trilinear sampling reproduces it exactly, so only the integrator is under test. */
+function smoothField() {
+  const n = 8;
+  const data = new Float64Array(n * n * n * 3);
+  const centre = 2;
+  for (let z = 0; z < n; z += 1) {
+    for (let y = 0; y < n; y += 1) {
+      for (let x = 0; x < n; x += 1) {
+        const at = ((z * n + y) * n + x) * 3;
+        const px = (x * 4) / (n - 1);
+        const py = (y * 4) / (n - 1);
+        const pz = (z * 4) / (n - 1);
+        data.set([-0.3 * (py - centre), 0.3 * (px - centre), 0.06 * (pz - centre)], at);
+      }
+    }
+  }
+  const meta = { grid: [n, n, n], origin: [0, 0, 0], extent: [4, 4, 4], speed: 1, lifetime_seconds: 8, weight_threshold: 1e-3, mean_magnitude: 1 };
+  return makeField(meta, data, new Float64Array(n * n * n).fill(1));
+}
+
+test('traceBack undoes forward Euler steps through a smooth field and returns steps + 1 points, the start first', () => {
+  const field = smoothField();
+  const steps = 400;
+  const seconds = 1;
+  const start = [2.5, 2.2, 1.9];
+  const p = [...start];
+  const v = [0, 0, 0];
+  for (let k = 0; k < steps; k += 1) {
+    sampleField(field, p[0], p[1], p[2], v);
+    for (let a = 0; a < 3; a += 1) p[a] += v[a] * field.meta.speed * (seconds / steps);
+  }
+  const back = traceBack(field, p[0], p[1], p[2], seconds, steps);
+  assert.equal(back.length, 3 * (steps + 1));
+  assert.deepEqual(back.slice(0, 3), p);
+  for (let a = 0; a < 3; a += 1) assert.ok(Math.abs(back[3 * steps + a] - start[a]) < 1e-3, `axis ${a}: ${back[3 * steps + a]} against ${start[a]}`);
+});
+
+test('traceBack in a constant field is a straight line against the field, one eighth of the way per vertex', () => {
+  const field = syntheticField([0.2, -0.1, 0.3], 1);
+  const out = traceBack(field, 1.5, 1.5, 1.5, 2, 8);
+  for (let k = 0; k <= 8; k += 1) {
+    [0.2, -0.1, 0.3].forEach((c, a) => assert.ok(Math.abs(out[3 * k + a] - (1.5 - (c * field.meta.speed * 2 * k) / 8)) < 1e-12));
+  }
+});
+
+test('stepMovement reads the distance between consecutive step means, and waveLight is each over the largest', () => {
+  const lines = 2;
+  const means = [0, 1, 5, 6, 6.5];
+  const positions = new Float32Array(3 * lines * means.length);
+  means.forEach((x, s) => {
+    for (let j = 0; j < lines; j += 1) positions.set([x + (j ? 1 : -1), 0, 0], 3 * (s * lines + j));
+  });
+  const moved = stepMovement(positions, 0, lines, means.length);
+  assert.deepEqual(moved, [1, 4, 1, 0.5]);
+  const light = waveLight(moved);
+  assert.deepEqual(light, [0.25, 1, 0.25, 0.125]);
+  assert.equal(light.indexOf(Math.max(...light)), moved.indexOf(Math.max(...moved)));
+  assert.deepEqual(peakRegion(positions, 0, lines, means.length), [(1 + 5) / 2, 0, 0]);
+});
+
+test('on the staged positions waveLight peaks at 1 where the lines moved most, and every value lies in (0, 1]', () => {
+  const schema = JSON.parse(stagedFile('schema.json').toString('utf8'));
+  const positions = floats(stagedFile('positions.f32'));
+  const start = offsetsOf(schema)[3];
+  const steps = schema.codes.steps.length;
+  const lines = schema.counts.checkpoint / steps;
+  const moved = stepMovement(positions, start, lines, steps);
+  const first = [0, 0, 0];
+  const second = [0, 0, 0];
+  for (let j = 0; j < lines; j += 1) for (let k = 0; k < 3; k += 1) {
+    first[k] += positions[3 * (start + j) + k] / lines;
+    second[k] += positions[3 * (start + lines + j) + k] / lines;
+  }
+  assert.ok(Math.abs(moved[0] - Math.hypot(second[0] - first[0], second[1] - first[1], second[2] - first[2])) < 1e-9, 'the first pair is the distance between the first two step means');
+  const light = waveLight(moved);
+  assert.equal(moved.length, steps - 1);
+  assert.equal(Math.max(...light), 1);
+  assert.equal(light.indexOf(1), moved.indexOf(Math.max(...moved)));
+  assert.ok(light.every((v) => v > 0 && v <= 1));
+});
+
+test('stepSpring2 with the travel constants overshoots by under 2 percent; with the settle constants it never passes and settles in 2 s at 60 and 30 Hz', () => {
+  let worst = 0;
+  const travel = { x: 0, v: 0 };
+  for (let frame = 0; frame < 600; frame += 1) {
+    stepSpring2(travel, 1, 1 / 60, TRAVEL.stiffness, TRAVEL.damping);
+    worst = Math.max(worst, travel.x - 1);
+  }
+  assert.ok(worst < 0.02, `overshoot ${worst}`);
+  for (const hz of [60, 30]) {
+    const settle = { x: 0, v: 0 };
+    for (let frame = 0; frame < 2 * hz; frame += 1) {
+      stepSpring2(settle, 1, 1 / hz, SETTLE.stiffness, SETTLE.damping);
+      assert.ok(settle.x <= 1, `passed the target at ${hz} Hz frame ${frame}: ${settle.x}`);
+    }
+    assert.ok(1 - settle.x < 1e-6, `at ${hz} Hz the gap after 2 s is ${1 - settle.x}`);
+  }
+});
+
+const frame = { centre: [5, 5, 5], distance: 10, direction: [0.3, 0.2, 0.93], hot: [6, 5, 4] };
+const reading = { position: [8, 7, 14], target: [5, 5, 5] };
+
+test('openingPose is a pure function of time over the keyframes: first key at 0, linear between, last key held', () => {
+  const keys = openingKeys({ ...frame, reading });
+  assert.deepEqual(openingPose(0, keys), openingPose(0, keys));
+  assert.deepEqual(openingPose(-1, keys).position, keys[0].position);
+  const mid = openingPose((keys[0].t + keys[1].t) / 2, keys);
+  keys[0].position.forEach((v, a) => assert.ok(Math.abs(mid.position[a] - (v + keys[1].position[a]) / 2) < 1e-12));
+  assert.deepEqual(openingPose(1e6, keys), reading);
+  assert.equal(keys[keys.length - 1].t, OPENING_SECONDS);
+  assert.deepEqual(openingStepAt(0, 15), 0);
+  assert.deepEqual(openingStepAt(3.35, 15), 1);
+  assert.deepEqual(openingStepAt(100, 15), 15);
+});
+
+test('an opening run lands on the reading pose bit for bit, and a press at any time lands it within 2 s', () => {
+  const keys = openingKeys({ ...frame, reading });
+  const run = createOpening(keys, reading, frame.distance);
+  let landed = null;
+  let seconds = 0;
+  while (run.active && seconds < 30) {
+    landed = run.step(1 / 60);
+    seconds += 1 / 60;
+  }
+  assert.ok(!run.active && seconds < 16, `landed after ${seconds}`);
+  assert.equal(landed, reading);
+  for (const pressAt of [0.5, 1, 2, 4.5, 8, 10]) {
+    const early = createOpening(keys, reading, frame.distance);
+    let t = 0;
+    for (; t < pressAt; t += 1 / 60) early.step(1 / 60);
+    early.interrupt();
+    let waited = 0;
+    let end = null;
+    while (early.active && waited < 4) {
+      end = early.step(1 / 60);
+      waited += 1 / 60;
+    }
+    assert.ok(waited < 2, `press at ${pressAt} s landed after ${waited}`);
+    assert.equal(end, reading);
+  }
+  assert.equal(endPose({ axes: [...reading.position, ...reading.target].map((x) => ({ x: x + 1e-5, v: 0 })) }, reading), null);
+});
+
+const rule = { dwell_ms: 250, release_reach: 1.5 };
+const hovering = (over, gap = 0) => ({ kept: false, onCanvas: true, over, gap, reach: 10 });
+
+test('readingIntent: a pointer crossing ten points at 100 ms each never engages; a 300 ms rest does', () => {
+  const sweep = newIntent(rule);
+  for (let point = 0; point < 10; point += 1) {
+    for (let frame = 0; frame < 6; frame += 1) assert.equal(readingIntent(sweep, hovering(point), 1 / 60), false);
+  }
+  const rest = newIntent(rule);
+  let engagedAt = null;
+  for (let frame = 0; frame < 18; frame += 1) {
+    if (readingIntent(rest, hovering(7), 1 / 60) && engagedAt === null) engagedAt = frame;
+  }
+  assert.ok(engagedAt !== null && engagedAt >= 14, `engaged at frame ${engagedAt}`);
+});
+
+test('readingIntent: a kept point engages at once; once engaged, a pointer outside pick reach but inside release reach keeps it, beyond it lets go', () => {
+  const state = newIntent(rule);
+  assert.equal(readingIntent(state, { kept: true, onCanvas: false, over: -1, gap: Infinity, reach: 0 }, 1 / 60), true);
+  assert.equal(readingIntent(state, { kept: false, onCanvas: true, over: -1, gap: 12, reach: 10 }, 1 / 60), true, 'outside reach 10, inside 15');
+  assert.equal(readingIntent(state, { kept: false, onCanvas: true, over: -1, gap: 16, reach: 10 }, 1 / 60), false, 'beyond release reach');
+  const away = newIntent(rule);
+  for (let frame = 0; frame < 20; frame += 1) readingIntent(away, hovering(3), 1 / 60);
+  assert.equal(readingIntent(away, { kept: false, onCanvas: false, over: -1, gap: 0, reach: 10 }, 1 / 60), false, 'off the canvas');
+});
+
+test('stepLevels springs to the reading level without passing it, back to exactly 1, and jumps under reduced motion', () => {
+  const readingLevels = { trail: 0.25, glow: 0.3 };
+  const levels = newLevels(['trail', 'glow']);
+  for (let frame = 0; frame < 120; frame += 1) {
+    stepLevels(levels, true, readingLevels, 1 / 60, false);
+    assert.ok(levels.trail.x >= 0.25 - 1e-9, `passed the reading level: ${levels.trail.x}`);
+  }
+  assert.equal(levels.trail.x, 0.25);
+  assert.equal(levels.glow.x, 0.3);
+  for (let frame = 0; frame < 180; frame += 1) stepLevels(levels, false, readingLevels, 1 / 60, false);
+  assert.equal(levels.trail.x, 1);
+  stepLevels(levels, true, readingLevels, 1 / 60, true);
+  assert.equal(levels.glow.x, 0.3);
 });

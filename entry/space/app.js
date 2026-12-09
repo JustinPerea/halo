@@ -4,11 +4,15 @@ import { bloom } from './vendor/three/BloomNode.js';
 import { loadData } from './loader.js';
 import { renderLegend } from './legend.js';
 import { renderAbout } from './about.js';
-import { ARROWS, neighbour, pick, projectPoint } from './pick.js';
-import { describe, offsetsOf, readingText, setOf, showReading, textOf } from './reading.js';
-import { advancePlayhead, jumpPlayhead, settled } from './playhead.js';
-import { makeField } from './field.js';
+import { ARROWS, neighbour, pick, projectPoint, reachOf } from './pick.js';
+import { describe, newIntent, newLevels, offsetsOf, readingIntent, readingText, setOf, showReading, stepLevels, textOf } from './reading.js';
+import { advancePlayhead, jumpPlayhead, settled, stepSpring } from './playhead.js';
+import { makeField, seededRandom } from './field.js';
 import { buildTracers } from './tracers.js';
+import { buildGlows, buildWaveLight } from './glows.js';
+import { buildDepth } from './depth.js';
+import { peakRegion, stepMovement, waveLight } from './wave.js';
+import { createOpening, openingKeys, openingStepAt } from './opening.js';
 
 const params = new URLSearchParams(location.search);
 const SHOWN_STEP = 15;
@@ -18,7 +22,8 @@ const TRACERS = 65536;
 const CLIP_CAPACITY = 256;
 const DECORATION_LAYER = 1;
 const BLOOM_MODULE = 'vendor/three/BloomNode.js';
-const BLOOM_LOOK = { strength: 0.9, radius: 0.5, threshold: 0.05 };
+const BLOOM_LOOK = { strength: 0.5, radius: 0.5, threshold: 0.25 };
+const CORE_BLOOM = 0.2; // the share of the data pass's light that feeds the bloom input
 
 const canvas = document.getElementById('field');
 const ring = document.getElementById('ring');
@@ -156,7 +161,7 @@ function buildPoints(data, attrs, registry) {
 }
 
 /* Data points render in their own pass and are composited over the toned decoration, so a point keeps its palette colour.
-   The pipeline converts to output colour once, at the end. */
+   The data pass's light also goes into the bloom input, so each core gains a halo; the pipeline converts to output colour once, at the end. */
 function buildPost(renderer, scene, camera, fieldHex) {
   const dataLayers = new THREE.Layers();
   dataLayers.set(0);
@@ -165,11 +170,11 @@ function buildPost(renderer, scene, camera, fieldHex) {
   const dataPass = pass(scene, camera).setLayers(dataLayers);
   const decorationPass = pass(scene, camera).setLayers(decorationLayers);
   const decorationLight = decorationPass.getTextureNode('output');
-  const bloomNode = bloom(decorationLight, BLOOM_LOOK.strength, BLOOM_LOOK.radius, BLOOM_LOOK.threshold);
+  const data = dataPass.getTextureNode('output');
+  const bloomNode = bloom(vec4(decorationLight.rgb.add(data.rgb.mul(CORE_BLOOM)), 1), BLOOM_LOOK.strength, BLOOM_LOOK.radius, BLOOM_LOOK.threshold);
   const field = new THREE.Color().setHex(fieldHex);
   const toned = neutralToneMapping(vec3(field.r, field.g, field.b).add(decorationLight.rgb).add(bloomNode.rgb), float(1));
   const dataGain = uniform(1);
-  const data = dataPass.getTextureNode('output');
   const composite = data.rgb.mul(dataGain).add(toned.mul(float(1).sub(data.a.mul(dataGain))));
   const pipeline = new THREE.RenderPipeline(renderer);
   pipeline.outputColorTransform = false;
@@ -203,7 +208,10 @@ function buildClipProbe(renderer, positions) {
   };
 }
 
-function frameCamera(camera, positions) {
+const VIEW_DIRECTION = new THREE.Vector3(0.35, 0.25, 1).normalize();
+
+/* The centre and reach of the points, the camera distance that frames them, and the reading pose: where the camera sits for reading. */
+function frameOf(camera, positions) {
   const n = positions.length / 3;
   const center = new THREE.Vector3();
   for (let i = 0; i < n; i += 1) center.add(new THREE.Vector3(positions[3 * i], positions[3 * i + 1], positions[3 * i + 2]));
@@ -213,11 +221,20 @@ function frameCamera(camera, positions) {
     radius = Math.max(radius, Math.hypot(positions[3 * i] - center.x, positions[3 * i + 1] - center.y, positions[3 * i + 2] - center.z));
   }
   const distance = (radius / Math.sin((camera.fov * Math.PI) / 360)) * 0.8;
-  camera.position.copy(center).add(new THREE.Vector3(0.35, 0.25, 1).normalize().multiplyScalar(distance));
-  camera.lookAt(center);
+  const position = center.clone().add(VIEW_DIRECTION.clone().multiplyScalar(distance));
   camera.near = distance / 50;
   camera.far = distance * 4;
   camera.updateProjectionMatrix();
+  return {
+    centre: center.toArray(), radius, distance, direction: VIEW_DIRECTION.toArray(), reading: { position: position.toArray(), target: center.toArray() },
+  };
+}
+
+/* The camera's pose from a position and a look-at point, both [x, y, z]. */
+function placeCamera(camera, pose) {
+  camera.position.set(pose.position[0], pose.position[1], pose.position[2]);
+  camera.lookAt(pose.target[0], pose.target[1], pose.target[2]);
+  camera.updateMatrixWorld();
 }
 
 const viewProjection = new THREE.Matrix4();
@@ -229,20 +246,7 @@ function matrixOf(camera) {
   return viewProjection.elements;
 }
 
-/* Per-step mean movement of the 300 lines, from the real positions: the distance between consecutive step means. */
-function stepMovement(data, offsets) {
-  const steps = data.schema.codes.steps.length;
-  const start = offsets[3];
-  const means = [];
-  for (let s = 0; s < steps; s += 1) {
-    const m = [0, 0, 0];
-    for (let j = 0; j < LINES; j += 1) for (let k = 0; k < 3; k += 1) m[k] += data.positions[3 * (start + s * LINES + j) + k] / LINES;
-    means.push(m);
-  }
-  return means.slice(1).map((m, s) => Math.hypot(m[0] - means[s][0], m[1] - means[s][1], m[2] - means[s][2]));
-}
-
-function wireControls(data) {
+function wireControls(data, moved) {
   const steps = data.schema.codes.steps;
   const slider = document.getElementById('step');
   const bars = document.getElementById('bars');
@@ -252,7 +256,6 @@ function wireControls(data) {
   slider.value = String(steps.length - 1);
   document.getElementById('step-first').textContent = `step ${steps[0]}`;
   document.getElementById('step-last').textContent = `step ${steps[steps.length - 1]}`;
-  const moved = stepMovement(data, offsetsOf(data.schema));
   const top = Math.max(...moved);
   const barEls = moved.map((distance, s) => {
     const bar = document.createElement('div');
@@ -287,15 +290,20 @@ async function main() {
   const probe = {};
   const checking = params.get('check') === '1';
   const reducedQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
-  const state = { ready: false, backend: null, count: data.schema.N, selected: -1, kept: false, step: SHOWN_STEP, target: SHOWN_STEP };
+  const openingOn = !reducedQuery.matches && (!checking || params.get('opening') === '1');
+  const startStep = openingOn ? 0 : SHOWN_STEP;
+  const state = { ready: false, backend: null, count: data.schema.N, selected: -1, kept: false, step: startStep, target: startStep };
   let paused = reducedQuery.matches;
   let playing = false;
+  let keyed = false;
   let hold = 0;
-  const head = { x: SHOWN_STEP, v: 0 };
+  const head = { x: startStep, v: 0 };
   const lastStep = data.schema.codes.steps.length - 1;
+  const moved = stepMovement(data.positions, offsets[3], LINES, data.schema.codes.steps.length);
+  const waveLights = waveLight(moved);
   showStep(data, attrs, state.step);
   placeLines(data, attrs, head.x);
-  const controls = wireControls(data);
+  const controls = wireControls(data, moved);
   renderLegend(document.getElementById('legend'), data.encoding, data.palette, data.schema);
   renderAbout(document.getElementById('about'), data.numbers);
 
@@ -309,21 +317,56 @@ async function main() {
   const camera = new THREE.PerspectiveCamera(40, 1, 0.1, 100);
   const points = buildPoints(data, attrs, registry);
   scene.add(points.sprite);
-  frameCamera(camera, data.positions);
+  const frame = frameOf(camera, data.positions);
+  placeCamera(camera, frame.reading);
+  const readingView = Array.from(camera.matrixWorldInverse.elements);
+  const keys = openingKeys({ centre: frame.centre, distance: frame.distance, direction: frame.direction, hot: peakRegion(data.positions, offsets[3], LINES, data.schema.codes.steps.length), reading: frame.reading });
+  const opening = openingOn ? createOpening(keys, frame.reading, frame.distance) : null;
+  if (opening) placeCamera(camera, opening.pose());
   const field = makeField(data.field.meta, data.field.data, data.field.weight);
   const baseStart = offsets[1];
   const basePoints = data.positions.subarray(3 * baseStart, 3 * (baseStart + data.schema.counts.base));
   const seed = pageSeed(params, checking);
   const tracerCount = checking && params.has('tracers') ? Number(params.get('tracers')) : TRACERS;
-  const tracers = buildTracers({ count: tracerCount, field, basePoints, seed, register: (spec) => registry.push(spec), palette: data.palette, encoding: data.encoding });
-  tracers.sprite.layers.set(DECORATION_LAYER);
-  scene.add(tracers.sprite);
+  const encodingRule = (attribute) => data.encoding.channels.find((c) => c.attribute === attribute).rule;
+  const decorationRules = Object.fromEntries(data.encoding.decoration.map((d) => [d.key, d]));
+  const readingLevels = Object.fromEntries(['trail', 'glow', 'wave', 'bloom'].map((key) => [key, decorationRules[key].reading_level]));
+  const levels = newLevels(Object.keys(readingLevels));
+  const intro = { x: opening ? 0 : 1, v: 0 };
+  const level = { trail: uniform(1), glow: uniform(1), wave: uniform(1) };
+  const depth = buildDepth();
+  const tracers = buildTracers({ count: tracerCount, field, basePoints, seed, register: (spec) => registry.push(spec), palette: data.palette, encoding: data.encoding, depth, level: level.trail });
+  const noFeeling = data.palette.feelings.findIndex((f) => f.code === 'none');
+  const glows = buildGlows({
+    positions: data.positions, feeling: data.attrs.feeling, colours: attrs.colors, firstChecked: attrs.ckStart, noFeeling, rule: encodingRule('glowPosition'), register: (spec) => registry.push(spec), depth, level: level.glow,
+  });
+  const lightAt = new Float32Array(3 * LINES);
+  const lightHue = new Float32Array(3 * LINES);
+  const lights = buildWaveLight({
+    positions: lightAt, colours: lightHue, rule: encodingRule('waveLightPosition'), register: (spec) => registry.push(spec), depth, level: level.wave,
+  });
+  /* The wave light sits on the moving lines' own positions and hues. */
+  const syncLights = () => {
+    lightAt.set(attrs.position.subarray(3 * data.schema.N, 3 * (data.schema.N + LINES)));
+    lightHue.set(attrs.color.subarray(3 * data.schema.N, 3 * (data.schema.N + LINES)));
+    lights.positionsChanged();
+    lights.coloursChanged();
+  };
+  syncLights();
+  const centre = new THREE.Vector3(...frame.centre);
+  const decoration = [tracers.sprite, tracers.trails, glows.sprite, lights.sprite];
+  for (const layer of decoration) {
+    layer.layers.set(DECORATION_LAYER);
+    scene.add(layer);
+  }
   const post = buildPost(renderer, scene, camera, parseInt(data.palette.field.slice(1), 16));
   const decorationOff = checking && params.get('decoration') === 'off';
-  if (decorationOff) {
-    tracers.sprite.visible = false;
-    post.bloomNode.strength.value = 0;
-  }
+  let bloomBase = decorationOff ? 0 : BLOOM_LOOK.strength;
+  if (decorationOff) for (const layer of decoration) layer.visible = false;
+  const waveGain = encodingRule('waveLightPosition').wave_gain;
+  const lift = { x: 0, v: 0 };
+  const intent = newIntent(data.encoding.reading_intent);
+  const pointer = { x: 0, y: 0, on: false };
 
   const dataIndexOf = (slot) => (slot < data.schema.N ? slot : attrs.ckStart + state.step * LINES + (slot - data.schema.N));
   const slotOf = (dataIndex) => {
@@ -360,6 +403,7 @@ async function main() {
   function clearSelection() {
     state.selected = -1;
     state.kept = false;
+    keyed = false;
     showReading(reading, null);
     ring.classList.remove('on');
   }
@@ -375,10 +419,19 @@ async function main() {
   }
 
   canvas.addEventListener('pointermove', (event) => {
-    if (state.kept) return;
     const rect = canvas.getBoundingClientRect();
-    const slot = pick(matrixOf(camera), attrs, rect.width, rect.height, event.clientX - rect.left, event.clientY - rect.top);
-    if (slot >= 0 && dataIndexOf(slot) !== state.selected) choose(slot, false);
+    pointer.x = event.clientX - rect.left;
+    pointer.y = event.clientY - rect.top;
+    pointer.on = true;
+    if (state.kept) return;
+    const slot = pick(matrixOf(camera), attrs, rect.width, rect.height, pointer.x, pointer.y);
+    if (slot >= 0 && dataIndexOf(slot) !== state.selected) {
+      keyed = false;
+      choose(slot, false);
+    }
+  });
+  canvas.addEventListener('pointerleave', () => {
+    pointer.on = false;
   });
   canvas.addEventListener('click', (event) => {
     const rect = canvas.getBoundingClientRect();
@@ -467,15 +520,21 @@ async function main() {
       return { nearest: best, picked: own ? Math.hypot(own.x - x, own.y - y) : null };
     };
     state.bloom = () => ({ loaded: post.bloomNode.isNode === true, module: BLOOM_MODULE });
-    state.bloomStrength = () => post.bloomNode.strength.value;
+    state.bloomStrength = () => bloomBase;
     state.setBloomStrength = (value) => {
-      post.bloomNode.strength.value = value;
+      bloomBase = value;
     };
     state.setDataVisible = (on) => {
       post.dataGain.value = on ? 1 : 0;
     };
     state.tracerChecksum = () => tracers.checksum(renderer);
     state.advectCheck = () => tracers.advectCheck(renderer);
+    state.trailVertices = (list) => tracers.trailVertices(renderer, list);
+    state.trailCheck = () => tracers.trailCheck(renderer, seededRandom(71));
+    state.decorationLevel = () => Object.fromEntries(Object.entries(levels).map(([key, spring]) => [key, spring.x]));
+    state.waveLift = () => lift.x;
+    state.openingActive = () => Boolean(opening && opening.active);
+    state.readingPose = () => ({ view: readingView });
     state.cameraMatrices = () => {
       camera.updateMatrixWorld();
       return { projection: Array.from(camera.projectionMatrix.elements), view: Array.from(camera.matrixWorldInverse.elements) };
@@ -502,6 +561,12 @@ async function main() {
     state.target = Math.max(0, Math.min(lastStep, Math.round(i)));
   }
 
+  /* Any press, scroll, key or touch ends the opening: the camera and the playhead settle on the reading view and the last step. A resting pointer does not. */
+  function endOpening() {
+    if (opening && opening.active) opening.interrupt();
+  }
+  for (const type of ['pointerdown', 'wheel', 'keydown', 'touchstart']) window.addEventListener(type, endOpening, { passive: true });
+
   controls.slider.addEventListener('input', () => {
     playing = false;
     setTarget(Number(controls.slider.value));
@@ -509,7 +574,10 @@ async function main() {
   });
   function togglePause() {
     paused = !paused;
-    if (paused) playing = false;
+    if (paused) {
+      playing = false;
+      endOpening();
+    }
     syncButtons();
   }
   controls.pause.addEventListener('click', togglePause);
@@ -521,7 +589,10 @@ async function main() {
       const [width, height] = canvasSize();
       const from = state.selected >= 0 ? slotOf(state.selected) : -1;
       const slot = neighbour(matrixOf(camera), attrs, width, height, from, dir);
-      if (slot >= 0) choose(slot, true);
+      if (slot >= 0) {
+        choose(slot, true);
+        keyed = true;
+      }
     } else if (event.key === 'Enter') {
       event.preventDefault();
       if (state.selected >= 0) state.kept = true;
@@ -563,6 +634,7 @@ async function main() {
     points.size.needsUpdate = true;
     points.color.needsUpdate = true;
     points.presence.needsUpdate = true;
+    syncLights();
     if (state.selected >= 0 && setOf(offsets, state.selected) === 3) clearSelection();
   }
 
@@ -578,11 +650,30 @@ async function main() {
     state.settled = () => settled(head, state.target);
   }
 
-  let last = performance.now();
-  let shown = { h: NaN, target: NaN };
-  renderer.setAnimationLoop((now) => {
-    const dt = Math.min(0.1, (now - last) / 1000);
-    last = now;
+  /* What the pointer is reading this frame, for readingIntent: the point within pick reach, and how far the pointer is from the point last read. */
+  function readingInput() {
+    const [width, height] = canvasSize();
+    const m = matrixOf(camera);
+    const over = pointer.on ? pick(m, attrs, width, height, pointer.x, pointer.y) : -1;
+    const slot = state.selected >= 0 ? slotOf(state.selected) : -1;
+    const at = slot >= 0 && pointer.on ? projectPoint(m, attrs.position, slot, width, height) : null;
+    return {
+      kept: state.kept || keyed, onCanvas: pointer.on || state.kept || keyed, over, gap: at ? Math.hypot(at.x - pointer.x, at.y - pointer.y) : Infinity, reach: slot >= 0 ? reachOf(attrs.size[slot]) : 0,
+    };
+  }
+
+  /* The opening drives the camera, the step and the rise of the trails and glows; it leaves when it lands or is ended. */
+  function runOpening(dt) {
+    if (opening.interrupted) setTarget(lastStep);
+    else setTarget(openingStepAt(opening.t, lastStep));
+    placeCamera(camera, opening.step(dt));
+    placeRing();
+  }
+
+  /* One frame of everything that moves, from a time step alone; the loop and any fixed-step driver call it. */
+  function update(dt) {
+    const reduced = reducedQuery.matches;
+    if (opening && opening.active) runOpening(dt);
     if (!paused) {
       tracers.step(renderer, dt);
       if (playing && settled(head, state.target)) {
@@ -595,8 +686,9 @@ async function main() {
         }
       }
     }
+    tracers.drawTrails(renderer);
     const before = head.x;
-    if (reducedQuery.matches) jumpPlayhead(head, state.target);
+    if (reduced) jumpPlayhead(head, state.target);
     else if (!settled(head, state.target)) advancePlayhead(head, state.target, dt, lastStep);
     else jumpPlayhead(head, state.target);
     const nearest = Math.round(head.x);
@@ -604,13 +696,36 @@ async function main() {
     if (head.x !== before) {
       placeLines(data, attrs, head.x);
       points.position.needsUpdate = true;
+      syncLights();
     }
     setPickable();
     if (state.selected >= 0 && head.x !== before) placeRing();
+    const between = !reduced && !settled(head, state.target);
+    const liftTo = between ? waveGain * waveLights[Math.min(Math.floor(head.x), waveLights.length - 1)] : 0;
+    if (reduced || (!between && Math.abs(lift.x) < 1e-3)) jumpPlayhead(lift, liftTo);
+    else stepSpring(lift, liftTo, dt);
+    lights.setLift(lift.x);
+    stepLevels(levels, readingIntent(intent, readingInput(), dt), readingLevels, dt, reduced);
+    if (reduced) jumpPlayhead(intro, 1);
+    else stepSpring(intro, 1, dt);
+    level.trail.value = levels.trail.x * intro.x;
+    level.glow.value = levels.glow.x * intro.x;
+    level.wave.value = levels.wave.x;
+    post.bloomNode.strength.value = bloomBase * levels.bloom.x;
+    camera.updateMatrixWorld();
+    depth.frame(camera.position.distanceTo(centre), frame.radius);
     if (shown.h !== head.x || shown.target !== state.target) {
       shown = { h: head.x, target: state.target };
       controls.show(head.x, state.target);
     }
+  }
+
+  let last = performance.now();
+  let shown = { h: NaN, target: NaN };
+  renderer.setAnimationLoop((now) => {
+    const dt = Math.min(0.1, (now - last) / 1000);
+    last = now;
+    update(dt);
     post.pipeline.render();
     if (checking) state.frames += 1;
   });

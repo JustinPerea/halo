@@ -16,6 +16,8 @@ FIELD_KEYS = {"field.f32", "field_weight.f32", "field.json"}
 MIN_DELTA_E = 12.0
 MIN_CONTRAST = 3.0
 RENDERER_WORDS = re.compile(r"webgpu|webgl|three", re.I)
+FORBIDDEN_NAMES = os.path.expanduser("~/.cache/halo-vis/forbidden-names.txt")
+DECORATION_KEYS = {"trail", "glow", "wave", "bloom", "opening"}
 
 # Machado, Oliveira and Fernandes 2009, "A Physiologically-based Model for Simulation of Color Vision Deficiency",
 # IEEE TVCG 15(6), severity 1.0. Applied to linear sRGB.
@@ -166,6 +168,52 @@ class EncodingTests(unittest.TestCase):
     def test_visible_copy_names_no_renderer_or_library(self):
         for key, text in self.enc["legend"].items():
             self.assertIsNone(RENDERER_WORDS.search(text), key)
+
+    def test_decoration_is_named_with_what_it_shows_and_where_it_comes_from(self):
+        by = {d["key"]: d for d in self.enc["decoration"]}
+        self.assertEqual(set(by), DECORATION_KEYS)
+        self.assertEqual(len(by), len(self.enc["decoration"]))
+        for key, entry in by.items():
+            for field in ("label", "shows", "from"):
+                self.assertTrue(entry.get(field), (key, field))
+            if key == "opening":
+                self.assertTrue(entry.get("ends_on"))
+                self.assertNotIn("reading_level", entry)
+            else:
+                self.assertGreaterEqual(entry["reading_level"], 0)
+                self.assertLess(entry["reading_level"], 1)
+
+    def test_decoration_text_has_no_digit_renderer_word_or_stack_term(self):
+        texts = [self.enc["legend"]["decoration"]] + [d["shows"] + " " + d["label"] for d in self.enc["decoration"]]
+        for text in texts:
+            self.assertIsNone(re.search(r"[0-9]", text), text)
+            self.assertIsNone(RENDERER_WORDS.search(text), text)
+        self.assertIsInstance(self.enc["legend"]["decoration"], str)
+
+    def test_reading_intent_names_its_two_values(self):
+        intent = self.enc["reading_intent"]
+        self.assertEqual(set(intent), {"dwell_ms", "release_reach"})
+        self.assertGreater(intent["dwell_ms"], 0)
+        self.assertGreater(intent["release_reach"], 1, "release reach must exceed pick reach, or the dim would pulse")
+
+    def test_decoration_channels_name_their_rules_and_tunable_constants(self):
+        by = {c["attribute"]: c for c in self.enc["channels"]}
+        self.assertEqual(by["trailVertex"]["rule"]["kind"], "streamline")
+        self.assertGreater(by["trailVertex"]["rule"]["trail_seconds"], 0)
+        self.assertGreater(by["glowPosition"]["rule"]["glow_radius_fraction"], 0)
+        self.assertGreater(by["waveLightPosition"]["rule"]["wave_gain"], 0)
+        self.assertEqual(by["glowPosition"]["field"], "positions.f32")
+        self.assertEqual(by["glowColour"]["field"], "attr_feeling.u8")
+        for name in ("trailVertex", "glowPosition", "glowColour", "waveLightPosition", "waveLightColour"):
+            self.assertEqual(by[name]["legend_key"], "decoration")
+
+    @unittest.skipUnless(os.path.exists(FORBIDDEN_NAMES), "no forbidden-names file on this machine")
+    def test_the_encoding_holds_no_forbidden_name(self):
+        with open(FORBIDDEN_NAMES, encoding="utf-8") as f:
+            names = [line.strip().lower() for line in f if line.strip()]
+        with open(os.path.join(SPACE, "encoding.json"), encoding="utf-8") as f:
+            text = f.read().lower()
+        self.assertEqual([n for n in names if n in text], [])
 
 
 if __name__ == "__main__":

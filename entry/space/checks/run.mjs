@@ -2,7 +2,7 @@
 //   node run.mjs --builds default,notrain --engines all[,chromium-default] --modes auto,webgl \
 //     --stage-root DIR --export-root DIR --out FILE --shots DIR [--inline-engines chrome,firefox]
 // Per cell: ready, backend, motion, pause, channels, copy, keys, hover (filtered), tap, pickNearest (unfiltered),
-// frame rate, reduced motion, ring on every set (decoration off and on), drawnAtPick, bloom, advectExact, drawnExact, dataColour (off and on), and for inline cells no request outside the page.
+// frame rate, reduced motion, ring on every set (decoration off and on), drawnAtPick, bloom, advectExact, drawnExact, dataColour (off, on and dim), trailExact, opening, dim, and for inline cells no request outside the page.
 // Prints CHECKS_OK <cells> only if every judged cell passes with at least 30 frames per second.
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
@@ -10,8 +10,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
-  allowedPath, checkAdvectExact, checkBloom, checkChannels, checkCopy, checkDataColour, checkDrawnAtPick, checkDrawnExact, checkHover, checkKeys, checkMotion, checkPause, checkPickNearest,
-  checkReduced, checkRing, checkTap, expectedTextReader, freePort, launchOptions, measureFrames, readBackend, setShotDir,
+  allowedPath, checkAdvectExact, checkBloom, checkChannels, checkCopy, checkDataColour, checkDim, checkDrawnAtPick, checkDrawnExact, checkHover, checkKeys, checkMotion, checkOpening, checkPause, checkPickNearest,
+  checkReduced, checkRing, checkTap, checkTrailExact, expectedTextReader, freePort, launchOptions, measureFrames, readBackend, setShotDir,
   waitForServer, waitReady,
 } from './probe.mjs';
 
@@ -97,6 +97,8 @@ async function runCell({ pw, engineName, spec, mode, build, base, args, schema, 
     record(cell, 'fps', cell.fps >= MIN_FPS, { fps: cell.fps, load: cell.load });
     await page.screenshot({ path: path.join(args.shots, `${tag}.png`) });
     record(cell, 'reduced', await checkReduced(browser, base, query, engineName, mode));
+    const openingResult = await checkOpening(browser, base, query, engineName, mode);
+    record(cell, 'opening', openingResult.pass, openingResult);
     record(cell, 'nofetch', stray.length === 0, { stray });
     if (stray.length) console.log(`STRAY_REQUESTS ${tag} ${stray.join(' ')}`);
     await context.close();
@@ -123,9 +125,14 @@ async function runCell({ pw, engineName, spec, mode, build, base, args, schema, 
       ringDiffs.on = drawnStats.ring;
       record(cell, 'ring', ringOff && ringOn, { runs: ['off', 'on'], diffs: ringDiffs });
       const colourOn = await checkDataColour(still, checkArgs, schema, channels, palette, engineName, mode, 'on', colourStats);
-      record(cell, 'dataColour', colourOff && colourOn, { runs: ['off', 'on'], samples: colourStats.colour });
       const exactResult = await checkDrawnExact(still, checkArgs, schema, engineName, mode);
       record(cell, 'drawnExact', exactResult.pass, exactResult);
+      const trailResult = await checkTrailExact(still, engineName, mode);
+      record(cell, 'trailExact', trailResult.pass, trailResult);
+      const dimResult = await checkDim(still, checkArgs, schema, channels, engineName, mode);
+      record(cell, 'dim', dimResult.pass, dimResult);
+      const colourDim = await checkDataColour(still, checkArgs, schema, channels, palette, engineName, mode, 'dim', colourStats);
+      record(cell, 'dataColour', colourOff && colourOn && colourDim, { runs: ['off', 'on', 'dim'], samples: colourStats.colour });
     } finally {
       await second.close();
     }

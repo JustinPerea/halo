@@ -23,14 +23,41 @@
     {"attribute": "tracerSpawn", "channel": "tracer spawn point", "field": "positions.f32", "legend_key": "drift",
      "rule": {"kind": "copy", "applies_to": ["base"], "note": "a tracer that ages out, or leaves the measured field, restarts at one base model line, chosen by a seeded hash"}},
     {"attribute": "tracerAlpha", "channel": "tracer opacity", "field": "field.f32", "legend_key": "drift",
-     "rule": {"kind": "field_magnitude", "max_alpha": 0.3, "note": "the local field size over the mean displacement in field.json, at most 1, times max_alpha"}}
+     "rule": {"kind": "field_magnitude", "max_alpha": 0.14, "note": "the local field size over the mean displacement in field.json, at most 1, times max_alpha"}},
+    {"attribute": "trailVertex", "channel": "trail vertex", "field": "field.f32", "legend_key": "decoration",
+     "rule": {"kind": "streamline", "trail_seconds": 1.6, "vertices": 9, "max_alpha": 0.05,
+              "note": "the field's own streamline behind each tracer, traced backward from its position over its age, never longer than trail_seconds; no other term"}},
+    {"attribute": "glowPosition", "channel": "glow position", "field": "positions.f32", "legend_key": "decoration",
+     "rule": {"kind": "copy", "applies_to": ["train", "base", "tuned"], "glow_radius_fraction": 0.16, "glow_gain": 0.02,
+              "note": "one soft glow at each training, base or tuned line's exact position; its radius is glow_radius_fraction of the points' RMS distance from their centre"}},
+    {"attribute": "glowColour", "channel": "glow hue", "field": "attr_feeling.u8", "legend_key": "decoration",
+     "rule": {"kind": "palette_index", "palette": "palette.json feelings, in order", "note": "the feeling's hue; a line with no feeling carries no glow"}},
+    {"attribute": "waveLightPosition", "channel": "wave light position", "field": "positions.f32", "legend_key": "decoration",
+     "rule": {"kind": "step_movement", "wave_gain": 0.9, "size_px": 16,
+              "note": "the moving lines' own positions; while the playhead moves from one step to the next their light lifts by that step's mean movement over the largest one, times wave_gain"}},
+    {"attribute": "waveLightColour", "channel": "wave light hue", "field": "attr_feeling.u8", "legend_key": "decoration",
+     "rule": {"kind": "palette_index", "palette": "palette.json feelings, in order", "note": "the feeling's hue"}}
   ],
+  "decoration": [
+    {"key": "trail", "label": "Trails", "reading_level": 0.25, "from": "field.f32 and field.json",
+     "shows": "Where the measured field carries the tracers. Each trail is the field's own path behind a tracer, never longer than the tracer's age."},
+    {"key": "glow", "label": "Glows", "reading_level": 0.3, "from": "positions.f32 and attr_feeling.u8",
+     "shows": "Where each feeling's lines sit: a soft cloud of that feeling's colour around its training, base and tuned lines. Lines with no feeling carry none."},
+    {"key": "wave", "label": "Step wave", "reading_level": 0.2, "from": "positions.f32, step means",
+     "shows": "How far the checkpoint lines moved between two training steps. The moving lines glow brighter where the move was larger."},
+    {"key": "bloom", "label": "Light halo", "reading_level": 0.35, "from": "the light of the tracers, trails, glows and points",
+     "shows": "A soft halo around bright light, so where light gathers reads as brighter."},
+    {"key": "opening", "label": "Opening camera", "ends_on": "the reading view", "from": "the framed view and where the checkpoint lines moved most",
+     "shows": "A short camera move that ends on the reading view. Any key, press, scroll or touch skips it."}
+  ],
+  "reading_intent": {"dwell_ms": 250, "release_reach": 1.5},
   "legend": {
     "position": "Each point sits where its line falls by what it says; points close together say similar things.",
     "hue": "Hue is the feeling the line was written for. The grey is a line with no feeling.",
     "size": "Size is the judge's expected strength of that feeling in a model line, from 0 to 4. Training rows have no judge value and share one small size.",
     "shape": "Shape and brightness show the set: a small dim disc is a training row, a ring is a base model line, a bright disc is a tuned model line, a diamond is a checkpoint line.",
     "step": "The step control shows one training checkpoint at a time. The steps either side stay faint and cannot be picked.",
-    "drift": "The drift follows where the tuned model's lines moved, on average, from the base model's lines for the same items; speed is the size of that move. A base line and its tuned line are different texts, so this is an average over a region, not a path any one line took."
+    "drift": "The drift follows where the tuned model's lines moved, on average, from the base model's lines for the same items; speed is the size of that move. A base line and its tuned line are different texts, so this is an average over a region, not a path any one line took.",
+    "decoration": "Light, trails and colour clouds are decoration: they show where the field flows and where each feeling's lines sit. They dim while you read a line, and the points themselves never change."
   }
 }

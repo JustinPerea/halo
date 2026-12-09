@@ -138,6 +138,30 @@ export function advect(tracers, field, basePoints, dt, seed) {
   }
 }
 
+/*
+ * The field's streamline behind (x, y, z): `steps` backward steps of -field x speed x (seconds / steps), as a flat
+ * polyline of steps + 1 points, the start first. The trail kernel in tracers.js mirrors this step for step.
+ */
+export function traceBack(field, x, y, z, seconds, steps, out = new Array(3 * (steps + 1))) {
+  const h = field.meta.speed * (seconds / steps);
+  let px = x;
+  let py = y;
+  let pz = z;
+  out[0] = px;
+  out[1] = py;
+  out[2] = pz;
+  for (let k = 1; k <= steps; k += 1) {
+    sampleField(field, px, py, pz, v);
+    px -= v[0] * h;
+    py -= v[1] * h;
+    pz -= v[2] * h;
+    out[3 * k] = px;
+    out[3 * k + 1] = py;
+    out[3 * k + 2] = pz;
+  }
+  return out;
+}
+
 /* A small seeded generator for checks and the page's start state; the page may pass Math.random instead. */
 export function seededRandom(seed) {
   let a = seed >>> 0;

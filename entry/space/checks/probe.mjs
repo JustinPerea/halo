@@ -554,6 +554,18 @@ async function frames(page, count) {
   await page.waitForFunction((n) => window.__space.frames >= n, start + count, { timeout: 10000 });
 }
 
+/* Wait until the decoration levels have stopped moving: five readings 100 ms apart, equal. */
+export async function settleDim(page, timeout = 8000) {
+  await page.evaluate(() => { window.__dimRead = { last: null, stable: 0 }; });
+  await page.waitForFunction(() => {
+    const read = window.__dimRead;
+    const now = JSON.stringify(window.__space.decorationLevel());
+    read.stable = now === read.last ? read.stable + 1 : 0;
+    read.last = now;
+    return read.stable >= 5;
+  }, null, { timeout, polling: 100 });
+}
+
 function poolOf(schema, setOf, stepOf, set, step) {
   const pool = [];
   for (let i = 0; i < schema.N; i += 1) if (setOf[i] === set && (set !== 3 || stepOf[i] === step)) pool.push(i);
@@ -598,7 +610,8 @@ export async function checkPickNearest(page, args, schema, expectedText, name, m
   return ok;
 }
 
-/* On a kept selection of each set the ring draws: the clip around the point differs with and without the selection. */
+/* On a kept selection of each set the ring draws: the clip around the point differs with the ring shown and hidden, in the same kept state
+   (keeping a point also dims the decoration, so kept against cleared would differ without any ring). */
 export async function checkRing(page, args, schema, name, mode, stats = {}) {
   const setOf = readU8(args.export, 'attr_set.u8');
   const stepOf = readU8(args.export, 'attr_step.u8');
@@ -612,18 +625,22 @@ export async function checkRing(page, args, schema, name, mode, stats = {}) {
     await page.mouse.move(sample.at.x, sample.at.y);
     await page.mouse.click(sample.at.x, sample.at.y);
     await page.waitForTimeout(RING_FADE_MS);
+    await settleDim(page);
     const at = await page.evaluate(() => window.__space.project(window.__space.selected));
     const kept = await page.evaluate(() => window.__space.kept);
     const clip = clipAround(at, RING_CLIP);
     const withRing = await page.screenshot({ clip });
-    await page.keyboard.press('Escape');
-    await page.mouse.move(2, 2);
-    await page.waitForTimeout(RING_FADE_MS);
+    await page.evaluate(() => window.__space.setRingVisible(false));
     const without = await page.screenshot({ clip });
+    await page.evaluate(() => window.__space.setRingVisible(true));
     const diff = clipDiff(withRing, without);
     stats.ring[label] = diff;
     if (!kept || diff < RING_MIN_DIFF) ok = false;
+    await page.keyboard.press('Escape');
+    await page.mouse.move(2, 2);
+    await page.waitForTimeout(RING_FADE_MS);
   }
+  await settleDim(page);
   console.log(`${ok ? 'RING_OK' : 'RING_FAIL'} ${name} ${mode} ${JSON.stringify(stats.ring)}`);
   return ok;
 }
@@ -781,6 +798,23 @@ function pixelAt(png, x, y) {
   return [img.data[at], img.data[at + 1], img.data[at + 2]];
 }
 
+/* Keep one tuned point by a click, so the reading dim is on and stays on wherever the pointer goes. */
+async function keepPoint(page, args, schema, rand) {
+  const setOf = readU8(args.export, 'attr_set.u8');
+  const stepOf = readU8(args.export, 'attr_step.u8');
+  const [sample] = await sampleOnScreen(page, poolOf(schema, setOf, stepOf, 2, SHOWN_STEP), rand, true);
+  await page.mouse.move(sample.at.x, sample.at.y);
+  await page.mouse.click(sample.at.x, sample.at.y);
+  await page.mouse.move(2, 2);
+  await settleDim(page);
+}
+
+async function releasePoint(page) {
+  await page.keyboard.press('Escape');
+  await page.mouse.move(2, 2);
+  await settleDim(page);
+}
+
 /* A lone point drawn against the data-hidden frame: centred within 0.5 px of its projected position, and the pixel at its centre (for a ring, on
    its stroke) equal within 3 per channel to its palette colour blended at its set's opacity over the pixel the hidden frame holds there. */
 export async function checkDataColour(page, args, schema, encoding, palette, name, mode, label, stats = {}) {
@@ -790,6 +824,8 @@ export async function checkDataColour(page, args, schema, encoding, palette, nam
   const expect = expectedValues(args.export, schema, encoding, SHOWN_STEP);
   const rand = seededRandom(61);
   await resetStep(page);
+  if (label === 'dim') await keepPoint(page, args, schema, seededRandom(62));
+  await settleDim(page);
   await page.evaluate(() => window.__space.setRingVisible(false));
   stats.colour = stats.colour || {};
   const failed = [];
@@ -842,6 +878,7 @@ export async function checkDataColour(page, args, schema, encoding, palette, nam
     if (!done) failed.push(`${setName}: no usable point`);
   }
   await page.evaluate(() => window.__space.setRingVisible(true));
+  if (label === 'dim') await releasePoint(page);
   const ok = failed.length === 0;
   console.log(`${ok ? 'COLOUR_OK' : 'COLOUR_FAIL'} ${name} ${mode} ${label} ${ok ? '' : failed.join(',')} ${JSON.stringify(stats.colour)}`);
   return ok;
@@ -971,3 +1008,189 @@ async function main() {
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) main().catch((e) => { console.log(`PROBE_FATAL ${e.message}`); process.exit(2); });
+
+const TRAIL_MAX_DELTA = 1e-4; // of the field's largest extent
+const TRAIL_MIN_TRACERS = 32;
+
+/* Trail vertices read back from the GPU against field.js traceBack from the same read-back tracer state, tracers held still. */
+export async function checkTrailExact(page, name, mode) {
+  await page.click('#pause');
+  await frames(page, 3);
+  const r = await page.evaluate(() => window.__space.trailCheck());
+  await page.click('#pause');
+  const limit = TRAIL_MAX_DELTA * r.extent;
+  const ok = r.tracers >= TRAIL_MIN_TRACERS && r.maxDelta <= limit;
+  console.log(`${ok ? 'TRAIL_OK' : 'TRAIL_FAIL'} ${name} ${mode} tracers=${r.tracers} maxDelta=${r.maxDelta.toExponential(2)} limit=${limit.toExponential(2)}`);
+  return { pass: ok, ...r, limit };
+}
+
+const sameBits = (a, b) => a.length === b.length && a.every((v, i) => v === b[i]);
+
+/* The opening: it runs from a different pose, ends at a key press on the reading pose bit for bit, and under reduced motion never starts. */
+export async function checkOpening(browser, base, query, name, mode) {
+  const open = async (reduced) => {
+    const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1, ...(reduced ? { reducedMotion: 'reduce' } : {}) });
+    const page = await context.newPage();
+    await page.goto(`${base}/index.html${query}&opening=1`);
+    await waitReady(page);
+    return { context, page };
+  };
+  const result = {};
+  const run = await open(false);
+  try {
+    const { page } = run;
+    const reading = (await page.evaluate(() => window.__space.readingPose())).view;
+    await page.waitForTimeout(1000);
+    result.activeAt1s = await page.evaluate(() => window.__space.openingActive());
+    const view1 = (await page.evaluate(() => window.__space.cameraMatrices())).view;
+    result.differsAt1s = !sameBits(view1, reading);
+    await page.waitForTimeout(1000);
+    await page.keyboard.press('a');
+    const pressed = Date.now();
+    await page.waitForFunction(() => !window.__space.openingActive(), null, { timeout: 2000 });
+    result.endedWithin = (Date.now() - pressed) / 1000;
+    const end = (await page.evaluate(() => window.__space.cameraMatrices())).view;
+    result.landsOnReadingPose = sameBits(end, reading);
+  } catch (e) {
+    result.error = String(e.message).split('\n')[0];
+  } finally {
+    await run.context.close();
+  }
+  const still = await open(true);
+  try {
+    const { page } = still;
+    result.reducedActive = await page.evaluate(() => window.__space.openingActive());
+    const reading = (await page.evaluate(() => window.__space.readingPose())).view;
+    result.reducedAtReadingPose = sameBits((await page.evaluate(() => window.__space.cameraMatrices())).view, reading);
+  } finally {
+    await still.context.close();
+  }
+  const ok = result.activeAt1s === true && result.differsAt1s === true && result.landsOnReadingPose === true && result.reducedActive === false && result.reducedAtReadingPose === true && !result.error;
+  console.log(`${ok ? 'OPENING_OK' : 'OPENING_FAIL'} ${name} ${mode} ${JSON.stringify(result)}`);
+  return { pass: ok, ...result };
+}
+
+const LEVEL_TOLERANCE = 1e-3;
+const DIM_SECONDS = 1.5;
+const DIM_SUM_SLACK = 0.1;
+const SWEEP_POINTS = 12;
+const SWEEP_MS = 90;
+const FAR_PX = 30;
+const PICK_REACH_MIN = 8;
+const RELEASE_REACH = 1.5;
+
+const levelsAt = (page) => page.evaluate(() => window.__space.decorationLevel());
+const levelsNear = (levels, want) => Object.entries(want).every(([key, value]) => Math.abs(levels[key] - value) <= LEVEL_TOLERANCE);
+
+async function summedLight(page) {
+  await page.evaluate(() => { window.__space.setRingVisible(false); window.__space.setDataVisible(false); });
+  await frames(page, 4);
+  const sum = linearSum(await page.locator('#field').screenshot());
+  await page.evaluate(() => { window.__space.setDataVisible(true); window.__space.setRingVisible(true); });
+  return sum;
+}
+
+/* A canvas spot with no pickable point within FAR_PX, so a pointer there reads nothing. */
+async function emptySpot(page) {
+  for (const [x, y] of [[3, 3], [3, 440], [700, 3], [700, 440], [350, 3], [350, 440]]) {
+    const { nearest } = await page.evaluate(([px, py]) => window.__space.nearestTo(px, py), [x, y]);
+    if (nearest > FAR_PX) return { x, y };
+  }
+  return null;
+}
+
+/* A spot just beyond one point's pick reach and inside its release reach, with no other point within reach of it. */
+async function betweenReaches(page, at, size) {
+  const reach = Math.max(PICK_REACH_MIN, size / 2 + 4);
+  for (const factor of [1.25, 1.15, 1.35]) {
+    for (let k = 0; k < 16; k += 1) {
+      const x = at.x + factor * reach * Math.cos((k * Math.PI) / 8);
+      const y = at.y + factor * reach * Math.sin((k * Math.PI) / 8);
+      const { nearest } = await page.evaluate(([px, py]) => window.__space.nearestTo(px, py), [x, y]);
+      if (nearest > reach + 0.5) return { x, y };
+    }
+  }
+  return null;
+}
+
+/* The reading dim, tracers held still. A sweep across points never moves the levels; a rest or a kept point takes every level to its reading level and
+   back after the point is let go, without the reading text changing; the light left in the kept dim is at most the largest reading level plus 0.1 of the light at rest. */
+export async function checkDim(page, args, schema, encoding, name, mode) {
+  const setOf = readU8(args.export, 'attr_set.u8');
+  const stepOf = readU8(args.export, 'attr_step.u8');
+  const want = Object.fromEntries(encoding.decoration.filter((d) => d.reading_level !== undefined).map((d) => [d.key, d.reading_level]));
+  const rand = seededRandom(81);
+  const r = { failed: [] };
+  await resetStep(page);
+  await page.mouse.move(2, 2);
+  await settleDim(page);
+  const restSum = await summedLight(page);
+  const far = await emptySpot(page);
+  const row = (await sampleOnScreen(page, poolOf(schema, setOf, stepOf, 1, SHOWN_STEP).concat(poolOf(schema, setOf, stepOf, 2, SHOWN_STEP)), rand, true)).slice(0, SWEEP_POINTS).sort((a, b) => a.at.x - b.at.x);
+  if (!far || row.length < SWEEP_POINTS) return { pass: false, error: 'no sweep row or empty spot on screen' };
+
+  r.sweepWorst = 0;
+  for (const { at } of row) {
+    await page.mouse.move(at.x, at.y);
+    await page.waitForTimeout(SWEEP_MS / 2);
+    const mid = await levelsAt(page);
+    await page.waitForTimeout(SWEEP_MS / 2);
+    const end = await levelsAt(page);
+    for (const level of [mid, end]) for (const k of Object.keys(want)) r.sweepWorst = Math.max(r.sweepWorst, Math.abs(level[k] - 1));
+  }
+  if (r.sweepWorst > LEVEL_TOLERANCE) r.failed.push('sweep moved the levels');
+  await page.mouse.move(far.x, far.y);
+  await settleDim(page);
+
+  let tuned = null;
+  let between = null;
+  for (const sample of await sampleOnScreen(page, poolOf(schema, setOf, stepOf, 2, SHOWN_STEP), rand, true)) {
+    const size = (await page.evaluate((i) => window.__space.instanceValues(i), sample.index)).size;
+    between = await betweenReaches(page, sample.at, size);
+    if (between) { tuned = sample; break; }
+  }
+  if (!tuned) return { pass: false, error: 'no tuned point with a clear ring of space around it' };
+  await page.mouse.move(tuned.at.x - 3, tuned.at.y - 3);
+  await page.mouse.move(tuned.at.x, tuned.at.y, { steps: 3 });
+  try {
+    await page.waitForFunction((w) => Object.entries(w).every(([k, v]) => Math.abs(window.__space.decorationLevel()[k] - v) <= 1e-3), want, { timeout: DIM_SECONDS * 1000 });
+    r.heldAtReadingLevel = true;
+  } catch { r.heldAtReadingLevel = false; r.failed.push('a rest did not dim within 1.5 s'); }
+  await page.mouse.move(between.x, between.y);
+  await page.waitForTimeout(600);
+  r.stayedInside = levelsNear(await levelsAt(page), want);
+  if (!r.stayedInside) r.failed.push('the dim let go inside release reach');
+  const text = await page.evaluate(() => window.__space.readingText());
+  await page.mouse.move(far.x, far.y);
+  try {
+    await page.waitForFunction(() => Object.values(window.__space.decorationLevel()).every((v) => Math.abs(v - 1) <= 1e-3), null, { timeout: DIM_SECONDS * 1000 });
+    r.releasedBeyond = true;
+  } catch { r.releasedBeyond = false; r.failed.push('the dim did not release beyond release reach within 1.5 s'); }
+  r.textUnchanged = (await page.evaluate(() => window.__space.readingText())) === text;
+  if (!r.textUnchanged) r.failed.push('the reading text changed on release');
+
+  await page.mouse.move(tuned.at.x, tuned.at.y);
+  await page.mouse.click(tuned.at.x, tuned.at.y);
+  await page.mouse.move(far.x, far.y);
+  try {
+    await page.waitForFunction((w) => Object.entries(w).every(([k, v]) => Math.abs(window.__space.decorationLevel()[k] - v) <= 1e-3), want, { timeout: DIM_SECONDS * 1000 });
+    await page.waitForTimeout(1000);
+    r.keptDimmed = levelsNear(await levelsAt(page), want);
+  } catch { r.keptDimmed = false; }
+  if (!r.keptDimmed) r.failed.push('a kept point did not hold the dim with the pointer away');
+  r.restSum = restSum;
+  r.dimSum = await summedLight(page);
+  r.ratio = r.dimSum / restSum;
+  r.limit = Math.max(...Object.values(want)) + DIM_SUM_SLACK;
+  if (r.ratio > r.limit) r.failed.push('the light in the reading dim is above the stated level');
+  await page.keyboard.press('Escape');
+  try {
+    await page.waitForFunction(() => Object.values(window.__space.decorationLevel()).every((v) => Math.abs(v - 1) <= 1e-3), null, { timeout: DIM_SECONDS * 1000 });
+    r.escapeReleased = true;
+  } catch { r.escapeReleased = false; r.failed.push('Escape did not release the dim within 1.5 s'); }
+  await page.mouse.move(2, 2);
+  await settleDim(page);
+  const ok = r.failed.length === 0;
+  console.log(`${ok ? 'DIM_OK' : 'DIM_FAIL'} ${name} ${mode} ${JSON.stringify(r)}`);
+  return { pass: ok, ...r };
+}
