@@ -1,0 +1,126 @@
+{
+ "phases": [
+  {
+   "head": "7b5b7a835f2d5f6b9a9808c3084dc7bd4243bd17",
+   "steps": [
+    {
+     "step": "run_command",
+     "command": "python entry/train/with_dataset.py entry/train/sft_feeling_lines_lora_ministral3.yaml JustinGoodMachines/feeling-lines-sft::halo_train.jsonl /tmp/sft_feeling_lines.yaml && PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True python scripts/training/sft.py /tmp/sft_feeling_lines.yaml --output_dir=/tmp/feeling-lines-lora",
+     "run_command": "python entry/train/with_dataset.py entry/train/sft_feeling_lines_lora_ministral3.yaml /rehearsal/inputs/halo_train.jsonl /tmp/sft_feeling_lines.yaml && PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True python scripts/training/sft.py /tmp/sft_feeling_lines.yaml --output_dir=/tmp/feeling-lines-lora",
+     "substitutions": [
+      {
+       "literal": "JustinGoodMachines/feeling-lines-sft::halo_train.jsonl",
+       "replacement": "/rehearsal/inputs/halo_train.jsonl",
+       "why": "private dataset repository replaced by the shipped training file",
+       "sha256": "11416d4e6756e932d9f8aacea62a124ae4b284abd620fc66ec036340d177f960",
+       "compared": "sha256 equals the pin in PIN.json (dataset revision cff07ef2)"
+      }
+     ],
+     "seconds": 321,
+     "exit": 0,
+     "git_status": ""
+    }
+   ]
+  },
+  {
+   "head": "7b5b7a835f2d5f6b9a9808c3084dc7bd4243bd17",
+   "steps": [
+    {
+     "step": "downloads",
+     "command": "python -m pip install -r entry/eval/requirements.txt && python entry/eval/run_eval.py --prefetch --model mistralai/Ministral-3-8B-Instruct-2512-BF16 --revision fb3313d27dd71163eb24636a1845883489b542f2 --lora JustinGoodMachines/ministral-3-8b-feeling-lines-lora",
+     "run_command": "python -m pip install -r entry/eval/requirements.txt && python entry/eval/run_eval.py --prefetch --model mistralai/Ministral-3-8B-Instruct-2512-BF16 --revision fb3313d27dd71163eb24636a1845883489b542f2 --lora /rehearsal/inputs/adapter-116",
+     "substitutions": [
+      {
+       "literal": "JustinGoodMachines/ministral-3-8b-feeling-lines-lora",
+       "replacement": "/rehearsal/inputs/adapter-116",
+       "why": "private adapter repository replaced by the shipped checkpoint-116 adapter files",
+       "sha256": "77ca909366d38d3e54f03fb4245f7b5a12a529bf5849d00baab1fab9d63e7b1c",
+       "compared": "at Hub commit 29b7876e: adapter_model.safetensors sha256 equals the Hub's LFS sha256; adapter_config.json git blob id equals the Hub's blob id (afdd32bc948fd1c6c35d9e33f054b136ce9d4f23)"
+      }
+     ],
+     "seconds": 187,
+     "exit": 0,
+     "git_status": ""
+    },
+    {
+     "step": "eval_command",
+     "command": "python -m pip install -r entry/eval/requirements.txt && python entry/eval/run_eval.py --bank entry/eval/heldout_bank.json --role tuned --model mistralai/Ministral-3-8B-Instruct-2512-BF16 --revision fb3313d27dd71163eb24636a1845883489b542f2 --route hf --lora JustinGoodMachines/ministral-3-8b-feeling-lines-lora --seed 0 --out /tmp/feeling-eval/tuned-s0",
+     "run_command": "python -m pip install -r entry/eval/requirements.txt && python entry/eval/run_eval.py --bank entry/eval/heldout_bank.json --role tuned --model mistralai/Ministral-3-8B-Instruct-2512-BF16 --revision fb3313d27dd71163eb24636a1845883489b542f2 --route hf --lora /rehearsal/inputs/adapter-116 --seed 0 --out /tmp/feeling-eval/tuned-s0",
+     "substitutions": [
+      {
+       "literal": "JustinGoodMachines/ministral-3-8b-feeling-lines-lora",
+       "replacement": "/rehearsal/inputs/adapter-116",
+       "why": "private adapter repository replaced by the shipped checkpoint-116 adapter files",
+       "sha256": "77ca909366d38d3e54f03fb4245f7b5a12a529bf5849d00baab1fab9d63e7b1c",
+       "compared": "at Hub commit 29b7876e: adapter_model.safetensors sha256 equals the Hub's LFS sha256; adapter_config.json git blob id equals the Hub's blob id (afdd32bc948fd1c6c35d9e33f054b136ce9d4f23)"
+      }
+     ],
+     "seconds": 564,
+     "exit": 0,
+     "git_status": ""
+    }
+   ]
+  },
+  {
+   "head": "7b5b7a835f2d5f6b9a9808c3084dc7bd4243bd17",
+   "steps": [
+    {
+     "step": "downloads",
+     "command": "python -m pip install -r entry/eval/requirements.txt && python entry/eval/run_eval.py --prefetch --model mistralai/Ministral-3-8B-Instruct-2512-BF16 --revision fb3313d27dd71163eb24636a1845883489b542f2 --lora JustinGoodMachines/ministral-3-8b-feeling-lines-lora",
+     "run_command": "python -m pip install -r entry/eval/requirements.txt && python entry/eval/run_eval.py --prefetch --model mistralai/Ministral-3-8B-Instruct-2512-BF16 --revision fb3313d27dd71163eb24636a1845883489b542f2",
+     "substitutions": [
+      {
+       "literal": "--role tuned",
+       "replacement": "--role base",
+       "why": "base role, as the judges run the command on the base model",
+       "sha256": null
+      },
+      {
+       "literal": " --lora JustinGoodMachines/ministral-3-8b-feeling-lines-lora",
+       "replacement": "",
+       "why": "base role, as the judges run the command on the base model",
+       "sha256": null
+      },
+      {
+       "literal": "--out /tmp/feeling-eval/tuned-s0",
+       "replacement": "--out /tmp/feeling-eval/base-s0",
+       "why": "base role, as the judges run the command on the base model",
+       "sha256": null
+      }
+     ],
+     "seconds": 198,
+     "exit": 0,
+     "git_status": ""
+    },
+    {
+     "step": "eval_command",
+     "command": "python -m pip install -r entry/eval/requirements.txt && python entry/eval/run_eval.py --bank entry/eval/heldout_bank.json --role tuned --model mistralai/Ministral-3-8B-Instruct-2512-BF16 --revision fb3313d27dd71163eb24636a1845883489b542f2 --route hf --lora JustinGoodMachines/ministral-3-8b-feeling-lines-lora --seed 0 --out /tmp/feeling-eval/tuned-s0",
+     "run_command": "python -m pip install -r entry/eval/requirements.txt && python entry/eval/run_eval.py --bank entry/eval/heldout_bank.json --role base --model mistralai/Ministral-3-8B-Instruct-2512-BF16 --revision fb3313d27dd71163eb24636a1845883489b542f2 --route hf --seed 0 --out /tmp/feeling-eval/base-s0",
+     "substitutions": [
+      {
+       "literal": "--role tuned",
+       "replacement": "--role base",
+       "why": "base role, as the judges run the command on the base model",
+       "sha256": null
+      },
+      {
+       "literal": " --lora JustinGoodMachines/ministral-3-8b-feeling-lines-lora",
+       "replacement": "",
+       "why": "base role, as the judges run the command on the base model",
+       "sha256": null
+      },
+      {
+       "literal": "--out /tmp/feeling-eval/tuned-s0",
+       "replacement": "--out /tmp/feeling-eval/base-s0",
+       "why": "base role, as the judges run the command on the base model",
+       "sha256": null
+      }
+     ],
+     "seconds": 452,
+     "exit": 0,
+     "git_status": ""
+    }
+   ]
+  }
+ ]
+}

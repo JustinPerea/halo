@@ -1,0 +1,22 @@
+{
+ "train_rows": 3885,
+ "distinct_user_texts": 3884,
+ "eval": {
+  "items": 600,
+  "exact": 0,
+  "exact_normalised": 0,
+  "near": 0,
+  "max_jaccard": 0.4107,
+  "mean_best": 0.3034,
+  "near_threshold": 0.5
+ },
+ "fresh": {
+  "items": 600,
+  "exact": 0,
+  "exact_normalised": 0,
+  "near": 0,
+  "max_jaccard": 0.4035,
+  "mean_best": 0.2961,
+  "near_threshold": 0.5
+ }
+}

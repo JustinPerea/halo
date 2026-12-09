@@ -32,6 +32,8 @@ A LoRA adapter of Ministral-3-8B-Instruct-2512-BF16, trained with Halo's `script
 python entry/train/with_dataset.py entry/train/sft_feeling_lines_lora_ministral3.yaml JustinGoodMachines/feeling-lines-sft::halo_train.jsonl /tmp/sft_feeling_lines.yaml && PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True python scripts/training/sft.py /tmp/sft_feeling_lines.yaml --output_dir=/tmp/feeling-lines-lora
 ```
 
+about 6 minutes.
+
 The eval, `finetune.eval_command`:
 
 ```bash

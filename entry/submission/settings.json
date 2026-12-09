@@ -32,7 +32,20 @@
   "trajectories": null,
   "builds_on": "third_party",
   "writeup": null,
-  "artifacts": null,
+  "artifacts": [
+    "competition/runs/eval-1/eval-base-seed0/score.json",
+    "competition/runs/eval-1/eval-base-seed1/score.json",
+    "competition/runs/eval-1/eval-base-seed2/score.json",
+    "competition/runs/eval-1/eval-tuned-seed0/score.json",
+    "competition/runs/eval-1/eval-tuned-seed1/score.json",
+    "competition/runs/eval-1/eval-tuned-seed2/score.json",
+    "competition/runs/train-1/loss_per_step.json",
+    "competition/runs/train-1/pin-check.txt",
+    "competition/runs/train-1/hub.json",
+    "competition/runs/reports/phase-2-overlap.json",
+    "competition/runs/reports/phase-3-choice.txt",
+    "competition/runs/rehearsal-summary.json"
+  ],
   "agents": [
     {
       "name": "Claude Code",
