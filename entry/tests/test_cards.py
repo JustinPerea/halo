@@ -91,6 +91,16 @@ class CardsTest(unittest.TestCase):
         self.assertIn(sha, d)
         self.assertIn(sha, m)
 
+    def test_train_file_fills_rows_and_sha(self):
+        path = os.path.join(self.tmp.name, "halo_train_fixture.jsonl")
+        with open(path, "w") as f:
+            f.write('{"a": 1}\n{"a": 2}\n{"a": 3}\n')
+        rc, c = self.fill("--train-file", path)
+        self.assertEqual(rc, 0)
+        sha = fill_cards.sha256(path)
+        self.assertIn(f"| Training data file sha256 | `{sha}` |", c["model"])
+        self.assertIn("| Training rows | 3 |", c["model"])
+
     def test_pending_without_runs(self):
         rc, c = self.fill()
         self.assertEqual(rc, 0)

@@ -2,13 +2,15 @@
 
   python cards/fill_cards.py --out DIR [--run RUN] [--ledger LEDGER.md] [--ledger-purpose TEXT ...]
                              [--base-score SCORE.json] [--tuned-score SCORE.json] [--base-revision REV]
-                             [--train-config YAML] [--allow-mock]
+                             [--train-config YAML] [--train-file halo_train.jsonl] [--allow-mock]
 
 Writes DIR/model/README.md and DIR/dataset/README.md from model_card.md and dataset_card.md.
 
   RUN            a data run folder (datagen/run.py): banks/{train,heldout}.json for which model drafted each bank
                  section, build_report.json for keep rates, duplicates and overlap, dataset/data/train.jsonl
                  for counts and the line and filter models, dataset/halo_train.jsonl for its sha256.
+  --train-file   a halo_train.jsonl: its line count and sha256 fill the training rows and file sha256 when
+                 no RUN holds the dataset build.
   LEDGER.md      the platform ledger (providers/ledger.py); its rows give calls and tokens per model, limited to
                  rows whose purpose is one of the --ledger-purpose values when given (repeat the flag).
   SCORE.json     the eval command's score.json for the base model and for the fine-tuned one; the general check
@@ -143,8 +145,11 @@ def generator_rows(run: str, rows: list | None = None) -> list:
 
 
 def dataset_values(run: str | None, ledger: str | None, purpose, tp: dict, allow_mock: bool,
-                   since: str | None = None) -> dict:
+                   since: str | None = None, train_file: str | None = None) -> dict:
     v = {}
+    if train_file:
+        v["rows"] = len(read_jsonl(train_file))
+        v["train_file_sha256"] = f"`{sha256(train_file)}`"
     if run:
         rows = read_jsonl(os.path.join(run, "dataset", "data", "train.jsonl"))
         report = read_json(os.path.join(run, "build_report.json"))
@@ -395,6 +400,7 @@ def main(argv=None) -> int:
     ap.add_argument("--tuned-score")
     ap.add_argument("--base-revision", help="the base model revision the training run loaded (default: the config's model_revision)")
     ap.add_argument("--train-config", default=os.path.join(ENTRY, "train", "sft_feeling_lines_lora_ministral3.yaml"))
+    ap.add_argument("--train-file", help="a halo_train.jsonl: fills the training rows and file sha256 without --run")
     ap.add_argument("--allow-mock", action="store_true")
     ap.add_argument("--general", nargs="*", default=[], help="general_check/run_general.py reports, one per run")
     ap.add_argument("--dev-lines", help="eval/line_checks.py --json output for the dev lines")
@@ -405,7 +411,8 @@ def main(argv=None) -> int:
     tp = read_json(os.path.join(HERE, "third_party.json"))
     cs = read_json(os.path.join(HERE, "card_settings.json"))
     try:
-        dv = dataset_values(args.run, args.ledger, args.ledger_purpose, tp, args.allow_mock, args.ledger_since)
+        dv = dataset_values(args.run, args.ledger, args.ledger_purpose, tp, args.allow_mock, args.ledger_since,
+                         args.train_file)
         mv = model_values(args, tp, (dv.get("train_file_sha256") or "").strip("`") or None)
     except (FillError, FileNotFoundError, KeyError) as e:
         print(f"fill_cards: {e}", file=sys.stderr)
