@@ -1,5 +1,5 @@
 {
-  "about": "Every third-party model and dataset the entry uses, with the version used and its licence. Licences are the `license` field of each repository's card metadata on the Hugging Face Hub (https://huggingface.co/api/models/<id> or /api/datasets/<id>), read on the date given. For the models called through a provider, the provider serves its own copy under the listed id; the revision is the Hub repository's head on the read date, not a revision the provider states. fill_cards.py refuses a run whose generating models are not listed here.",
+  "about": "Every third-party model and dataset the entry uses, with the version used and its licence. Licences are the `license` field of each repository's card metadata on the Hugging Face Hub (https://huggingface.co/api/models/<id> or /api/datasets/<id>), read on the date given; for a repository not on the Hub, the `license` field GitHub's API gives (https://api.github.com/repos/<id>). For the models called through a provider, the provider serves its own copy under the listed id; the revision is the Hub repository's head on the read date, not a revision the provider states. fill_cards.py refuses a run whose generating models are not listed here.",
   "models": {
     "Qwen/Qwen3-4B-Instruct-2507": {
       "role": "base model",
@@ -52,6 +52,13 @@
       "licence": "mit",
       "licence_source": "https://huggingface.co/api/models/deepseek-ai/DeepSeek-V4.1-Flash-1017 (cardData.license)",
       "read": "2026-12-04"
+    },
+    "google/gemma-4-31B-it": {
+      "role": "judge candidate J1 and J3 in the judge check of 8 December (amendment 7); not chosen, J0 stayed",
+      "revision": "842da3794eaa0b77d5f08bae87a17459d91ff475",
+      "licence": "apache-2.0",
+      "licence_source": "https://huggingface.co/api/models/google/gemma-4-31B-it (cardData.license)",
+      "read": "2026-12-09"
     }
   },
   "datasets": {
@@ -82,6 +89,13 @@
       "licence": "apache-2.0",
       "licence_source": "https://huggingface.co/api/datasets/gorilla-llm/Berkeley-Function-Calling-Leaderboard (cardData.license)",
       "read": "2026-12-04"
+    },
+    "allenai/natural-instructions": {
+      "role": "human-written rows of variant V3 (10% of its training rows); V3 was not chosen, and the submitted adapter did not train on them",
+      "revision": "e0fd31052b21acea5bd95fb00253e1ee1f5d8259",
+      "licence": "apache-2.0",
+      "licence_source": "https://api.github.com/repos/allenai/natural-instructions (license.spdx_id Apache-2.0); a GitHub repository, not a Hub dataset",
+      "read": "2026-12-09"
     }
   }
 }

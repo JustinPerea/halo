@@ -163,7 +163,8 @@ class CardsTest(unittest.TestCase):
         self.assertEqual(TP["models"][judge["model"]]["revision"], judge["revision"])
         for m in list(TP["models"].values()) + list(TP["datasets"].values()):
             self.assertRegex(m["revision"], r"^[0-9a-f]{40}$")
-            self.assertTrue(m["licence_source"].startswith("https://huggingface.co/api/"))
+            # the licence is read from the source's own metadata API: the Hub, or GitHub for a repository not on it
+            self.assertTrue(m["licence_source"].startswith(("https://huggingface.co/api/", "https://api.github.com/repos/")))
 
     def test_templates_hold_facts_only(self):
         for name in ("model_card.md", "dataset_card.md"):
