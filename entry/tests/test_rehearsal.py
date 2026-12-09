@@ -87,6 +87,36 @@ class TrainPhase(unittest.TestCase):
             self.assertIn(local, r["logs"]["run_command"])
             self.assertEqual(row["outputs"], [{"path": os.path.join(f.out, "lora"), "exists": False, "size": None}])
 
+    def test_collected_files_leave_the_container_in_the_row(self):
+        with tempfile.TemporaryDirectory() as d:
+            out = os.path.join(d, "made")
+            state = {"global_step": 9, "log_history": [{"loss": i} for i in range(5)]}
+            f = Fork(d, run=f"mkdir -p {out}/checkpoint-9 && echo '{json.dumps(state)}' > {out}/checkpoint-9/"
+                            f"trainer_state.json && echo '{{\"order\": 0.7}}' > {out}/score.json && "
+                            f"echo --output_dir={out}")
+            row = f.run("train", {"collect": ["score.json", "trainer_state.json"]})["rows"][0]
+            self.assertEqual(row["collected"], {
+                os.path.join(out, "score.json"): {"order": 0.7},
+                os.path.join(out, "checkpoint-9", "trainer_state.json"): {
+                    "global_step": 9, "log_history_tail": [{"loss": 2}, {"loss": 3}, {"loss": 4}]}})
+            self.assertEqual(f.run("train")["rows"][0]["collected"], {})  # nothing asked for, nothing returned
+
+    def test_the_output_reaches_this_process_as_well_as_the_log(self):
+        with tempfile.TemporaryDirectory() as d:
+            f = Fork(d, run="echo visible-line")
+            seen = subprocess.run([sys.executable, "-c", textwrap.dedent(f"""
+                import sys; sys.path.insert(0, {ENTRY!r})
+                from rehearsal import steps
+                steps.run_phase("train", {f.bundle!r}, {f.head!r}, {os.path.join(d, "w")!r}, {f.env!r}, {{}})
+            """)], capture_output=True, text=True, check=True).stdout
+            self.assertIn("visible-line", seen)
+
+    def test_a_failed_clone_keeps_gits_complaint(self):
+        with tempfile.TemporaryDirectory() as d:
+            f = Fork(d)
+            r = steps.run_phase("train", os.path.join(d, "missing.bundle"), f.head, os.path.join(d, "w"), f.env, {})
+            self.assertTrue(r["clone"]["stderr_tail"])
+
     def test_a_different_finetune_command_runs_too(self):
         with tempfile.TemporaryDirectory() as d:
             f = Fork(d, train="echo second")

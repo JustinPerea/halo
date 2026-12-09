@@ -9,7 +9,8 @@ so it runs in any image (yaml is the image's own).
 
 A substitution replaces text of a command before it runs: {literal, replacement, why, sha256, compared}. Its
 literal must occur exactly once in the command or the phase refuses. A phase returns {"head", "clone", "rows",
-"token_seen", "machine", "gpu_memory", "eval_memory", "logs", "commands"}; rows hold one dict per step.
+"token_seen", "machine", "gpu_memory", "eval_memory", "logs", "commands"}; rows hold one dict per step
+(its outputs, and "collected": the settings' file names found under them).
 """
 from __future__ import annotations
 
@@ -20,6 +21,7 @@ import shlex
 import subprocess
 import time
 
+MAX_COLLECT = 1_000_000  # bytes of one collected file
 LOG_TAIL = 200  # lines of each step's log returned to the caller (the full log stays in the container)
 SERVER_VARS = ("VLLM_SERVER_URL", "JUDGE_SERVER_URL", "HALO_VLLM_API_KEY")
 OUTPUT_FLAGS = re.compile(r"--(?:output_dir|output-dir)[= ]\s*(\S+)|--out\s+(\S+)")
@@ -87,14 +89,38 @@ def prefetch_for(eval_command: str) -> str:
 
 
 def run_shell(command: str, cwd: str, env: dict, log_path: str) -> int:
-    """Run a command through bash, its output to log_path."""
+    """Run a command through bash, its output to log_path and to this process's own output, so the launcher's log
+    holds everything even when the run is killed."""
     with open(log_path, "wb") as log:
-        return subprocess.run(["bash", "-c", command], cwd=cwd, env=env, stdout=log,
-                              stderr=subprocess.STDOUT).returncode
+        proc = subprocess.Popen(["bash", "-c", command], cwd=cwd, env=env, stdout=subprocess.PIPE,
+                                stderr=subprocess.STDOUT)
+        for line in proc.stdout:
+            log.write(line)
+            print(line.decode("utf-8", "replace"), end="", flush=True)
+        return proc.wait()
 
 
 def git_out(fork: str, *args: str) -> str:
     return subprocess.run(["git", "-C", fork, *args], capture_output=True, text=True, check=False).stdout
+
+
+def collect(paths: list, names: list) -> dict:
+    """What a run left that its caller needs, since the container's files are gone when it returns: each file of
+    the given names found under the output paths. A trainer_state.json gives its step and the last log entries; any
+    other file is parsed as JSON (at most MAX_COLLECT bytes)."""
+    found = {}
+    for top in paths:
+        for folder, _, files in os.walk(top):
+            for name in sorted(set(files) & set(names)):
+                path = os.path.join(folder, name)
+                if os.path.getsize(path) > MAX_COLLECT:
+                    continue
+                with open(path, encoding="utf-8") as f:
+                    data = json.load(f)
+                if name == "trainer_state.json":
+                    data = {"global_step": data.get("global_step"), "log_history_tail": data.get("log_history", [])[-3:]}
+                found[path] = data
+    return found
 
 
 def size_of(path: str) -> int | None:
@@ -106,8 +132,9 @@ def size_of(path: str) -> int | None:
 
 
 class Phase:
-    def __init__(self, work: str, env: dict, fork: str = "", runner=run_shell):
+    def __init__(self, work: str, env: dict, fork: str = "", runner=run_shell, collect_names=()):
         self.work, self.env, self.fork, self.runner = work, env, fork, runner
+        self.collect_names = list(collect_names)
         self.rows, self.logs, self.gpu_memory, self.eval_memory = [], {}, [], ""
         self.logdir = os.path.join(work, "logs")
         os.makedirs(self.logdir, exist_ok=True)
@@ -125,7 +152,8 @@ class Phase:
         outputs = [{"path": p, "exists": os.path.exists(p), "size": size_of(p)} for p in output_paths(command)]
         self.rows.append({"step": step, "seconds": secs, "exit": rc, "git_status": git_out(self.fork, "status",
                           "--porcelain").strip(), "command": literal, "run_command": command,
-                          "substitutions": substitutions, "outputs": outputs})
+                          "substitutions": substitutions, "outputs": outputs,
+                          "collected": collect([o["path"] for o in outputs if o["exists"]], self.collect_names)})
         print(f"{step}: exit {rc} after {secs} s", flush=True)
         return rc
 
@@ -153,22 +181,24 @@ def checkout(work: str, bundle: str, head: str, env: dict) -> tuple[str, dict]:
     fork = os.path.join(work, "fork")
     t0 = time.time()
     # a bundle of a remote-tracking branch has no branch a plain clone would take, so fetch every ref it holds
-    rc = subprocess.run(["bash", "-c", f"git init --quiet {shlex.quote(fork)} && git -C {shlex.quote(fork)} fetch "
+    run = subprocess.run(["bash", "-c", f"git init --quiet {shlex.quote(fork)} && git -C {shlex.quote(fork)} fetch "
                          f"--quiet {shlex.quote(bundle)} '+refs/*:refs/bundle/*' "
                          f"&& git -C {shlex.quote(fork)} checkout --quiet --detach {shlex.quote(head)}"],
-                        cwd=work, env=env, capture_output=True, check=False).returncode
-    return fork, {"seconds": int(time.time() - t0), "exit": rc}
+                        cwd=work, env=env, capture_output=True, check=False)
+    tail = run.stderr.decode("utf-8", "replace").splitlines()[-LOG_TAIL:]
+    return fork, {"seconds": int(time.time() - t0), "exit": run.returncode, "stderr_tail": "\n".join(tail)}
 
 
 def run_phase(phase: str, bundle: str, head: str, work: str, env: dict, settings: dict, runner=run_shell) -> dict:
-    """One phase in the current container. settings: {"role": "tuned"|"base", "substitutions": [...]}. env is the
+    """One phase in the current container. settings: {"role": "tuned"|"base", "substitutions": [...],
+    "collect": [file names to return from the output folders]}. env is the
     environment every command gets; token and server variables are dropped from it."""
     if phase not in ("train", "eval"):
         raise PhaseRefused(f"unknown phase {phase}")
     env = {k: v for k, v in env.items() if k not in SERVER_VARS and "TOKEN" not in k}
     os.makedirs(work, exist_ok=True)
     fork, clone = checkout(work, bundle, head, env)
-    ph = Phase(work, env, fork, runner)
+    ph = Phase(work, env, fork, runner, settings.get("collect") or ())
     if clone["exit"] != 0:
         return ph.result("", clone, {})
     actual = git_out(fork, "rev-parse", "HEAD").strip()

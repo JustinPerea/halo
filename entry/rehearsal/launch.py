@@ -23,6 +23,7 @@ from rehearsal import steps  # noqa: E402
 CACHE = os.path.join(os.path.expanduser("~"), ".cache", "halo-vis")
 REHEARSAL = os.path.join(CACHE, "rehearsal")
 PHASE_CAP_USD = 23.15  # the spend before phase 5 (8.15) plus the phase's budget (15)
+COLLECT = ["score.json", "trainer_state.json"]  # what the container returns from the outputs
 ADAPTER_FILES = ("adapter_config.json", "adapter_model.safetensors")
 REMOTE_TRAIN_FILE = "/rehearsal/inputs/halo_train.jsonl"
 REMOTE_ADAPTER = "/rehearsal/inputs/adapter-116"
@@ -124,7 +125,7 @@ def prepare(phase: str, role: str, bundle: str, worst_usd: float, spend_dir: str
     if key not in subs:
         raise Refused(f"no substitutions for phase {phase} role {role}")
     line = gate(spent_usd(spend_dir), worst_usd)
-    return {"head": head, "gate": line, "settings": {"role": role, "substitutions": subs[key]}}
+    return {"head": head, "gate": line, "settings": {"role": role, "substitutions": subs[key], "collect": COLLECT}}
 
 
 def default_paths() -> dict:

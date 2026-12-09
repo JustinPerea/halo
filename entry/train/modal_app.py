@@ -549,7 +549,7 @@ def _keep_phase(result, keep: dict | None):
         return result
     keep["result"] = result
     bad = result["clone"]["exit"] != 0 or any(r["exit"] != 0 for r in result["rows"])
-    return {"rc": 1 if bad else 0, "gpu_landed": (result["machine"].splitlines() or [""])[0] or None}
+    return {"rc": 1 if bad else 0, "gpu_landed": (result["machine"].splitlines() or [""])[0].split(",")[0].strip() or None}
 
 
 def _recorded(fn, name: str, gpu: str | None, purpose: str, *args, app_=None, code: str = "entry/train/modal_app.py",
