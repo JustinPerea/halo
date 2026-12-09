@@ -267,6 +267,23 @@ class FillTests(Case):
         out = check.check(open(self.manifest).read(), md, self.t, self.repo, TRACK, MODEL)
         self.assertEqual(out["errors"], [])
 
+    def rehearsal_file(self, seconds, exit_code=0):
+        path = os.path.join(self.repo, "rehearsal-results.json")
+        rows = [{"step": "run_command", "seconds": seconds, "exit": exit_code}, {"step": "other", "seconds": 5000}]
+        json.dump({"rows": rows}, open(path, "w"))
+        return path
+
+    def test_rehearsal_sets_run_minutes_rounded_up(self):
+        for seconds, minutes in ((301, 6), (300, 5), (1, 1)):
+            self.assertEqual(fill.main(self.fill_argv(rehearsal=self.rehearsal_file(seconds))), 0)
+            self.assertEqual(load(open(self.manifest).read())["run"]["minutes"], minutes)
+        self.assertIn("about 1 minutes", open(self.md).read())
+
+    def test_rehearsal_refuses_a_failed_or_missing_run_command_step(self):
+        before = (open(self.manifest).read(), open(self.md).read())
+        self.assertEqual(fill.main(self.fill_argv(rehearsal=self.rehearsal_file(300, exit_code=1))), 2)
+        self.assertEqual((open(self.manifest).read(), open(self.md).read()), before)
+
     def test_the_track_defaults_are_the_entrys_track(self):
         self.assertEqual(json.load(open(fill.SETTINGS_PATH))["track"], TRACK)
         self.assertEqual(json.load(open(fill.SETTINGS_PATH))["partner_tracks"], ["modal"])

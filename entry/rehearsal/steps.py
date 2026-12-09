@@ -1,15 +1,15 @@
-"""The rehearsal's steps for a target that runs each step inside Halo's image itself (Modal), not through docker.
-rehearse.sh does the same on a plain GPU machine with docker; the two read the manifest and order the steps the
-same way. Standard library only, so it runs in any image; yaml is the image's own.
+"""The rehearsal's phases, run inside one Halo image: a clone of the git bundle, then the manifest's commands as
+written, each timed, with the clone's git status and the named outputs recorded after it. Standard library only,
+so it runs in any image (yaml is the image's own).
 
-    phase "train": a fresh checkout from the git bundle; run.command (on an ft- track once, as the training run;
-                   otherwise RUN_REPEATS times on the base commit and on ours) and finetune.command when it differs.
-    phase "eval":  a fresh checkout; the downloads step (PREFETCH_COMMAND, else the eval command's install and
-                   run_eval.py --prefetch with the same model flags), then the eval command EVAL_REPEATS times, with
-                   nvidia-smi memory before and after each run and the eval's own memory and launch lines.
+    phase "train": run.command once (this is a post-training track: it is the training run); finetune.command
+                   too when it differs.
+    phase "eval":  the downloads step (the eval command's install, then run_eval.py --prefetch with its model flags),
+                   then the eval command, with nvidia-smi memory before and after.
 
-Each phase returns {"rows": [[step, seconds, exit, limit_seconds], ...], "logs": {step: tail}, "commands": {...},
-"machine": str, "gpu_memory": [...], "eval_memory": str}. summary() formats rows as rehearse.sh's summary.txt.
+A substitution replaces text of a command before it runs: {literal, replacement, why, sha256, compared}. Its
+literal must occur exactly once in the command or the phase refuses. A phase returns {"head", "clone", "rows",
+"token_seen", "machine", "gpu_memory", "eval_memory", "logs", "commands"}; rows hold one dict per step.
 """
 from __future__ import annotations
 
@@ -21,152 +21,198 @@ import subprocess
 import time
 
 LOG_TAIL = 200  # lines of each step's log returned to the caller (the full log stays in the container)
+SERVER_VARS = ("VLLM_SERVER_URL", "JUDGE_SERVER_URL", "HALO_VLLM_API_KEY")
+OUTPUT_FLAGS = re.compile(r"--(?:output_dir|output-dir)[= ]\s*(\S+)|--out\s+(\S+)")
+BASE_FROM, BASE_TO = "tuned", "base"
+
+
+class PhaseRefused(ValueError):
+    """The phase cannot run as asked (a substitution that does not apply once, a track that is not post-training)."""
 
 
 def read_manifest(fork: str) -> dict:
-    """The manifest's commands and track, read with the image's yaml (as rehearse.sh reads them)."""
+    """The manifest's commands and track, read with the image's yaml."""
     import yaml  # the image's own; not needed to import this module
     with open(os.path.join(fork, "competition", "submission.yaml"), encoding="utf-8") as f:
         m = yaml.safe_load(f)
-    ev = (m.get("finetune") or {}).get("eval_command") or ""
-    return {"base_commit": m.get("base_commit") or "", "track": str(m.get("track") or ""),
-            "run_command": (m.get("run") or {}).get("command") or "",
-            "train_command": (m.get("finetune") or {}).get("command") or "",
-            "eval_command": ev, "prefetch_command": prefetch_for(str(m.get("track") or ""), ev)}
+    ft = m.get("finetune") or {}
+    return {"track": str(m.get("track") or ""), "run_command": (m.get("run") or {}).get("command") or "",
+            "train_command": ft.get("command") or "", "eval_command": ft.get("eval_command") or ""}
 
 
-def prefetch_for(track: str, eval_command: str) -> str:
-    """On an ft- track: the eval command's install, then run_eval.py --prefetch with its --model, --revision and
-    --lora. Empty otherwise."""
-    if not track.startswith("ft-") or "run_eval.py" not in eval_command:
+def apply_substitutions(command: str, substitutions: list) -> tuple[str, list]:
+    """The command with each literal replaced; every literal must occur exactly once."""
+    for s in substitutions:
+        n = command.count(s["literal"])
+        if n != 1:
+            raise PhaseRefused(f"substitution {s['literal']!r} occurs {n} times in the command, not once")
+        command = command.replace(s["literal"], s["replacement"])
+    return command, list(substitutions)
+
+
+def output_paths(command: str) -> list:
+    """The values of the command's --output_dir and --out flags."""
+    return [a or b for a, b in OUTPUT_FLAGS.findall(command)]
+
+
+def base_role(command: str) -> tuple[str, list]:
+    """The eval command for the base model, as the judges run it: the tuned role becomes base, --lora and its value
+    go, and the output folder is named for the base run. Returns the command and the substitutions that did it."""
+    why = "base role, as the judges run the command on the base model"
+    lora = re.search(r" --lora\s+\S+", command)
+    out = next(iter(output_paths(command)), "")
+    if not lora or f"--role {BASE_FROM}" not in command or BASE_FROM not in out.rsplit("/", 1)[-1]:
+        raise PhaseRefused("the eval command has no --role tuned, --lora and a tuned output folder to derive from")
+    named = out.rsplit("/", 1)
+    renamed = "/".join(named[:-1] + [named[-1].replace(BASE_FROM, BASE_TO)])
+    subs = [{"literal": f"--role {BASE_FROM}", "replacement": f"--role {BASE_TO}", "why": why, "sha256": None},
+            {"literal": lora.group(0), "replacement": "", "why": why, "sha256": None},
+            {"literal": f"--out {out}", "replacement": f"--out {renamed}", "why": why, "sha256": None}]
+    return apply_substitutions(command, subs)[0], subs
+
+
+def prefetch_for(eval_command: str) -> str:
+    """The eval command's steps before run_eval.py (the install), then run_eval.py --prefetch with its --model,
+    --revision and --lora. Empty when the command does not call run_eval.py."""
+    if "run_eval.py" not in eval_command:
         return ""
     parts = eval_command.split("&&")
     at = next(i for i, part in enumerate(parts) if "run_eval.py" in part)
-    head, call = "&&".join(parts[:at]), parts[at]  # the steps before run_eval.py (the install), then its call
-    words = shlex.split(call)
+    head, words = "&&".join(parts[:at]).strip(), shlex.split(parts[at])
     keep = [words[0], words[1], "--prefetch"]
     for flag in ("--model", "--revision", "--lora"):
         if flag in words:
             keep += [flag, words[words.index(flag) + 1]]
-    return (head.strip() + " && " if head.strip() else "") + " ".join(shlex.quote(w) for w in keep)
+    return (head + " && " if head else "") + " ".join(shlex.quote(w) for w in keep)
+
+
+def run_shell(command: str, cwd: str, env: dict, log_path: str) -> int:
+    """Run a command through bash, its output to log_path."""
+    with open(log_path, "wb") as log:
+        return subprocess.run(["bash", "-c", command], cwd=cwd, env=env, stdout=log,
+                              stderr=subprocess.STDOUT).returncode
+
+
+def git_out(fork: str, *args: str) -> str:
+    return subprocess.run(["git", "-C", fork, *args], capture_output=True, text=True, check=False).stdout
+
+
+def size_of(path: str) -> int | None:
+    if os.path.isfile(path):
+        return os.path.getsize(path)
+    if os.path.isdir(path):
+        return sum(os.path.getsize(os.path.join(d, f)) for d, _, names in os.walk(path) for f in names)
+    return None
 
 
 class Phase:
-    def __init__(self, work: str, env: dict):
-        self.work, self.env = work, env
+    def __init__(self, work: str, env: dict, fork: str = "", runner=run_shell):
+        self.work, self.env, self.fork, self.runner = work, env, fork, runner
         self.rows, self.logs, self.gpu_memory, self.eval_memory = [], {}, [], ""
         self.logdir = os.path.join(work, "logs")
         os.makedirs(self.logdir, exist_ok=True)
 
-    def timed(self, name: str, limit: int, cmd: str, cwd: str) -> int:
-        path = os.path.join(self.logdir, name + ".log")
+    def timed(self, step: str, literal: str, command: str, substitutions: list) -> int:
+        """Run one command in the clone; record its time, exit code, git status after it and its named outputs."""
+        path = os.path.join(self.logdir, step + ".log")
         t0 = time.time()
-        with open(path, "wb") as log:
-            rc = subprocess.run(["bash", "-c", cmd], cwd=cwd, env=self.env, stdout=log, stderr=subprocess.STDOUT).returncode
+        rc = self.runner(command, self.fork, self.env, path)
         secs = int(time.time() - t0)
-        self.rows.append([name, secs, rc, limit])
+        if not os.path.exists(path):
+            open(path, "wb").close()
         with open(path, encoding="utf-8", errors="replace") as f:
-            self.logs[name] = "".join(f.readlines()[-LOG_TAIL:])
-        print(f"{name}: exit {rc} after {secs} s", flush=True)
+            self.logs[step] = "".join(f.readlines()[-LOG_TAIL:])
+        outputs = [{"path": p, "exists": os.path.exists(p), "size": size_of(p)} for p in output_paths(command)]
+        self.rows.append({"step": step, "seconds": secs, "exit": rc, "git_status": git_out(self.fork, "status",
+                          "--porcelain").strip(), "command": literal, "run_command": command,
+                          "substitutions": substitutions, "outputs": outputs})
+        print(f"{step}: exit {rc} after {secs} s", flush=True)
         return rc
 
     def memory(self, label: str) -> None:
         out = subprocess.run(["nvidia-smi", "--query-gpu=memory.used,memory.free,memory.total",
                               "--format=csv,noheader,nounits", "-i", "0"], capture_output=True, text=True,
-                             env=self.env)
+                             env=self.env, check=False)
         self.gpu_memory.append([label] + [x.strip() for x in out.stdout.strip().split(",")])
 
-    def result(self, commands: dict) -> dict:
+    def result(self, head: str, clone: dict, commands: dict) -> dict:
         machine = subprocess.run(["bash", "-c", "nvidia-smi --query-gpu=name,memory.total,driver_version "
                                   "--format=csv,noheader; nproc; df -h . | tail -n 1"],
-                                 cwd=self.work, capture_output=True, text=True, env=self.env).stdout
-        return {"rows": self.rows, "logs": self.logs, "commands": commands, "machine": machine,
-                "gpu_memory": self.gpu_memory, "eval_memory": self.eval_memory}
+                                 cwd=self.work, capture_output=True, text=True, env=self.env, check=False).stdout
+        return {"head": head, "clone": clone, "rows": self.rows, "token_seen": any("TOKEN" in k for k in self.env),
+                "machine": machine, "gpu_memory": self.gpu_memory, "eval_memory": self.eval_memory,
+                "logs": self.logs, "commands": commands}
 
 
-def checkout(ph: Phase, bundle: str, branch: str) -> str | None:
-    fork = os.path.join(ph.work, "fork")
-    if ph.timed("clone", 0, f"git clone --branch {shlex.quote(branch)} {shlex.quote(bundle)} {shlex.quote(fork)}",
-                ph.work) != 0:
-        return None
-    return fork
+def checkout(work: str, bundle: str, head: str, env: dict) -> tuple[str, dict]:
+    """Clone the bundle and check out its head; returns the clone's path and {seconds, exit}."""
+    fork = os.path.join(work, "fork")
+    t0 = time.time()
+    # a bundle of a remote-tracking branch has no branch a plain clone would take, so fetch every ref it holds
+    rc = subprocess.run(["bash", "-c", f"git init --quiet {shlex.quote(fork)} && git -C {shlex.quote(fork)} fetch "
+                         f"--quiet {shlex.quote(bundle)} '+refs/*:refs/bundle/*' "
+                         f"&& git -C {shlex.quote(fork)} checkout --quiet --detach {shlex.quote(head)}"],
+                        cwd=work, env=env, capture_output=True, check=False).returncode
+    return fork, {"seconds": int(time.time() - t0), "exit": rc}
 
 
-def run_phase(phase: str, bundle: str, branch: str, work: str, env: dict, settings: dict) -> dict:
-    """One phase in the current container. env is the environment every command gets (rehearse.sh's docker -e
-    list); VLLM_SERVER_URL and the other server variables are never in it."""
-    env = {k: v for k, v in env.items() if k not in ("VLLM_SERVER_URL", "JUDGE_SERVER_URL", "HALO_VLLM_API_KEY")}
-    ph = Phase(work, env)
-    fork = checkout(ph, bundle, branch)
-    if fork is None:
-        return ph.result({})
+def run_phase(phase: str, bundle: str, head: str, work: str, env: dict, settings: dict, runner=run_shell) -> dict:
+    """One phase in the current container. settings: {"role": "tuned"|"base", "substitutions": [...]}. env is the
+    environment every command gets; token and server variables are dropped from it."""
+    if phase not in ("train", "eval"):
+        raise PhaseRefused(f"unknown phase {phase}")
+    env = {k: v for k, v in env.items() if k not in SERVER_VARS and "TOKEN" not in k}
+    os.makedirs(work, exist_ok=True)
+    fork, clone = checkout(work, bundle, head, env)
+    ph = Phase(work, env, fork, runner)
+    if clone["exit"] != 0:
+        return ph.result("", clone, {})
+    actual = git_out(fork, "rev-parse", "HEAD").strip()
     c = read_manifest(fork)
+    if not c["track"].startswith("ft-"):
+        raise PhaseRefused(f"track {c['track']!r}: only a post-training track's commands run once, as the training run")
     if "VLLM_SERVER_URL=" in c["eval_command"]:
-        ph.rows.append(["manifest_check", 0, 1, 0])
-        ph.logs["manifest_check"] = "the manifest's eval command sets VLLM_SERVER_URL; it should leave it unset\n"
-        return ph.result(c)
+        raise PhaseRefused("the manifest's eval command sets VLLM_SERVER_URL; it should leave it unset")
+    subs = settings.get("substitutions") or []
     if phase == "train":
-        if c["track"].startswith("ft-"):
-            if settings.get("SKIP_TRAIN") != "1" and c["run_command"]:
-                ph.timed("train_command", 0, c["run_command"], fork)
-            if c["train_command"] and c["train_command"] != c["run_command"] and settings.get("SKIP_TRAIN") != "1":
-                ph.timed("finetune_command", 0, c["train_command"], fork)
-        elif c["run_command"]:
-            base = os.path.join(work, "base")
-            subprocess.run(["bash", "-c", f"git clone --quiet {shlex.quote(fork)} {shlex.quote(base)} && "
-                            f"git -C {shlex.quote(base)} checkout --quiet {shlex.quote(c['base_commit'])}"], check=False)
-            for i in range(1, int(settings.get("RUN_REPEATS", "2")) + 1):
-                ph.timed(f"run_command_base_{i}", 1800, c["run_command"], base)
-                ph.timed(f"run_command_ours_{i}", 1800, c["run_command"], fork)
-    elif phase == "eval":
-        prefetch = settings.get("PREFETCH_COMMAND") or c["prefetch_command"]
-        if prefetch:
-            ph.timed("downloads", 1800, prefetch, fork)
-        for i in range(1, int(settings.get("EVAL_REPEATS", "1")) + 1):
-            ph.memory(f"before eval_command_{i}")
-            ph.timed(f"eval_command_{i}", 7200, c["eval_command"], fork)
-            ph.memory(f"after eval_command_{i}")
-            lines = [x for x in ph.logs[f"eval_command_{i}"].splitlines()
-                     if re.search(r"starting: vllm serve|gpu memory|judge peak GPU memory|refused", x)]
-            ph.eval_memory += f"eval_command_{i}:\n" + ("\n".join(lines) or "  (no memory or launch lines in the log)") + "\n"
+        run, applied = apply_substitutions(c["run_command"], subs)
+        ph.timed("run_command", c["run_command"], run, applied)
+        if c["train_command"] and c["train_command"] != c["run_command"]:
+            train, applied = apply_substitutions(c["train_command"], subs)
+            ph.timed("finetune_command", c["train_command"], train, applied)
     else:
-        raise ValueError(f"unknown phase {phase}")
-    return ph.result(c)
+        command, derived = c["eval_command"], []
+        if settings.get("role", BASE_FROM) == BASE_TO:
+            command, derived = base_role(command)
+        command, applied = apply_substitutions(command, subs)
+        applied = derived + applied
+        prefetch = prefetch_for(command)
+        if prefetch and ph.timed("downloads", prefetch_for(c["eval_command"]), prefetch, applied) != 0:
+            return ph.result(actual, clone, c)  # the eval would only repeat the failed downloads
+        ph.memory("before eval_command")
+        ph.timed("eval_command", c["eval_command"], command, applied)
+        ph.memory("after eval_command")
+        lines = [x for x in ph.logs["eval_command"].splitlines()
+                 if re.search(r"starting: vllm serve|gpu memory|judge peak GPU memory|refused", x)]
+        ph.eval_memory = "eval_command:\n" + ("\n".join(lines) or "  (no memory or launch lines in the log)") + "\n"
+    return ph.result(actual, clone, c)
 
 
 def summary(results: list) -> str:
-    """rehearse.sh's summary.txt for the rows of every phase, then GPU memory and the eval's own lines."""
-    rows = [r for res in results for r in res["rows"]]
-    other = sum(r[1] for r in rows if r[0].startswith("run_command") or r[0] == "downloads")
-    out = [f"{'step':28s} {'seconds':>8s} {'exit':>5s} {'limit':>6s}  verdict"]
-    for name, secs, rc, limit in rows:
-        verdict = "FAILED" if rc != 0 else ("OVER LIMIT" if limit and secs > limit else "ok")
-        out.append(f"{name:28s} {secs:>8d} {rc:>5d} {limit or '-':>6}  {verdict}")
-    out.append(f"run.command and downloads: {other} s of the 1800 s that everything apart from training and eval "
-               f"has ({'ok' if other <= 1800 else 'OVER LIMIT'}), counting downloads there (the strict reading)")
+    """One line per step of every phase, then GPU memory and the eval's own lines."""
+    out = [f"{'step':20s} {'seconds':>8s} {'exit':>5s}  git status"]
+    for res in results:
+        out.append(f"{'clone':20s} {res['clone']['seconds']:>8d} {res['clone']['exit']:>5d}  head {res['head'][:12]}")
+        out += [f"{r['step']:20s} {r['seconds']:>8d} {r['exit']:>5d}  {r['git_status'] or 'clean'}" for r in res["rows"]]
     mem = [m for res in results for m in res["gpu_memory"]]
     if mem:
         out += ["", "GPU memory (MiB, nvidia-smi on GPU 0): when, used, free, total"] + ["\t".join(m) for m in mem]
-        out += ["", "From the eval's own log (the launch lines, free GiB as the judge loads, the judge's peak):"]
-        out += [res["eval_memory"].rstrip() for res in results if res["eval_memory"]]
+        out += ["", "From the eval's own log:"] + [res["eval_memory"].rstrip() for res in results if res["eval_memory"]]
     return "\n".join(out) + "\n"
 
 
-def write_results(results: list, out_dir: str) -> str:
-    """results/ as rehearse.sh writes it: summary.txt, commands.txt, machine.txt, one log tail per step."""
-    os.makedirs(out_dir, exist_ok=True)
-    text = summary(results)
-    with open(os.path.join(out_dir, "summary.txt"), "w") as f:
-        f.write(text)
-    c = next((r["commands"] for r in results if r["commands"]), {})
-    with open(os.path.join(out_dir, "commands.txt"), "w") as f:
-        f.write("".join(f"{k}: {v}\n" for k, v in c.items()) + "VLLM_SERVER_URL: unset (the eval starts its own server)\n")
-    with open(os.path.join(out_dir, "machine.txt"), "w") as f:
-        f.write("\n".join(r["machine"] for r in results))
-    for r in results:
-        for name, tail in r["logs"].items():
-            with open(os.path.join(out_dir, name + ".log"), "a") as f:
-                f.write(tail)
-    with open(os.path.join(out_dir, "results.json"), "w") as f:
-        json.dump(results, f, indent=1)
-    return text
+def write_results(result: dict, path: str) -> None:
+    """One phase's result as JSON at path."""
+    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(result, f, indent=1)

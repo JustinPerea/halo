@@ -26,6 +26,8 @@ Where each value comes from:
                        figure, and the limitations text starts with a sentence generated from it.
   generated_with       (settings.json) a list of "<service>: <model>", spelled as the dataset card's Generators table
                        spells it; a model cards/third_party.json does not list is refused.
+  --rehearsal          the train phase's results.json from the clean-clone rehearsal (rehearsal/steps.py): run.minutes
+                       is its run_command step's seconds divided by 60, rounded up.
   --run                build_report's data run: finetune.generated_with lists every "<service>: <model>" that
                        wrote or read part of the data (cards/fill_cards.generator_rows). A mock source is
                        refused unless --allow-mock.
@@ -158,6 +160,14 @@ def builds_on_from_third_party(tp: dict) -> list:
     return out
 
 
+def rehearsal_minutes(path: str) -> int:
+    """The rehearsal's run_command step, in whole minutes rounded up."""
+    rows = [r for r in read_json(path)["rows"] if r["step"] == "run_command"]
+    if len(rows) != 1 or rows[0]["exit"] != 0:
+        raise FillError(f"{path}: needs one run_command step that exited 0")
+    return -(-int(rows[0]["seconds"]) // 60)
+
+
 def manifest_values(settings: dict, check: dict, args, template_values: dict) -> dict:
     unknown = sorted(set(settings) - set(SETTABLE) - {"about", "recipe", "branch", "what_changed"})
     if unknown:
@@ -192,6 +202,8 @@ def manifest_values(settings: dict, check: dict, args, template_values: dict) ->
                 p["label"] += f" ({judge_check.NOT_VALIDATED})"
     if settings.get("limitations") is not None:
         v["limitations"] = f"{judge_check.judge_limitation(check)} {settings['limitations']}"
+    if getattr(args, "rehearsal", None):
+        v["run.minutes"] = rehearsal_minutes(args.rehearsal)
     if args.run:
         v["finetune.generated_with"] = generated_with(args.run, args.allow_mock)
     if args.base_commit:
@@ -301,6 +313,7 @@ def main(argv=None) -> int:
     ap.add_argument("--judge-check", default=judge_check.JUDGE_CHECK_PATH, help="the judge's validation status")
     ap.add_argument("--eval-base", nargs="+")
     ap.add_argument("--eval-tuned", nargs="+")
+    ap.add_argument("--rehearsal", help="the rehearsal's train-phase results.json (sets run.minutes)")
     ap.add_argument("--run", help="the data run folder (banks, dataset, build_report.json)")
     ap.add_argument("--train-config", default=TRAIN_CONFIG)
     ap.add_argument("--repo-root", help="the repository root (default: the manifest's folder's parent)")

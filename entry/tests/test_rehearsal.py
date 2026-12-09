@@ -1,4 +1,7 @@
-"""rehearse.sh end to end with stand-in docker and nvidia-smi commands and a throwaway fork."""
+"""The rehearsal harness: steps.py's phases on a bundle of a throwaway fork, launch.py's checks, and the shape of the
+Modal functions (parsed, never imported: modal_app.py needs Modal). Every path is built in a temporary folder."""
+import ast
+import json
 import os
 import stat
 import subprocess
@@ -8,240 +11,330 @@ import textwrap
 import unittest
 
 ENTRY = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-SCRIPT = os.path.join(ENTRY, "rehearsal", "rehearse.sh")
+sys.path.insert(0, ENTRY)
+from rehearsal import launch, steps  # noqa: E402
 
-# The stand-in docker: `pull` does nothing; `run ... IMAGE python -c CODE` and `run ... IMAGE bash -c CMD` run the
-# code in the folder mounted at /workspace, and record the image and command.
-DOCKER = textwrap.dedent("""\
-    #!/usr/bin/env bash
-    if [ "$1" = "pull" ]; then echo "pulled $2"; exit 0; fi
-    if [ "$1" = "--version" ]; then echo "Docker stand-in"; exit 0; fi
-    args=("$@")
-    src=""
-    for ((i=0; i<${#args[@]}; i++)); do
-        if [ "${args[$i]}" = "-v" ]; then
-            m="${args[$((i+1))]}"
-            case "$m" in *:/workspace) src="${m%:/workspace}";; esac
-        fi
-    done
-    n=${#args[@]}
-    prog="${args[$((n-3))]}"
-    code="${args[$((n-1))]}"
-    image="${args[$((n-4))]}"
-    echo "$image | $code" >> "$DOCKER_LOG"
-    cd "$src" || exit 9
-    if [ "$prog" = "python" ]; then exec "$PY" -c "$code"; fi
-    exec bash -c "$code"
-""")
-
-
-# The stand-in nvidia-smi: the memory query rehearse.sh makes before and after each eval, or the machine line.
 NVIDIA_SMI = textwrap.dedent("""\
     #!/usr/bin/env bash
     case "$*" in *memory.used*) echo "1, 81000, 81559";; *) echo "H100, 81559 MiB, 570";; esac
 """)
-# A stand-in eval command: prints the lines run_eval.py prints, and whether VLLM_SERVER_URL reached it.
-EVAL = ("echo eval-ok url=${VLLM_SERVER_URL:-unset} && "
-        "echo starting: vllm serve base/m --port 41233 && "
-        "echo gpu memory as the judge loads: 78.6 GiB free of 79.19 GiB && "
-        "echo judge peak GPU memory: 28.09 GiB")
 
 
 def make_exec(path, text):
-    with open(path, "w") as f:
+    with open(path, "w", encoding="utf-8") as f:
         f.write(text)
     os.chmod(path, os.stat(path).st_mode | stat.S_IEXEC)
 
 
-class RehearsalTests(unittest.TestCase):
-    def rehearse(self, d, eval_command, track="", run="echo run-ok", prefetch="echo prefetch-ok"):
-        """A throwaway fork with a manifest holding eval_command, rehearsed with VLLM_SERVER_URL set on the host."""
-        fork = os.path.join(d, "fork")
-        os.makedirs(os.path.join(fork, "competition"))
-        git = ["git", "-C", fork, "-c", "user.name=t", "-c", "user.email=t@t"]
-        subprocess.run(["git", "init", "-q", "-b", "main", fork], check=True)
-        open(os.path.join(fork, "README"), "w").write("base\n")
-        subprocess.run(git + ["add", "README"], check=True)
-        subprocess.run(git + ["commit", "-q", "-m", "base"], check=True)
-        base = subprocess.run(["git", "-C", fork, "rev-parse", "HEAD"], capture_output=True, text=True,
-                              check=True).stdout.strip()
-        with open(os.path.join(fork, "competition", "submission.yaml"), "w") as f:
-            f.write((f'track: "{track}"\n' if track else "") + f'base_commit: "{base}"\nrun:\n  command: "{run}"\n'
-                    f'finetune:\n  command: "echo train-ok"\n  eval_command: "{eval_command}"\n')
-        subprocess.run(git + ["add", "competition"], check=True)
-        subprocess.run(git + ["commit", "-q", "-m", "ours"], check=True)
-        bin_dir = os.path.join(d, "bin")
-        os.makedirs(bin_dir)
-        make_exec(os.path.join(bin_dir, "docker"), DOCKER)
-        make_exec(os.path.join(bin_dir, "nvidia-smi"), NVIDIA_SMI)
-        env = dict(os.environ, PATH=bin_dir + os.pathsep + os.environ["PATH"], PY=sys.executable,
-                   DOCKER_LOG=os.path.join(d, "docker.log"), EVAL_REPEATS="2",
-                   VLLM_SERVER_URL="http://127.0.0.1:9")
-        if prefetch:
-            env["PREFETCH_COMMAND"] = prefetch
-        work = os.path.join(d, "work")
-        r = subprocess.run(["bash", SCRIPT, fork, "main", work], env=env, capture_output=True, text=True)
-        return r, work
+def git(*args, cwd=None):
+    return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *args], cwd=cwd, check=True,
+                          capture_output=True, text=True).stdout.strip()
 
-    def test_runs_the_manifest_commands_and_times_them(self):
+
+class Fork:
+    """A throwaway fork with a manifest, its bundle, and a fake nvidia-smi on the PATH."""
+
+    def __init__(self, d, track="ft-mistral", run=None, train=None, ev=None):
+        self.d = d
+        self.src = os.path.join(d, "src")
+        os.makedirs(os.path.join(self.src, "competition"))
+        self.out = os.path.join(d, "out")
+        self.dataset = "org/set::halo_train.jsonl"
+        self.adapter = "org/adapter"
+        run = run or f"echo train-ok {self.dataset} --output_dir={self.out}/lora"
+        train = run if train is None else train
+        ev = ev or (f"echo install && echo run_eval.py --bank b.json --role tuned --model base/m --revision abc "
+                    f"--lora {self.adapter} --seed 0 --out {self.out}/tuned-s0 && echo starting: vllm serve m "
+                    f"&& echo judge peak GPU memory: 28 GiB")
+        self.commands = {"run": run, "train": train, "eval": ev}
+        with open(os.path.join(self.src, "competition", "submission.yaml"), "w", encoding="utf-8") as f:
+            f.write(f"track: {track}\nbase_commit: x\nrun:\n  command: {json.dumps(run)}\nfinetune:\n"
+                    f"  command: {json.dumps(train)}\n  eval_command: {json.dumps(ev)}\n")
+        git("init", "-q", "-b", "ft-mistral", self.src)
+        git("-C", self.src, "add", ".")
+        git("-C", self.src, "commit", "-q", "-m", "c")
+        self.head = git("-C", self.src, "rev-parse", "HEAD")
+        git("-C", self.src, "update-ref", "refs/remotes/origin/ft-mistral", self.head)
+        self.bundle = os.path.join(d, "fork.bundle")
+        git("-C", self.src, "bundle", "create", self.bundle, "origin/ft-mistral")
+        self.bin = os.path.join(d, "bin")
+        os.makedirs(self.bin)
+        make_exec(os.path.join(self.bin, "nvidia-smi"), NVIDIA_SMI)
+        self.env = dict(os.environ, PATH=self.bin + os.pathsep + os.environ["PATH"])
+
+    def sub(self, literal, replacement="X", **kw):
+        return {"literal": literal, "replacement": replacement, "why": "test", "sha256": None, **kw}
+
+    def run(self, phase, settings=None, env=None, runner=steps.run_shell):
+        return steps.run_phase(phase, self.bundle, self.head, os.path.join(self.d, "work-" + phase), env or self.env,
+                               settings or {}, runner=runner)
+
+
+class TrainPhase(unittest.TestCase):
+    def test_the_run_command_runs_once_with_its_substitution_recorded(self):
         with tempfile.TemporaryDirectory() as d:
-            r, work = self.rehearse(d, EVAL)
-            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-            res = os.path.join(work, "results")
-            summary = open(os.path.join(res, "summary.txt")).read()
-            for step in ("clone", "run_command_base_1", "run_command_ours_2", "train_command", "downloads",
-                         "eval_command_2"):
-                self.assertRegex(summary, step + r"\s+\d+\s+0\s+\S+\s+ok")
-            self.assertIn("run.command and downloads:", summary)
-            self.assertIn("halo:vllm-0.32.0-1.3.0 | echo prefetch-ok", open(os.path.join(d, "docker.log")).read())
-            # the eval ran as the manifest writes it, with VLLM_SERVER_URL unset although the host had it set
-            self.assertIn("eval-ok url=unset", open(os.path.join(res, "eval_command_1.log")).read())
-            log = open(os.path.join(d, "docker.log")).read()
-            self.assertIn("halo:vllm-0.32.0-1.3.0 | " + EVAL, log)
-            self.assertIn("VLLM_SERVER_URL: unset", open(os.path.join(res, "commands.txt")).read())
-            # GPU memory around each eval run, and the eval's own memory and launch lines, reach the summary
-            mem = open(os.path.join(res, "gpu_memory.tsv")).read().splitlines()
-            self.assertEqual(mem[1:], ["before eval_command_1\t1\t81000\t81559", "after eval_command_1\t1\t81000\t81559",
-                                       "before eval_command_2\t1\t81000\t81559", "after eval_command_2\t1\t81000\t81559"])
-            self.assertIn("judge peak GPU memory: 28.09 GiB", summary)
-            self.assertIn("gpu memory as the judge loads: 78.6 GiB free of 79.19 GiB", summary)
-            self.assertIn("starting: vllm serve base/m --port 41233", summary)
-            self.assertIn("before eval_command_1", summary)
-            self.assertIn("halo:hopper-1.3.0 | echo train-ok", log)
-            # The base side ran at the base commit, where the manifest does not exist yet.
-            self.assertFalse(os.path.exists(os.path.join(work, "base", "competition")))
+            f = Fork(d)
+            local = os.path.join(d, "local.jsonl")
+            r = f.run("train", {"substitutions": [f.sub(f.dataset, local)]})
+            self.assertEqual(r["head"], f.head)
+            self.assertEqual(r["clone"]["exit"], 0)
+            self.assertEqual([x["step"] for x in r["rows"]], ["run_command"])  # finetune.command equals it: not rerun
+            row = r["rows"][0]
+            self.assertEqual((row["exit"], row["git_status"]), (0, ""))
+            self.assertEqual(row["command"], f.commands["run"])
+            self.assertEqual(row["run_command"], f.commands["run"].replace(f.dataset, local))
+            self.assertEqual([s["literal"] for s in row["substitutions"]], [f.dataset])
+            self.assertIn(local, r["logs"]["run_command"])
+            self.assertEqual(row["outputs"], [{"path": os.path.join(f.out, "lora"), "exists": False, "size": None}])
 
-    def test_post_training_runs_the_training_once_and_derives_the_downloads(self):
-        """On an ft- track run.command is the training run: once, on ours, never at the base commit; the downloads
-        step is the eval command's install and run_eval.py with --prefetch and the same model flags."""
-        ev = "echo install-ok && echo run_eval.py --bank b.json --role tuned --model base/m --revision abc --lora org/ad --seed 0 --out runs/t"
+    def test_a_different_finetune_command_runs_too(self):
         with tempfile.TemporaryDirectory() as d:
-            r, work = self.rehearse(d, ev, track="ft-hf", run="echo train-ok", prefetch="")
-            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-            summary = open(os.path.join(work, "results", "summary.txt")).read()
-            self.assertNotIn("run_command_base", summary)
-            self.assertNotIn("run_command_ours", summary)
-            self.assertEqual(summary.count("train_command"), 1)
-            self.assertRegex(summary, r"downloads\s+\d+\s+0\s+\S+\s+ok")
-            log = open(os.path.join(d, "docker.log")).read()
-            self.assertEqual(log.count("| echo train-ok"), 1)
-            self.assertIn("halo:vllm-0.32.0-1.3.0 | echo install-ok && echo run_eval.py --prefetch --model base/m "
-                          "--revision abc --lora org/ad", log)
-            self.assertFalse(os.path.exists(os.path.join(work, "base")))
+            f = Fork(d, train="echo second")
+            r = f.run("train")
+            self.assertEqual([x["step"] for x in r["rows"]], ["run_command", "finetune_command"])
 
-    def test_an_eval_command_that_sets_the_server_url_is_refused(self):
+    def test_outputs_are_found_by_their_flags_and_sized(self):
         with tempfile.TemporaryDirectory() as d:
-            r, work = self.rehearse(d, "VLLM_SERVER_URL=http://h:8000 echo eval-ok")
-            self.assertEqual(r.returncode, 1)
-            self.assertIn("sets VLLM_SERVER_URL", r.stdout)
-            self.assertFalse(os.path.exists(os.path.join(work, "results", "eval_command_1.log")))
+            out = os.path.join(d, "made")
+            f = Fork(d, run=f"mkdir -p {out} && printf abc > {out}/f && echo --output_dir={out}")
+            row = f.run("train")["rows"][0]
+            self.assertEqual(row["outputs"], [{"path": out, "exists": True, "size": 3}])
 
-
-GO = os.path.join(ENTRY, "rehearsal", "go.sh")
-
-
-class GoTests(unittest.TestCase):
-    """go.sh's checks, with stand-in brev, curl and brev_rehearsal.sh, on a throwaway copy laid out like the fork."""
-
-    def go(self, d, code, dirty=False, extra=None):
-        top = os.path.join(d, "top")
-        os.makedirs(os.path.join(top, "competition"))
-        os.makedirs(os.path.join(top, "entry", "rehearsal"))
-        with open(GO) as f:
-            make_exec(os.path.join(top, "entry", "rehearsal", "go.sh"), f.read())
-        make_exec(os.path.join(top, "entry", "rehearsal", "brev_rehearsal.sh"),
-                  'echo "args: $*" > "$CALLS"; test -s "$2" && echo bundle-ok >> "$CALLS"\n')
-        with open(os.path.join(top, "competition", "submission.yaml"), "w") as f:
-            f.write('run:\n  command: "python t.py"\nfinetune:\n  checkpoint: "org/ad"  # note\n'
-                    '  command: "python t.py"\n  dataset: "org/set"\n  dataset_code: "x"\n'
-                    '  eval_command: "python e.py"\n')
-        git = ["git", "-C", top, "-c", "user.name=t", "-c", "user.email=t@t"]
-        subprocess.run(["git", "init", "-q", "-b", "work", top], check=True)
-        subprocess.run(git + ["add", "."], check=True)
-        subprocess.run(git + ["commit", "-q", "-m", "c"], check=True)
-        if dirty:
-            open(os.path.join(top, "new"), "w").close()
-        bin_dir = os.path.join(d, "bin")
-        os.makedirs(bin_dir)
-        make_exec(os.path.join(bin_dir, "brev"), "#!/usr/bin/env bash\necho 'NAME STATUS'; echo 'h100-a RUNNING'\n")
-        make_exec(os.path.join(bin_dir, "curl"), '#!/usr/bin/env bash\necho "$*" >> "$CURLS"; printf %s "$CODE"\n')
-        env = dict(os.environ, PATH=bin_dir + os.pathsep + os.environ["PATH"], CODE=code,
-                   CALLS=os.path.join(d, "calls"), CURLS=os.path.join(d, "curls"), **(extra or {}))
-        r = subprocess.run(["bash", os.path.join(top, "entry", "rehearsal", "go.sh"), "h100-a"], env=env,
-                           capture_output=True, text=True)
-        return r, d
-
-    def test_private_hub_repos_stop_it_before_anything_runs(self):
+    def test_a_substitution_must_occur_exactly_once(self):
         with tempfile.TemporaryDirectory() as d:
-            r, _ = self.go(d, "401")
-            self.assertEqual(r.returncode, 1)
-            self.assertIn("models repository org/ad is not public", r.stdout)
-            self.assertIn("datasets repository org/set is not public", r.stdout)
-            self.assertFalse(os.path.exists(os.path.join(d, "calls")))
+            f = Fork(d, run="echo a a")
+            for literal in ("zzz", "a"):
+                with self.assertRaises(steps.PhaseRefused):
+                    f.run("train", {"substitutions": [f.sub(literal)]})
 
-    def test_a_dirty_tree_stops_it(self):
+    def test_a_dirty_clone_is_recorded_not_hidden(self):
         with tempfile.TemporaryDirectory() as d:
-            r, _ = self.go(d, "200", dirty=True)
-            self.assertEqual(r.returncode, 1)
-            self.assertIn("uncommitted changes", r.stdout)
+            f = Fork(d, run="touch stray.txt")
+            row = f.run("train")["rows"][0]
+            self.assertEqual(row["exit"], 0)
+            self.assertIn("stray.txt", row["git_status"])
 
-    def test_modal_target_checks_modal_and_runs_the_modal_app_on_the_bundle(self):
+    def test_a_failing_command_is_recorded_with_its_exit(self):
         with tempfile.TemporaryDirectory() as d:
-            modal = os.path.join(d, "modal")
-            make_exec(modal, '#!/usr/bin/env bash\nif [ "$1" = profile ]; then exit 0; fi\n'
-                             'echo "modal $* bundle=$REHEARSAL_BUNDLE" > "$CALLS"; test -s "$REHEARSAL_BUNDLE" && '
-                             'echo bundle-ok >> "$CALLS"\n')
-            r, _ = self.go(d, "200", extra={"TARGET": "modal", "MODAL_CMD": modal})
-            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-            calls = open(os.path.join(d, "calls")).read()
-            self.assertRegex(calls, r"modal run rehearsal/modal_rehearsal.py --branch work --out \S+ bundle=\S+fork.bundle")
-            self.assertIn("bundle-ok", calls)
-            self.assertNotIn("Brev", r.stdout)
+            row = Fork(d, run="exit 3").run("train")["rows"][0]
+            self.assertEqual(row["exit"], 3)
 
-    def test_ready_runs_the_rehearsal_on_a_bundle_of_the_branch(self):
+    def test_tokens_and_server_urls_never_reach_a_command(self):
         with tempfile.TemporaryDirectory() as d:
-            r, _ = self.go(d, "200")
-            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-            calls = open(os.path.join(d, "calls")).read()
-            self.assertRegex(calls, r"args: h100-a \S+/fork.bundle work")
-            self.assertIn("bundle-ok", calls)
-            self.assertIn("api/models/org/ad", open(os.path.join(d, "curls")).read())
+            f = Fork(d, run='echo "t=${HF_TOKEN:-none} m=${MODAL_TOKEN_ID:-none} u=${VLLM_SERVER_URL:-none}"')
+            env = dict(f.env, HF_TOKEN="x", MODAL_TOKEN_ID="y", VLLM_SERVER_URL="http://h:1")
+            r = f.run("train", env=env)
+            self.assertIn("t=none m=none u=none", r["logs"]["run_command"])
+            self.assertFalse(r["token_seen"])
 
-
-class StepsTests(unittest.TestCase):
-    """rehearsal/steps.py, the Modal target's steps, run here on a bundle of a throwaway ft- fork."""
-
-    def test_train_and_eval_phases(self):
-        sys.path.insert(0, os.path.join(ENTRY, "rehearsal"))
-        import steps
+    def test_the_stub_runner_records_the_command_without_running_it(self):
         with tempfile.TemporaryDirectory() as d:
-            fork = os.path.join(d, "src")
-            os.makedirs(os.path.join(fork, "competition"))
-            git = ["git", "-C", fork, "-c", "user.name=t", "-c", "user.email=t@t"]
-            subprocess.run(["git", "init", "-q", "-b", "work", fork], check=True)
-            with open(os.path.join(fork, "competition", "submission.yaml"), "w") as f:
-                f.write('track: "ft-hf"\nbase_commit: "x"\nrun:\n  command: "echo train-ok"\nfinetune:\n'
-                        '  command: "echo train-ok"\n  eval_command: "echo install && echo run_eval.py --model m '
-                        '--lora o/a --seed 0 && echo starting: vllm serve m && echo judge peak GPU memory: 28 GiB"\n')
-            subprocess.run(git + ["add", "."], check=True)
-            subprocess.run(git + ["commit", "-q", "-m", "c"], check=True)
-            bundle = os.path.join(d, "fork.bundle")
-            subprocess.run(git + ["bundle", "create", bundle, "work"], check=True, capture_output=True)
-            bin_dir = os.path.join(d, "bin")
-            os.makedirs(bin_dir)
-            make_exec(os.path.join(bin_dir, "nvidia-smi"), NVIDIA_SMI)
-            env = dict(os.environ, PATH=bin_dir + os.pathsep + os.environ["PATH"], VLLM_SERVER_URL="http://h:1")
-            train = steps.run_phase("train", bundle, "work", os.path.join(d, "w1"), env, {})
-            ev = steps.run_phase("eval", bundle, "work", os.path.join(d, "w2"), env, {})
-            self.assertEqual([r[0] for r in train["rows"]], ["clone", "train_command"])
-            self.assertEqual([r[0] for r in ev["rows"]], ["clone", "downloads", "eval_command_1"])
-            self.assertTrue(all(r[2] == 0 for r in train["rows"] + ev["rows"]))
-            self.assertIn("train-ok", train["logs"]["train_command"])
-            self.assertIn("run_eval.py --prefetch --model m --lora o/a", ev["logs"]["downloads"])
-            self.assertIn("judge peak GPU memory: 28 GiB", ev["eval_memory"])
-            text = steps.write_results([train, ev], os.path.join(d, "results"))
-            self.assertRegex(text, r"eval_command_1\s+\d+\s+0\s+7200\s+ok")
-            self.assertIn("before eval_command_1\t1\t81000\t81559", text)
+            f = Fork(d, run="touch stray.txt")
+            row = f.run("train", runner=launch.stub_runner)["rows"][0]
+            self.assertEqual((row["exit"], row["git_status"]), (0, ""))
+
+    def test_only_a_post_training_track_is_rehearsed(self):
+        with tempfile.TemporaryDirectory() as d:
+            with self.assertRaises(steps.PhaseRefused):
+                Fork(d, track="other").run("train")
+
+    def test_a_server_url_in_the_eval_command_is_refused(self):
+        with tempfile.TemporaryDirectory() as d:
+            with self.assertRaises(steps.PhaseRefused):
+                Fork(d, ev="VLLM_SERVER_URL=http://h:1 echo run_eval.py").run("train")
+
+    def test_a_clone_that_fails_returns_no_rows(self):
+        with tempfile.TemporaryDirectory() as d:
+            f = Fork(d)
+            r = steps.run_phase("train", os.path.join(d, "missing.bundle"), f.head, os.path.join(d, "w"), f.env, {})
+            self.assertNotEqual(r["clone"]["exit"], 0)
+            self.assertEqual((r["rows"], r["head"]), ([], ""))
+
+
+class EvalPhase(unittest.TestCase):
+    def test_tuned_runs_the_downloads_then_the_eval_with_the_adapter_substituted(self):
+        with tempfile.TemporaryDirectory() as d:
+            f = Fork(d)
+            local = os.path.join(d, "adapter-local")
+            r = f.run("eval", {"role": "tuned", "substitutions": [f.sub(f.adapter, local)]})
+            self.assertEqual([x["step"] for x in r["rows"]], ["downloads", "eval_command"])
+            self.assertTrue(all(x["exit"] == 0 and x["git_status"] == "" for x in r["rows"]))
+            self.assertIn(f"run_eval.py --prefetch --model base/m --revision abc --lora {local}",
+                          r["rows"][0]["run_command"])
+            self.assertIn(f"--lora {local}", r["rows"][1]["run_command"])
+            self.assertEqual(r["rows"][1]["command"], f.commands["eval"])
+            self.assertIn("judge peak GPU memory: 28 GiB", r["eval_memory"])
+            self.assertEqual(r["gpu_memory"][0], ["before eval_command", "1", "81000", "81559"])
+            self.assertIn(f"{f.out}/tuned-s0", [o["path"] for o in r["rows"][1]["outputs"]])
+
+    def test_base_derives_from_the_tuned_command_and_records_why(self):
+        with tempfile.TemporaryDirectory() as d:
+            f = Fork(d)
+            r = f.run("eval", {"role": "base", "substitutions": []})
+            row = r["rows"][1]
+            self.assertNotIn("--lora", row["run_command"])
+            self.assertNotIn("--role tuned", row["run_command"])
+            self.assertIn("--role base", row["run_command"])
+            self.assertIn(f"--out {f.out}/base-s0", row["run_command"])
+            self.assertEqual([s["literal"] for s in row["substitutions"]],
+                             ["--role tuned", f" --lora {f.adapter}", f"--out {f.out}/tuned-s0"])
+            self.assertTrue(all(s["why"] == "base role, as the judges run the command on the base model"
+                                for s in row["substitutions"]))
+
+    def test_base_refuses_a_command_it_cannot_derive_from(self):
+        with self.assertRaises(steps.PhaseRefused):
+            steps.base_role("echo run_eval.py --role base --out x/base-s0")
+
+    def test_a_failed_downloads_step_stops_before_the_eval(self):
+        with tempfile.TemporaryDirectory() as d:
+            f = Fork(d, ev="exit 1 && echo run_eval.py --model m")
+            r = f.run("eval", {"role": "tuned"})
+            self.assertEqual([(x["step"], x["exit"]) for x in r["rows"]], [("downloads", 1)])
+
+    def test_summary_lists_each_step_and_the_head(self):
+        with tempfile.TemporaryDirectory() as d:
+            f = Fork(d)
+            text = steps.summary([f.run("train")])
+            self.assertIn("run_command", text)
+            self.assertIn(f.head[:12], text)
+            self.assertIn("clean", text)
+
+
+class Launch(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.d = self.tmp.name
+        self.train = os.path.join(self.d, "train.jsonl")
+        self.adapter_dir = os.path.join(self.d, "adapter")
+        os.makedirs(self.adapter_dir)
+        for name, text in (("adapter_config.json", "{}\n"), ("adapter_model.safetensors", "weights")):
+            with open(os.path.join(self.adapter_dir, name), "w", encoding="utf-8") as f:
+                f.write(text)
+        with open(self.train, "w", encoding="utf-8") as f:
+            f.write("row\n")
+        self.pin = {"repo": "org/set", "path": "halo_train.jsonl", "revision": "r" * 40,
+                    "sha256": launch.file_sha256(self.train)}
+        self.adapter = {"repo": "org/adapter", "commit": "c" * 40}
+        self.meta = {"repo": "org/adapter", "revision": "c" * 40, "files": {
+            "adapter_config.json": {"blob_id": launch.git_blob_id(os.path.join(self.adapter_dir, "adapter_config.json")),
+                                    "lfs_sha256": None},
+            "adapter_model.safetensors": {"blob_id": "b", "lfs_sha256": launch.file_sha256(
+                os.path.join(self.adapter_dir, "adapter_model.safetensors"))}}}
+
+    def build(self, **over):
+        args = {"pin": self.pin, "adapter": self.adapter, "hub_meta": self.meta, "train_file": self.train,
+                "adapter_dir": self.adapter_dir} | over
+        return launch.build_substitutions(args["pin"], args["adapter"], args["hub_meta"], args["train_file"],
+                                          args["adapter_dir"])
+
+    def test_the_git_blob_id_is_what_git_hash_object_prints(self):
+        path = os.path.join(self.adapter_dir, "adapter_config.json")
+        self.assertEqual(launch.git_blob_id(path), git("hash-object", path))
+
+    def test_a_matching_set_of_files_gives_one_substitution_per_phase(self):
+        subs = self.build()
+        self.assertEqual(subs["eval-base"], [])
+        self.assertEqual(subs["train"][0]["literal"], "org/set::halo_train.jsonl")
+        self.assertEqual(subs["train"][0]["sha256"], self.pin["sha256"])
+        tuned = subs["eval-tuned"][0]
+        self.assertEqual(tuned["literal"], "org/adapter")
+        self.assertEqual(tuned["sha256"], self.meta["files"]["adapter_model.safetensors"]["lfs_sha256"])
+        self.assertIn("git blob id equals the Hub's blob id", tuned["compared"])
+        self.assertIn("LFS sha256", tuned["compared"])
+
+    def test_each_file_is_compared_by_its_own_kind_of_hash(self):
+        bad = json.loads(json.dumps(self.meta))
+        bad["files"]["adapter_config.json"]["blob_id"] = launch.file_sha256(
+            os.path.join(self.adapter_dir, "adapter_config.json"))  # a sha256 is not a git blob id
+        with self.assertRaises(launch.Refused):
+            self.build(hub_meta=bad)
+
+    def test_a_changed_file_or_pin_is_refused(self):
+        bad = json.loads(json.dumps(self.meta))
+        bad["files"]["adapter_model.safetensors"]["lfs_sha256"] = "0" * 64
+        with self.assertRaises(launch.Refused):
+            self.build(hub_meta=bad)
+        with self.assertRaises(launch.Refused):
+            self.build(pin=dict(self.pin, sha256="0" * 64))
+        with self.assertRaises(launch.Refused):
+            self.build(hub_meta=dict(self.meta, revision="d" * 40))
+
+    def test_stage_adapter_copies_only_the_two_files(self):
+        src = os.path.join(self.d, "checkpoint")
+        os.makedirs(src)
+        for name in (*launch.ADAPTER_FILES, "trainer_state.json", "scheduler.pt"):
+            open(os.path.join(src, name), "w").close()
+        dest = os.path.join(self.d, "staged")
+        launch.stage_adapter(src, dest)
+        self.assertEqual(sorted(os.listdir(dest)), sorted(launch.ADAPTER_FILES))
+
+    def test_the_gate_refuses_above_the_cap_and_reports_its_numbers(self):
+        self.assertIn("ok", launch.gate(8.15, 2.15))
+        self.assertIn("ok", launch.gate(20.0, 3.15))  # exactly at the cap
+        with self.assertRaises(launch.Refused) as e:
+            launch.gate(20.0, 3.16)
+        self.assertIn("$23.1600 against $23.15", str(e.exception))
+
+    def prepare(self, bundle, repo):
+        spend = os.path.join(self.d, "spend")
+        os.makedirs(spend, exist_ok=True)
+        with open(os.path.join(spend, "spend-modal.json"), "w", encoding="utf-8") as f:
+            json.dump({"spent_usd": 8.15}, f)
+        paths = {"pin": os.path.join(self.d, "pin.json"), "adapter": os.path.join(self.d, "adapter.json"),
+                 "hub_meta": os.path.join(self.d, "meta.json"), "train_file": self.train,
+                 "adapter_dir": self.adapter_dir}
+        for key, obj in (("pin", self.pin), ("adapter", self.adapter), ("hub_meta", self.meta)):
+            with open(paths[key], "w", encoding="utf-8") as f:
+                json.dump(obj, f)
+        return launch.prepare("eval", "tuned", bundle, 3.0, spend, repo, paths)
+
+    def test_prepare_requires_the_bundle_to_be_the_branch_head(self):
+        os.makedirs(os.path.join(self.d, "fork"))
+        f = Fork(os.path.join(self.d, "fork"))
+        plan = self.prepare(f.bundle, f.src)
+        self.assertEqual(plan["head"], f.head)
+        self.assertIn("ok", plan["gate"])
+        self.assertEqual([s["literal"] for s in plan["settings"]["substitutions"]], ["org/adapter"])
+        git("-C", f.src, "commit", "-q", "--allow-empty", "-m", "later")
+        git("-C", f.src, "update-ref", "refs/remotes/origin/ft-mistral", "HEAD")
+        with self.assertRaises(launch.Refused):
+            self.prepare(f.bundle, f.src)
+
+
+class ModalFunctions(unittest.TestCase):
+    """modal_app.py is parsed, never imported (it needs Modal)."""
+
+    @classmethod
+    def setUpClass(cls):
+        with open(os.path.join(ENTRY, "train", "modal_app.py"), encoding="utf-8") as f:
+            cls.tree = ast.parse(f.read())
+
+    def functions(self):
+        return {n.name: n for n in self.tree.body if isinstance(n, ast.FunctionDef) and n.name.startswith("rehearsal_")}
+
+    def test_both_functions_are_priced_by_the_guard(self):
+        timeouts = next(n.value for n in self.tree.body if isinstance(n, ast.Assign)
+                        and any(getattr(t, "id", "") == "TIMEOUTS" for t in n.targets))
+        keys = [k.value for k in timeouts.keys]
+        self.assertEqual(sorted(self.functions()), ["rehearsal_eval_remote", "rehearsal_train_remote"])
+        for name in self.functions():
+            self.assertIn(name, keys)
+
+    def test_the_functions_take_no_volume_and_no_secret(self):
+        for fn in self.functions().values():
+            kws = {k.arg for dec in fn.decorator_list for k in dec.keywords}
+            self.assertEqual(kws, {"image", "gpu", "timeout"}, fn.name)
+
+    def test_the_entrypoint_goes_through_the_guarded_call(self):
+        fn = next(n for n in self.tree.body if isinstance(n, ast.FunctionDef) and n.name == "rehearse")
+        calls = [c.func.id for c in ast.walk(fn) if isinstance(c, ast.Call) and isinstance(c.func, ast.Name)]
+        self.assertIn("_recorded", calls)
+        self.assertNotIn("print_exc", calls)
+
+    def test_the_first_entrys_wrapper_is_gone(self):
+        self.assertFalse(os.path.exists(os.path.join(ENTRY, "rehearsal", "modal_rehearsal.py")))
+        self.assertFalse(os.path.exists(os.path.join(ENTRY, "rehearsal", "go.sh")))
 
 
 if __name__ == "__main__":

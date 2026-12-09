@@ -33,6 +33,7 @@ from submission.manifest import load  # noqa: E402
 from viz import export_points, scan_export  # noqa: E402
 
 CACHE = os.path.expanduser("~/.cache/halo-vis")
+DEFAULT_REHEARSAL = os.path.join(CACHE, "rehearsal", "train", "results.json")
 EXPORTS = {"default": "export", "notrain": "export-notrain"}
 STAGE_OPTIONS = ("pin", "hub", "choice", "projection-meta", "vendor-pin", "vendor-cache", "names", "source", "root")
 
@@ -61,6 +62,8 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--train-file", default=os.path.join(CACHE, "inputs", "feeling-lines-sft", "halo_train.jsonl"))
     ap.add_argument("--train-config", help="default: the training config fill.py and fill_cards.py name")
     ap.add_argument("--settings", default=fill.SETTINGS_PATH)
+    ap.add_argument("--rehearsal", help="the rehearsal's train-phase results.json (default: the rehearsal's own "
+                                        "file, when it exists), so the refill keeps run.minutes")
     ap.add_argument("--manifest", required=True)
     ap.add_argument("--description", required=True)
     ap.add_argument("--template", required=True)
@@ -159,6 +162,9 @@ def rebuild_submission(a, dirs: dict) -> None:
             "--eval-tuned", *[d for _, d in sorted(dirs["tuned"].items())]]
     if a.train_config:
         argv += ["--train-config", a.train_config]
+    rehearsal = a.rehearsal or (DEFAULT_REHEARSAL if os.path.isfile(DEFAULT_REHEARSAL) else None)
+    if rehearsal:
+        argv += ["--rehearsal", rehearsal]
     run_quietly("fill", fill.main, argv)
     with open(a.manifest, encoding="utf-8") as f:
         manifest = f.read()

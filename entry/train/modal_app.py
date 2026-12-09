@@ -10,6 +10,8 @@
   modal run entry/train/modal_app.py::dev_judge --spec SPEC.json --bank TRAIN_BANK.json --run NAME
   modal run entry/train/modal_app.py::eval_seeds --bank HELDOUT.json --settings SETTINGS.json --run NAME \
       --adapter-run TRAIN_RUN [--seeds 0,1,2] [--roles base,tuned]
+  REHEARSAL_BUNDLE=FORK.bundle modal run entry/train/modal_app.py::rehearse --phase train|eval \
+      [--role tuned|base] --out RESULTS.json
 
 `check_images` prints the installed Halo package version in each image and fails unless it is 1.3.0 (the
 training image must have it; the eval image is checked only if Halo is installed there). `smoke` runs entry/train/smoke.sh: the import check, the rendered-row check, 5 training steps with the adapter saved at step 5, and the adapter-key check. `train` runs
@@ -36,6 +38,7 @@ from __future__ import annotations
 import filecmp
 import hashlib
 import json
+import os
 import shlex
 import shutil
 import subprocess
@@ -106,6 +109,8 @@ TIMEOUTS = {
     "curve_lines_remote": 45 * 60,
     "curve_judge_remote": 25 * 60,
     "embed_remote": 15 * 60,
+    "rehearsal_train_remote": 30 * 60,
+    "rehearsal_eval_remote": 45 * 60,
 }
 
 app = modal.App("feeling-lines-ministral")
@@ -124,6 +129,38 @@ eval_image = (modal.Image.from_registry(EVAL_IMAGE).entrypoint([])
               .env(EVAL_ENV)
               .add_local_dir(HERE.parent, ENTRY_CODE, ignore=_ENTRY_IGNORE))
 volume = modal.Volume.from_name(VOLUME, create_if_missing=True, version=2)
+
+# The rehearsal: the manifest's commands from a clean clone of a git bundle in the same two Halo images, with no
+# entry mount, no volume and no secret, so every download starts cold. The inputs that stand in for the two private
+# Hub repositories ride in the image (entry/rehearsal/launch.py checks their hashes before a launch).
+REHEARSAL_DIR = "/rehearsal"
+REHEARSAL_BUNDLE = os.environ.get("REHEARSAL_BUNDLE", "")
+REHEARSAL_STEPS = HERE.parent / "rehearsal" / "steps.py"
+REHEARSAL_HOME = Path.home() / ".cache" / "halo-vis" / "rehearsal"
+REHEARSAL_TRAIN_FILE = Path.home() / ".cache" / "halo-vis" / "inputs" / "feeling-lines-sft" / "halo_train.jsonl"
+REHEARSAL_ADAPTER = REHEARSAL_HOME / "inputs" / "adapter-116"
+SCRATCH = "/scratch"
+REHEARSAL_ENV = {k: v.replace(MNT, SCRATCH) for k, v in ENV.items() if k != "PYTORCH_CUDA_ALLOC_CONF"} | {
+    "HF_HUB_DISABLE_TELEMETRY": "1"}
+
+
+def _rehearsal_image(ref: str, env: dict, needs_modal_client: bool) -> modal.Image:
+    img = modal.Image.from_registry(ref).entrypoint([])
+    if needs_modal_client:
+        img = img.run_commands('test -e /usr/local/bin/python || ln -s "$(command -v python3)" /usr/local/bin/python',
+                               f"python3 -m pip install --no-cache-dir 'modal=={modal.__version__}'")
+    img = img.env(env).add_local_file(REHEARSAL_STEPS, f"{REHEARSAL_DIR}/steps.py")
+    if modal.is_local() and REHEARSAL_BUNDLE:
+        img = img.add_local_file(REHEARSAL_BUNDLE, f"{REHEARSAL_DIR}/fork.bundle")
+        img = img.add_local_file(REHEARSAL_TRAIN_FILE, f"{REHEARSAL_DIR}/inputs/halo_train.jsonl")
+        img = img.add_local_dir(REHEARSAL_ADAPTER, f"{REHEARSAL_DIR}/inputs/adapter-116")
+    return img
+
+
+rehearsal_train_image = _rehearsal_image(TRAIN_IMAGE, REHEARSAL_ENV, needs_modal_client=False)
+rehearsal_eval_image = _rehearsal_image(
+    EVAL_IMAGE, {k: v for k, v in REHEARSAL_ENV.items() if k != "PYTHONPATH"} | {"VLLM_SERVER_DEV_MODE": "0"},
+    needs_modal_client=True)
 
 
 def _dirs() -> None:
@@ -486,9 +523,40 @@ def embed_remote(texts_rel: str, out_rel: str) -> dict:
     return _result(rc)
 
 
-def _recorded(fn, name: str, gpu: str | None, purpose: str, *args, app_=None, code: str = "entry/train/modal_app.py"):
+def _rehearsal(phase: str, head: str, settings: dict) -> dict:
+    """One phase of the rehearsal in this container (entry/rehearsal/steps.py); no token reaches a command."""
+    sys.path.insert(0, REHEARSAL_DIR)
+    import steps
+    for sub in ("hf/datasets", "tmp"):
+        (Path(SCRATCH) / sub).mkdir(parents=True, exist_ok=True)
+    env = {k: v for k, v in os.environ.items() if not k.startswith("MODAL_") and "TOKEN" not in k}
+    return steps.run_phase(phase, f"{REHEARSAL_DIR}/fork.bundle", head, "/work", env, settings)
+
+
+@app.function(image=rehearsal_train_image, gpu=GPU, timeout=TIMEOUTS["rehearsal_train_remote"])
+def rehearsal_train_remote(head: str, settings: dict) -> dict:
+    return _rehearsal("train", head, settings)
+
+
+@app.function(image=rehearsal_eval_image, gpu=GPU, timeout=TIMEOUTS["rehearsal_eval_remote"])
+def rehearsal_eval_remote(head: str, settings: dict) -> dict:
+    return _rehearsal("eval", head, settings)
+
+
+def _keep_phase(result, keep: dict | None):
+    """A rehearsal phase's result: kept in keep["result"], and reduced to {rc, gpu_landed} for the guarded call."""
+    if keep is None:
+        return result
+    keep["result"] = result
+    bad = result["clone"]["exit"] != 0 or any(r["exit"] != 0 for r in result["rows"])
+    return {"rc": 1 if bad else 0, "gpu_landed": (result["machine"].splitlines() or [""])[0] or None}
+
+
+def _recorded(fn, name: str, gpu: str | None, purpose: str, *args, app_=None, code: str = "entry/train/modal_app.py",
+              keep: dict | None = None):
     """fn.remote(*args)'s exit code, held under the spend cap and recorded in both ledgers when it ends. Runs on this
-    machine only (a local entrypoint), so the containers never import the guard. A guard that cannot load stops the run."""
+    machine only (a local entrypoint), so the containers never import the guard. A guard that cannot load stops the run.
+    With keep, the remote result is stored in keep["result"] (see _keep_phase)."""
     if name not in TIMEOUTS:
         raise SystemExit(f"{name} has no entry in TIMEOUTS; the spend guard cannot price it")
     try:
@@ -497,7 +565,7 @@ def _recorded(fn, name: str, gpu: str | None, purpose: str, *args, app_=None, co
         from providers import spend_guard
     except Exception as e:  # noqa: BLE001 - the guard is not optional
         raise SystemExit(f"spend guard not loaded ({type(e).__name__}: {e}); refusing to launch") from e
-    return spend_guard.guarded(lambda: fn.remote(*args), app=app_ or app, function=name, gpu=gpu,
+    return spend_guard.guarded(lambda: _keep_phase(fn.remote(*args), keep), app=app_ or app, function=name, gpu=gpu,
                                timeout_s=TIMEOUTS[name], purpose=purpose, code=code)
 
 
@@ -809,5 +877,33 @@ def train(data: str, run: str, purpose: str = "", config: str = TRAIN_CONFIG) ->
     rc = _recorded(train_remote, "train_remote", GPU, purpose or f"training run {run}: LoRA SFT ({config})",
                    _upload(data), run, config)
     print(f"train: exit code {rc}; checkpoints at {VOLUME}:/runs/{run}/train/checkpoints")
+    if rc:
+        raise SystemExit(rc)
+
+
+@app.local_entrypoint()
+def rehearse(phase: str, role: str = "tuned", out: str = "", purpose: str = "") -> None:
+    """One phase of the clean-clone rehearsal under the spend guard: refused unless the bundle is origin/ft-mistral's
+    head and the launch's worst case keeps the phase's spend within its cap."""
+    if phase not in ("train", "eval") or role not in ("tuned", "base") or not out:
+        raise SystemExit("--phase train|eval, --role tuned|base and --out RESULTS.json are needed")
+    sys.path.insert(0, str(HERE.parent))
+    from providers import modal_runs, spend_guard
+    from rehearsal import launch, steps
+    name = f"rehearsal_{phase}_remote"
+    worst = TIMEOUTS[name] * modal_runs.prices()["H100"]
+    try:
+        plan = launch.prepare(phase, role, REHEARSAL_BUNDLE, worst, spend_guard.spend_dir(), str(HERE.parent.parent),
+                              launch.default_paths())
+    except launch.Refused as e:
+        raise SystemExit(f"refused: {e}") from e
+    print(plan["gate"])
+    kept = {}
+    what = f"clean-clone rehearsal, {phase} phase" + (f", {role} role" if phase == "eval" else "")
+    rc = _recorded(rehearsal_train_remote if phase == "train" else rehearsal_eval_remote, name, GPU, purpose or what,
+                   plan["head"], plan["settings"], code="entry/rehearsal/steps.py", keep=kept)
+    if "result" in kept:
+        steps.write_results(kept["result"], out)
+    print(f"rehearse {phase}: exit code {rc}; results in {out}")
     if rc:
         raise SystemExit(rc)

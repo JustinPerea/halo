@@ -12,6 +12,7 @@ import struct
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 import yaml
 
@@ -151,6 +152,8 @@ class RefreshCase(unittest.TestCase):
         cfg["model_name_or_path"] = ts.MODEL
         self.train_config = write(os.path.join(self.t, "train.yaml"), yaml.safe_dump(cfg))
         self.settings = write_json(os.path.join(self.t, "settings.json"), load_json(fill.SETTINGS_PATH))
+        self.rehearsal = write_json(os.path.join(self.t, "rehearsal", "results.json"),
+                                    {"rows": [{"step": "run_command", "seconds": 301, "exit": 0}]})
         self.reports = os.path.join(self.t, "reports")
         self.cards = os.path.join(self.t, "card")
 
@@ -171,7 +174,7 @@ class RefreshCase(unittest.TestCase):
         return ["--judge-check", self.check_path, "--export-root", self.export_root, "--points-meta", self.points_meta,
                 "--dev-lines", self.dev, "--runs-root", self.runs, "--reports", self.reports,
                 "--cards-out", self.cards, "--train-file", self.train_file, "--train-config", self.train_config,
-                "--settings", self.settings, "--manifest", self.manifest, "--description", self.description,
+                "--settings", self.settings, "--rehearsal", self.rehearsal, "--manifest", self.manifest, "--description", self.description,
                 "--template", self.template, "--stage-root", self.stage_root, "--pin", self.pin, "--hub", self.hub,
                 "--choice", self.choice, "--projection-meta", self.projection_meta, "--vendor-pin", self.vendor[1],
                 "--vendor-cache", self.vendor[0], "--names", self.names, "--source", self.source,
@@ -258,6 +261,25 @@ class Refresh(RefreshCase):
         manifest_before.pop("limitations")
         m.pop("limitations")
         self.assertEqual(m, manifest_before)
+
+    def test_a_refill_keeps_the_rehearsal_minutes(self):
+        self.settle()
+        self.assertEqual(load(self.text(self.manifest))["run"]["minutes"], 6)
+        self.swap_to_pass()
+        rc, _, err = self.run_refresh()
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(load(self.text(self.manifest))["run"]["minutes"], 6)
+
+    def test_the_default_rehearsal_file_is_used_when_it_exists(self):
+        argv = [a for i, a in enumerate(self.argv()) if a != "--rehearsal" and self.argv()[i - 1] != "--rehearsal"]
+        default = os.path.join(self.t, "rehearsal", "results.json")
+        with mock.patch.object(refresh, "DEFAULT_REHEARSAL", default), contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(refresh.main(argv), 0)
+        self.assertEqual(load(self.text(self.manifest))["run"]["minutes"], 6)
+        os.remove(default)
+        with mock.patch.object(refresh, "DEFAULT_REHEARSAL", default), contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(refresh.main(argv), 0)
+        self.assertEqual(load(self.text(self.manifest))["run"]["minutes"], 6)  # nothing to read: the field stays
 
     def test_the_unchanged_status_is_a_no_op(self):
         self.settle()
