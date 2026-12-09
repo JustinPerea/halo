@@ -5,7 +5,7 @@
       "key": "modal",
       "ledger": "modal",
       "name": "Modal",
-      "what": "Every GPU job ran on Modal: Halo's SFT training of the LoRA adapter (one H100 per run), generating both models' lines on the dev pairs and on the held-out eval (three seeds each), the Gemma judge, and the general check (IFEval, GSM8K, MMLU-Pro and BFCL, served with vLLM). One run on a B200 tried the recipe on Halo's Blackwell image.",
+      "what": "Every GPU job ran on Modal: Halo's SFT training of the LoRA adapter (one H100 per run), generating the base and fine-tuned models' lines on the dev pairs and on the held-out eval (three seeds each), the Gemma judge, and the general check (IFEval, GSM8K, MMLU-Pro and BFCL, served with vLLM). One run on a B200 tried the recipe on Halo's Blackwell image.",
       "code": [
         "entry/train/modal_app.py",
         "entry/train/modal_blackwell.py"
@@ -35,7 +35,7 @@
       "key": "white-circle",
       "ledger": "whitecircle",
       "name": "White Circle",
-      "what": "An audit, not a reward. One policy with four rules checked each line alone: names the feeling outright, states a number or meter name, steps out of character, narrates. It read the 3,885 training rows of the submitted dataset; a sample of the held-out eval's lines from the base and the submitted model (seed 0, first sample of each eval item, 600 lines each); the lines the base model and two fine-tuned candidates wrote on the dev pairs (1,800 lines a pass); and control lines written to break each rule. Nothing in training read its results, and it was not used as an RL reward: the entry runs no RL. Its verdicts were not fully repeatable over two passes on the same lines.",
+      "what": "An audit, not a reward. One policy with four rules checked each line alone: names the feeling outright, states a number or meter name, steps out of character, narrates. It read the 3,885 training rows of the submitted dataset; a sample of the held-out eval's lines from the base model and data4-sft-det-1, the candidate before the variants (seed 0, first sample of each eval item, 600 lines each); the submitted model, V1, was chosen after the audits and was not audited; the lines the base model and two fine-tuned candidates wrote on the dev pairs (1,800 lines a pass); and control lines written to break each rule. Nothing in training read its results, and it was not used as an RL reward: the entry runs no RL. Its verdicts were not fully repeatable over two passes on the same lines.",
       "code": [
         "entry/wc_audit/"
       ]
