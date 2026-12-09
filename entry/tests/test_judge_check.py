@@ -18,10 +18,11 @@ from viz import export_points  # noqa: E402
 import fixture_judge as fj  # noqa: E402
 
 JUDGE = run_eval.read_json(run_eval.SETTINGS_PATH)["judge"]
+NAMED = f"{JUDGE['model']} at {JUDGE['revision'][:12]}"  # the judge as eval_settings.json names it
 # What each reader wrote with the status in settings.json (captured at the head before it moved).
 NOTE = "judge not validated: against the team lead's labels the judge scored 48 of 63 (0.762) on decided pairs, a tie counting half, under the pass mark of 0.8; under 0.8 by writer: teacher lines 38 of 49 (0.776), base model lines 10 of 14 (0.714)"
-CLAUSE = "[judge google/gemma-4-12B-it at 43c9d014b231; judge not validated: against the team lead's labels the judge scored 48 of 63 (0.762) on decided pairs, a tie counting half, under the pass mark of 0.8; under 0.8 by writer: teacher lines 38 of 49 (0.776), base model lines 10 of 14 (0.714)]"
-PROVISIONAL = "[judge google/gemma-4-12B-it at 43c9d014b231; judge not validated: against the team lead's labels the judge scored 48 of 63 (0.762) on decided pairs, a tie counting half, under the pass mark of 0.8; under 0.8 by writer: teacher lines 38 of 49 (0.776), base model lines 10 of 14 (0.714); provisional until the final judge is named]"
+CLAUSE = "[judge " + NAMED + "; judge not validated: against the team lead's labels the judge scored 48 of 63 (0.762) on decided pairs, a tie counting half, under the pass mark of 0.8; under 0.8 by writer: teacher lines 38 of 49 (0.776), base model lines 10 of 14 (0.714)]"
+PROVISIONAL = "[judge " + NAMED + "; judge not validated: against the team lead's labels the judge scored 48 of 63 (0.762) on decided pairs, a tie counting half, under the pass mark of 0.8; under 0.8 by writer: teacher lines 38 of 49 (0.776), base model lines 10 of 14 (0.714); provisional until the final judge is named]"
 LEAD = "Eval seed 0; the manifest's result gives every seed. Judge not validated: against the team lead's labels the judge scored 48 of 63 (0.762) on decided pairs, a tie counting half, under the pass mark of 0.8; under 0.8 by writer: teacher lines 38 of 49 (0.776), base model lines 10 of 14 (0.714)."
 LIMITATION = ("The eval's judge is not validated: against the team lead's labels it scored 48 of 63 (0.762), under the "
               "pass mark of 0.8, and under it for both writers.")
