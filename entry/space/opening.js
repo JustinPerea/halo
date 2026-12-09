@@ -19,10 +19,16 @@ export const TRAVEL_UNTIL = 9;
 export const OPENING_SECONDS = 12;
 const SNAP_WITHIN = 1e-6;
 
-/* Semi-implicit and frame-rate stable: the velocity moves first, then the state moves by the new velocity. */
+const SUBSTEP = 1 / 240; // seconds
+
+/* Semi-implicit, taken in substeps of at most SUBSTEP so the path in simulated time does not depend on the frame rate: one coarse step of a critically damped spring decays more slowly than the spring does. */
 export function stepSpring2(state, target, dt, stiffness, damping) {
-  state.v += (stiffness * (target - state.x) - damping * state.v) * dt;
-  state.x += state.v * dt;
+  const n = Math.max(1, Math.ceil(dt / SUBSTEP));
+  const h = dt / n;
+  for (let i = 0; i < n; i += 1) {
+    state.v += (stiffness * (target - state.x) - damping * state.v) * h;
+    state.x += state.v * h;
+  }
   return state;
 }
 

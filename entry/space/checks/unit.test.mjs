@@ -354,6 +354,19 @@ test('stepSpring2 with the travel constants overshoots by under 2 percent; with 
   }
 });
 
+test('stepSpring2 follows one path in simulated time at 120, 60, 30 and 15 Hz, and the settle spring lands within 1.6 s at each', () => {
+  const at = (hz, seconds, spring) => {
+    const s = { x: 0, v: 0 };
+    for (let frame = 0; frame < Math.round(seconds * hz); frame += 1) stepSpring2(s, 1, 1 / hz, spring.stiffness, spring.damping);
+    return s.x;
+  };
+  for (const spring of [SETTLE, TRAVEL]) {
+    const reference = at(240, 0.8, spring);
+    for (const hz of [120, 60, 30, 15]) assert.ok(Math.abs(at(hz, 0.8, spring) - reference) < 2e-3, `${hz} Hz differs by ${at(hz, 0.8, spring) - reference}`);
+  }
+  for (const hz of [120, 60, 30, 15]) assert.ok(1 - at(hz, 1.6, SETTLE) < 1e-6, `at ${hz} Hz the gap after 1.6 s is ${1 - at(hz, 1.6, SETTLE)}`);
+});
+
 const frame = { centre: [5, 5, 5], distance: 10, direction: [0.3, 0.2, 0.93], hot: [6, 5, 4] };
 const reading = { position: [8, 7, 14], target: [5, 5, 5] };
 
