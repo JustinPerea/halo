@@ -105,6 +105,7 @@ TIMEOUTS = {
     "rescore_remote": 20 * 60,
     "curve_lines_remote": 45 * 60,
     "curve_judge_remote": 25 * 60,
+    "embed_remote": 15 * 60,
 }
 
 app = modal.App("feeling-lines-ministral")
@@ -474,6 +475,17 @@ def curve_judge_remote(labels: str, evalsub_items_rel: str, evalsub_pairs_rel: s
     return _result(rc)
 
 
+@app.function(image=train_image, gpu=GPU, volumes={MNT: volume}, timeout=TIMEOUTS["embed_remote"])
+def embed_remote(texts_rel: str, out_rel: str) -> dict:
+    """Embed the lines of one texts.jsonl on the volume with the pinned public embedder (viz/embed_texts.py)."""
+    _dirs()
+    out = Path(MNT) / out_rel
+    rc = _run(["python", f"{ENTRY_CODE}/viz/embed_texts.py", "--texts", f"{MNT}/{texts_rel}", "--out", str(out)],
+              out / "embed.log")
+    volume.commit()
+    return _result(rc)
+
+
 def _recorded(fn, name: str, gpu: str | None, purpose: str, *args, app_=None, code: str = "entry/train/modal_app.py"):
     """fn.remote(*args)'s exit code, held under the spend cap and recorded in both ledgers when it ends. Runs on this
     machine only (a local entrypoint), so the containers never import the guard. A guard that cannot load stops the run."""
@@ -776,6 +788,16 @@ def curve_judge(labels: str, run: str = "curve-1", purpose: str = "") -> None:
     rc = _recorded(curve_judge_remote, "curve_judge_remote", GPU, purpose or f"curve judge {run}: {labels}",
                    label_json, *inputs, run)
     print(f"curve judge: exit code {rc}; scores at {VOLUME}:/runs/{run}/judge-j0/")
+    if rc:
+        raise SystemExit(rc)
+
+
+@app.local_entrypoint()
+def embed(texts: str, run: str = "embed-1", purpose: str = "") -> None:
+    """Embed every line of a texts.jsonl once, into runs/<run>/ (vectors.f32, vectors.json)."""
+    rc = _recorded(embed_remote, "embed_remote", GPU, purpose or f"embed {run}: one pass over {Path(texts).name}",
+                   _upload(texts), f"runs/{run}")
+    print(f"embed: exit code {rc}; vectors at {VOLUME}:/runs/{run}/")
     if rc:
         raise SystemExit(rc)
 
