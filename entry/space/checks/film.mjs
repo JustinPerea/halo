@@ -22,6 +22,8 @@ const RECAPTURE = [0, 150, 300];
 const CHANNEL_TOLERANCE = 2;
 const SIZE_LIMIT = 4000000;
 const BITRATE_SHARE = 0.92;
+const BITRATE_STEP = 0.06; // the share the next attempt gives up when the file lands at or over the limit
+const BITRATE_FLOOR = 0.6;
 const STILL_WIDTH = 1000;
 const SHOWN_STEP = 15;
 const LINE_TRIES = 40;
@@ -115,15 +117,23 @@ async function recapture(browser, base, seed, line, framesDir, first) {
   }
 }
 
-/* Two-pass H.264 at 0.92 of the size limit, so the file lands under it. */
+/* Two-pass H.264 at 0.92 of the size limit; a file that still lands at or over the limit is encoded again at a lower share. */
 function encode(framesDir, film, seconds) {
-  const bits = Math.floor((BITRATE_SHARE * SIZE_LIMIT * 8) / seconds);
-  const common = ['-y', '-v', 'error', '-framerate', String(FPS), '-i', path.join(framesDir, 'frame-%04d.png'), '-c:v', 'libx264', '-profile:v', 'high', '-pix_fmt', 'yuv420p', '-b:v', String(bits), '-an'];
-  const passlog = path.join(path.dirname(film), 'pass');
-  run('ffmpeg', [...common, '-pass', '1', '-passlogfile', passlog, '-f', 'mp4', '/dev/null']);
-  run('ffmpeg', [...common, '-pass', '2', '-passlogfile', passlog, '-movflags', '+faststart', film]);
-  for (const name of fs.readdirSync(path.dirname(film))) if (name.startsWith('pass-')) fs.rmSync(path.join(path.dirname(film), name));
-  return { bits, args: [...common, '-pass', '2', '-movflags', '+faststart'].map((a) => (a.includes(framesDir) ? 'frame-%04d.png' : a)) };
+  const attempts = [];
+  let share = BITRATE_SHARE;
+  for (;;) {
+    const bits = Math.floor((share * SIZE_LIMIT * 8) / seconds);
+    const common = ['-y', '-v', 'error', '-framerate', String(FPS), '-i', path.join(framesDir, 'frame-%04d.png'), '-c:v', 'libx264', '-profile:v', 'high', '-pix_fmt', 'yuv420p', '-b:v', String(bits), '-an'];
+    const passlog = path.join(path.dirname(film), 'pass');
+    run('ffmpeg', [...common, '-pass', '1', '-passlogfile', passlog, '-f', 'mp4', '/dev/null']);
+    run('ffmpeg', [...common, '-pass', '2', '-passlogfile', passlog, '-movflags', '+faststart', film]);
+    for (const name of fs.readdirSync(path.dirname(film))) if (name.startsWith('pass-')) fs.rmSync(path.join(path.dirname(film), name));
+    const bytes = fs.statSync(film).size;
+    attempts.push({ share, bits, bytes });
+    if (bytes < SIZE_LIMIT) return { bits, attempts, args: [...common, '-pass', '2', '-movflags', '+faststart'].map((a) => (a.includes(framesDir) ? 'frame-%04d.png' : a)) };
+    share = Math.round((share - BITRATE_STEP) * 100) / 100;
+    if (share < BITRATE_FLOOR) throw new Error(`the film stays over ${SIZE_LIMIT} bytes down to a share of ${BITRATE_FLOOR}`);
+  }
 }
 
 function scaleStill(from, to) {
@@ -207,7 +217,7 @@ async function main() {
       duration_seconds: seconds,
       film: { bytes: fs.statSync(film).size, sha256: sha256(film) },
       stills: { wave: { sha256: sha256(waveStill) }, reading: { sha256: sha256(readingPath) } },
-      encode: { bits_per_second: encoded.bits, args: encoded.args },
+      encode: { bits_per_second: encoded.bits, attempts: encoded.attempts, args: encoded.args },
       recapture: recaptured,
       wave_peak_frame: peak,
       wave_peak_lift: first.lifts[peak],
