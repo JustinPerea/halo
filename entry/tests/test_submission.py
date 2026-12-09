@@ -354,7 +354,7 @@ class FillTests(Case):
                 "agents": [{"name": "Claude Code", "model": "Claude Opus 5.5"}],
                 "limitations": "One model and one language.", "branch": "work",
                 "what_changed": "A LoRA adapter trained on generated lines.",
-                "images": "Training runs in image A, the eval in image B"}
+                "runtime": "Training runs in image A, the eval in image B"}
         rc = fill.main(self.fill_argv(full, final_review=True))
         self.assertEqual(rc, 0)
         rc = check.main(["--manifest", self.manifest, "--description", self.md, "--template", self.template,

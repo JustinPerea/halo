@@ -64,9 +64,9 @@ from submission.manifest import ManifestError, load, set_values  # noqa: E402
 
 SETTINGS_PATH = os.path.join(HERE, "settings.json")
 # Fixed text with the launch lines the eval printed (fill.launch_lines); check.py looks for both.
-EVAL_SERVER_NOTE = ("Leave `VLLM_SERVER_URL` unset: the eval starts its own vLLM servers, printing these lines (port "
-                    "as PORT, adapter as its Hub repository):")
-DESCRIPTION_ONLY = {"about", "recipe", "branch", "what_changed", "images"}  # settings keys that fill no manifest field
+EVAL_SERVER_NOTE = ("Leave `VLLM_SERVER_URL` unset: the eval starts its vLLM servers, printing these lines (port as "
+                    "PORT, adapter as Hub repository):")
+DESCRIPTION_ONLY = {"about", "recipe", "branch", "what_changed", "runtime"}  # settings keys that fill no manifest field
 TRAIN_CONFIG = os.path.join(ENTRY, "train", "sft_feeling_lines_lora_ministral3.yaml")
 SETTABLE = {  # settings.json key -> manifest key
     "track": "track", "partner_tracks": "partner_tracks", "title": "title", "description": "description",
@@ -258,8 +258,8 @@ def description(md: str, m: dict, settings: dict, check: dict, launch: list | No
         after = []
         if run["minutes"] is not None:
             after.append(f"about {fmt(run['minutes'])} minutes")
-        if settings.get("images"):
-            after.append(settings["images"])
+        if settings.get("runtime"):
+            after.append(settings["runtime"])
         tail = ("\n\n" + ". ".join(after) + ".") if after else ""
         body = f"```bash\n{run['command']}\n```{tail}"
         ev = (m.get("finetune") or {}).get("eval_command")
