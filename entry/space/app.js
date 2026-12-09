@@ -2,10 +2,12 @@ import * as THREE from './vendor/three/three.webgpu.js';
 import { abs, float, instancedBufferAttribute, select, smoothstep, uv, vec3 } from './vendor/three/three.tsl.js';
 import { loadData } from './loader.js';
 import { renderLegend } from './legend.js';
+import { advancePlayhead, jumpPlayhead, settled } from './playhead.js';
 import { advect, makeField, makeTracers, seededRandom } from './field.js';
 
 const params = new URLSearchParams(location.search);
 const SHOWN_STEP = 15;
+const PLAY_HOLD_SECONDS = 1.2;
 const NONE_U8 = 255;
 const TRACERS = 30000;
 const TRACER_PX = 2;
@@ -244,15 +246,72 @@ function pick(camera, attrs, width, height, mx, my) {
   return best;
 }
 
+/* Per-step mean movement of the 300 lines, from the real positions: the distance between consecutive step means. */
+function stepMovement(data, offsets) {
+  const steps = data.schema.codes.steps.length;
+  const start = offsets[3];
+  const means = [];
+  for (let s = 0; s < steps; s += 1) {
+    const m = [0, 0, 0];
+    for (let j = 0; j < LINES; j += 1) for (let k = 0; k < 3; k += 1) m[k] += data.positions[3 * (start + s * LINES + j) + k] / LINES;
+    means.push(m);
+  }
+  return means.slice(1).map((m, s) => Math.hypot(m[0] - means[s][0], m[1] - means[s][1], m[2] - means[s][2]));
+}
+
+function wireControls(data) {
+  const steps = data.schema.codes.steps;
+  const slider = document.getElementById('step');
+  const bars = document.getElementById('bars');
+  const barsText = document.getElementById('bars-text');
+  const label = document.getElementById('step-label');
+  slider.max = String(steps.length - 1);
+  slider.value = String(steps.length - 1);
+  document.getElementById('step-first').textContent = `step ${steps[0]}`;
+  document.getElementById('step-last').textContent = `step ${steps[steps.length - 1]}`;
+  const moved = stepMovement(data, offsetsOf(data.schema));
+  const top = Math.max(...moved);
+  const barEls = moved.map((distance, s) => {
+    const bar = document.createElement('div');
+    bar.className = 'bar';
+    bar.style.height = `${Math.max(2, (distance / top) * 100)}%`;
+    bars.appendChild(bar);
+    const item = document.createElement('li');
+    item.textContent = `step ${steps[s]} to step ${steps[s + 1]}: mean movement ${distance.toFixed(2)}`;
+    barsText.appendChild(item);
+    return bar;
+  });
+  return {
+    slider,
+    play: document.getElementById('play'),
+    pause: document.getElementById('pause'),
+    show(h, target) {
+      const nearest = Math.round(h);
+      slider.value = String(target);
+      slider.setAttribute('aria-valuetext', `step ${steps[target]}`);
+      label.textContent = String(steps[nearest]);
+      const pair = Math.min(Math.floor(h), barEls.length - 1);
+      barEls.forEach((bar, i) => bar.classList.toggle('current', i === pair));
+    },
+  };
+}
+
 async function main() {
   const data = await loadData();
   const offsets = offsetsOf(data.schema);
   const attrs = buildAttributes(data, offsets);
   const registry = [];
   const checking = params.get('check') === '1';
-  const state = { ready: false, backend: null, count: data.schema.N, selected: -1, paused: false, step: SHOWN_STEP };
+  const reducedQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
+  const state = { ready: false, backend: null, count: data.schema.N, selected: -1, step: SHOWN_STEP, target: SHOWN_STEP };
+  let paused = reducedQuery.matches;
+  let playing = false;
+  let hold = 0;
+  const head = { x: SHOWN_STEP, v: 0 };
+  const lastStep = data.schema.codes.steps.length - 1;
   showStep(data, attrs, state.step);
-  placeLines(data, attrs, state.step);
+  placeLines(data, attrs, head.x);
+  const controls = wireControls(data);
   renderLegend(document.getElementById('legend'), data.encoding, data.palette, data.schema);
 
   const renderer = new THREE.WebGPURenderer({ canvas, antialias: true, forceWebGL: params.get('renderer') === 'webgl' });
@@ -332,14 +391,104 @@ async function main() {
     };
   }
 
+  function syncButtons() {
+    controls.pause.setAttribute('aria-pressed', String(paused));
+    controls.pause.textContent = paused ? 'Resume' : 'Pause';
+    controls.play.textContent = playing ? 'Stop playing' : 'Play steps';
+  }
+
+  function setTarget(i) {
+    state.target = Math.max(0, Math.min(lastStep, Math.round(i)));
+  }
+
+  controls.slider.addEventListener('input', () => {
+    playing = false;
+    setTarget(Number(controls.slider.value));
+    syncButtons();
+  });
+  controls.pause.addEventListener('click', () => {
+    paused = !paused;
+    if (paused) playing = false;
+    syncButtons();
+  });
+  controls.play.addEventListener('click', () => {
+    if (playing) {
+      playing = false;
+    } else {
+      paused = false;
+      playing = true;
+      hold = 0;
+      if (state.target === lastStep) {
+        setTarget(0);
+        if (reducedQuery.matches) jumpPlayhead(head, 0);
+      }
+    }
+    syncButtons();
+  });
+  syncButtons();
+
+  function setPickable() {
+    const on = settled(head, state.target) && Math.round(head.x) === state.step ? 1 : 0;
+    for (let j = 0; j < LINES; j += 1) attrs.pickable[data.schema.N + j] = on;
+  }
+
+  function changeStep(step) {
+    state.step = step;
+    showStep(data, attrs, step);
+    points.size.needsUpdate = true;
+    points.color.needsUpdate = true;
+    points.presence.needsUpdate = true;
+    state.selected = -1;
+    ring.hidden = true;
+    metaEl.textContent = 'Hover a point to read its line.';
+    textEl.textContent = '';
+  }
+
+  if (checking) {
+    state.playhead = () => head.x;
+    state.setStep = (i) => {
+      playing = false;
+      setTarget(i);
+      if (reducedQuery.matches) jumpPlayhead(head, state.target);
+      syncButtons();
+    };
+    state.paused = () => paused;
+    state.settled = () => settled(head, state.target);
+  }
+
   let last = performance.now();
+  let shown = { h: NaN, target: NaN };
   renderer.setAnimationLoop((now) => {
     const dt = Math.min(0.1, (now - last) / 1000);
     last = now;
-    if (!state.paused) {
+    if (!paused) {
       advect(tracers, field, basePoints, dt, random);
       tracerDraw.posAttr.needsUpdate = true;
       tracerDraw.alphaAttr.needsUpdate = true;
+      if (playing && settled(head, state.target)) {
+        hold += dt;
+        if (hold >= PLAY_HOLD_SECONDS) {
+          hold = 0;
+          if (state.target < lastStep) setTarget(state.target + 1);
+          else playing = false;
+          syncButtons();
+        }
+      }
+    }
+    const before = head.x;
+    if (reducedQuery.matches) jumpPlayhead(head, state.target);
+    else if (!settled(head, state.target)) advancePlayhead(head, state.target, dt, lastStep);
+    else jumpPlayhead(head, state.target);
+    const nearest = Math.round(head.x);
+    if (nearest !== state.step) changeStep(nearest);
+    if (head.x !== before) {
+      placeLines(data, attrs, head.x);
+      points.position.needsUpdate = true;
+    }
+    setPickable();
+    if (shown.h !== head.x || shown.target !== state.target) {
+      shown = { h: head.x, target: state.target };
+      controls.show(head.x, state.target);
     }
     renderer.render(scene, camera);
   });

@@ -186,6 +186,26 @@ async function measureFps(page) {
   }));
 }
 
+async function checkReduced(browser, base, query, name, mode) {
+  const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1, reducedMotion: 'reduce' });
+  try {
+    const page = await context.newPage();
+    await page.goto(`${base}/index.html${query}`);
+    await page.waitForFunction(() => (window.__space && window.__space.ready) || window.__spaceError, null, { timeout: 90000 });
+    const startPaused = await page.evaluate(() => window.__space.paused());
+    const before = await page.evaluate(() => window.__space.tracerChecksum());
+    await page.waitForTimeout(1000);
+    const after = await page.evaluate(() => window.__space.tracerChecksum());
+    await page.evaluate(() => window.__space.setStep(8));
+    const head = await page.evaluate(() => window.__space.playhead());
+    const ok = startPaused && before === after && head === 8;
+    console.log(`${ok ? 'REDUCED_OK' : 'REDUCED_FAIL'} ${name} ${mode} startPaused=${startPaused} unchanged=${before === after} playhead=${head}`);
+    return ok;
+  } finally {
+    await context.close();
+  }
+}
+
 async function runOne({ pw, name, spec, mode, base, args, schema, seeds, expectedText, inline }) {
   const launcher = pw[spec.launcher];
   const browser = await launcher.launch(launchOptions(spec));
@@ -221,6 +241,16 @@ async function runOne({ pw, name, spec, mode, base, args, schema, seeds, expecte
       console.log(`MOTION ${name} ${mode} moved=${before !== after}`);
       if (before === after) result.noMotion = true;
     }
+    if (args.pause) {
+      await page.click('#pause');
+      const before = await page.evaluate(() => window.__space.tracerChecksum());
+      await page.waitForTimeout(1000);
+      const after = await page.evaluate(() => window.__space.tracerChecksum());
+      const paused = await page.evaluate(() => window.__space.paused());
+      if (paused && before === after) console.log(`PAUSE_OK ${name} ${mode}`);
+      else { console.log(`PAUSE_FAIL ${name} ${mode} paused=${paused} unchanged=${before === after}`); result.noPause = true; }
+      await page.click('#pause');
+    }
     if (args.channels) {
       const encoding = JSON.parse(fs.readFileSync(path.join(here, '..', 'encoding.json'), 'utf8'));
       if (!(await checkChannels(page, args, schema, encoding, name, mode))) result.noChannels = true;
@@ -243,8 +273,17 @@ async function runOne({ pw, name, spec, mode, base, args, schema, seeds, expecte
       if (selected !== index) console.log(`HOVER_NEAR ${name} ${mode} ${set} wanted ${index} picked ${selected}`);
     }
     result.hits = hits;
+    if (args.tag === 'motion') {
+      for (const [index, step] of [[0, 0], [1, 8]]) {
+        await page.evaluate((i) => window.__space.setStep(i), index);
+        await page.waitForFunction(() => window.__space.settled(), null, { timeout: 30000 });
+        await page.waitForTimeout(300);
+        await page.screenshot({ path: path.join(shotDir, `motion-${name}-step${step}.png`) });
+      }
+    }
+    if (args.reduced && !(await checkReduced(browser, base, query, name, mode))) result.noReduced = true;
     result.stray = stray;
-    result.ok = !result.noMotion && !result.noChannels && hits === seeds.length && png.length > 15000 && stray.length === 0 && result.count === schema.N;
+    result.ok = !result.noMotion && !result.noChannels && !result.noPause && !result.noReduced && hits === seeds.length && png.length > 15000 && stray.length === 0 && result.count === schema.N;
   } finally {
     await browser.close();
   }
