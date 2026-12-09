@@ -19,6 +19,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const home = os.homedir();
 const pwRoot = process.env.HALO_VIS_PW || path.join(home, '.cache/halo-vis/browsers');
 const MIN_FPS = 30;
+const SOFTWARE_SHOT_MS = 240000; // a software renderer takes seconds a frame; its one screenshot waits for several
 
 function parseArgs(argv) {
   const out = { builds: 'default,notrain', engines: 'all', modes: 'auto,webgl', 'inline-engines': '' };
@@ -75,7 +76,7 @@ async function runCell({ pw, engineName, spec, mode, build, base, args, schema, 
     if (!cell.judged) {
       cell.load = os.loadavg()[0];
       cell.fps = await measureFrames(page);
-      await page.screenshot({ path: path.join(args.shots, `${tag}.png`) });
+      await page.screenshot({ path: path.join(args.shots, `${tag}.png`), timeout: SOFTWARE_SHOT_MS });
       console.log(`CELL ${tag} version=${cell.version} backend=${cell.backend} fps=${cell.fps} load=${cell.load.toFixed(2)} (not judged)`);
       return cell;
     }
