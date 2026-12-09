@@ -63,7 +63,7 @@ export function renderAbout(root, n) {
 
   root.appendChild(el('h2', 'Where it comes from'));
   const sources = el('dl');
-  definition(sources, 'Training rows', `${text(n.dataset.repo)}, revision ${text(n.dataset.revision)}, file ${text(n.dataset.path)} with sha256 ${text(n.dataset.sha256)}, ${text(n.dataset.rows)} rows`);
+  definition(sources, 'Training rows', `${text(n.dataset.repo)}, revision ${text(n.dataset.revision)}, file ${text(n.dataset.path)} with checksum ${text(n.dataset.sha256)}, ${text(n.dataset.rows)} rows`);
   definition(sources, 'Base model', `${text(n.models.base)}, revision ${text(n.models.base_revision)}`);
   definition(sources, 'Tuned model', `adapter ${text(n.models.adapter)}, commit ${text(n.models.adapter_commit)}, checkpoint at step ${text(n.models.adapter_checkpoint)}`);
   root.appendChild(sources);

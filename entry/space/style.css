@@ -20,15 +20,21 @@ body {
 #ring {
   position: absolute; left: 0; top: 0; width: 18px; height: 18px; margin: -9px 0 0 -9px;
   border: 1px solid var(--text); border-radius: 50%; pointer-events: none;
+  opacity: 0; transition: opacity 0.35s linear(0, 0.12, 0.34, 0.56, 0.73, 0.85, 0.93, 0.97, 1);
 }
-#ring[hidden] { display: none; }
+#ring.on { opacity: 1; }
+@media (prefers-reduced-motion: reduce) { #ring { transition: none; } }
 #panel {
   flex: 0 0 360px; max-width: 40vw; padding: 24px; overflow-y: auto;
   background: var(--panel); border-left: 1px solid var(--rule);
 }
 #panel h1 { margin: 0 0 16px; font-size: 20px; font-weight: 600; line-height: 1.25; }
-#meta { margin: 0 0 12px; font-size: 14px; color: var(--text-2); }
-#reading-text { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+#reading p { margin: 0; overflow-wrap: anywhere; }
+#meta { margin-bottom: 12px; font-size: 14px; color: var(--text-2); }
+#reading-text { white-space: pre-wrap; }
+#reading-detail, #reading-judge, #reading-clause { margin-top: 12px; font-size: 14px; color: var(--text-2); }
+#reading-judge, #reading-clause { margin-top: 4px; }
+#reading-clause:empty, #reading-judge:empty, #reading-detail:empty { display: none; }
 #legend, #about { margin: 24px 0 0; padding-top: 16px; border-top: 1px solid var(--rule); }
 #legend h2, #about h2 { margin: 20px 0 8px; font-size: 14px; font-weight: 600; line-height: 1.4; }
 #legend h2:first-child, #about h2:first-child { margin-top: 0; }

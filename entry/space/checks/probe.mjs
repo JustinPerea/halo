@@ -15,10 +15,10 @@ const home = os.homedir();
 const pwRoot = process.env.HALO_VIS_PW || path.join(home, '.cache/halo-vis/browsers');
 const cacheRoot = process.env.PLAYWRIGHT_BROWSERS_PATH || path.join(home, 'Library/Caches/ms-playwright');
 const shotDir = path.join(home, '.cache/halo-vis/viz/shots');
-const HELD = 'The training text is held until the dataset is public.';
+const HELD = "This training row's text is held until the dataset is public.";
 const SHOWN_STEP = 15;
 
-const FLAGS = new Set(['motion', 'reduced', 'pause', 'channels', 'copy', 'hover', 'keys']);
+const FLAGS = new Set(['motion', 'reduced', 'pause', 'channels', 'copy', 'hover', 'keys', 'shots']);
 
 function parseArgs(argv) {
   const out = { engines: 'all', modes: 'auto,webgl', tag: 'probe' };
@@ -156,6 +156,195 @@ async function checkChannels(page, args, schema, encoding, name, mode) {
   }
   console.log(`CHANNELS_OK ${name} ${mode}`);
   return true;
+}
+
+const SAMPLES = 12;
+const CROWDED_PX = 1.5; // a sample must be told apart from every other drawn point by more than the pointer's rounding
+const MIN_HOVER_HITS = 8;
+
+function build(args) {
+  return fs.existsSync(path.join(args.export, 'text_train.json')) ? 'default' : 'notrain';
+}
+
+/* SAMPLES seeded points of one group that the page draws on screen (project() answers inside the canvas). */
+async function sampleOnScreen(page, pool, rand) {
+  const out = [];
+  const order = pool.slice();
+  for (let i = order.length - 1; i > 0; i -= 1) {
+    const j = Math.floor(rand() * (i + 1));
+    [order[i], order[j]] = [order[j], order[i]];
+  }
+  for (const index of order) {
+    const at = await page.evaluate((i) => window.__space.project(i), index);
+    if (at && at.x > 4 && at.y > 4 && at.x < 900 && at.y < 580 && !(await page.evaluate(([i, px]) => window.__space.crowded(i, px), [index, CROWDED_PX]))) out.push({ index, at });
+    if (out.length === SAMPLES) break;
+  }
+  return out;
+}
+
+/* Review shots at the page's own size: first frame, a selected training row, a checkpoint line at step 8, the legend. */
+async function takeShots(page, args, schema, name) {
+  const setOf = readU8(args.export, 'attr_set.u8');
+  const stepOf = readU8(args.export, 'attr_step.u8');
+  const shot = (state) => path.join(shotDir, `review-${state}-${name}.png`);
+  await page.waitForTimeout(1500);
+  await page.screenshot({ path: shot('first-frame') });
+  const rand = seededRandom(99);
+  const train = [];
+  for (let i = 0; i < schema.N; i += 1) if (setOf[i] === 0) train.push(i);
+  const [t] = await sampleOnScreen(page, train, rand);
+  await page.mouse.click(t.at.x, t.at.y);
+  await page.waitForTimeout(500);
+  await page.screenshot({ path: shot('training-row') });
+  await page.keyboard.press('Escape');
+  await page.evaluate((i) => window.__space.setStep(i), schema.codes.steps.indexOf(8));
+  await page.waitForFunction(() => window.__space.settled(), null, { timeout: 30000 });
+  await page.waitForTimeout(300);
+  const ck = [];
+  for (let i = 0; i < schema.N; i += 1) if (setOf[i] === 3 && stepOf[i] === schema.codes.steps.indexOf(8)) ck.push(i);
+  const [c] = await sampleOnScreen(page, ck, rand);
+  await page.mouse.click(c.at.x, c.at.y);
+  await page.waitForTimeout(500);
+  await page.screenshot({ path: shot('checkpoint-step-8') });
+  await page.keyboard.press('Escape');
+  await page.evaluate(() => document.getElementById('legend').scrollIntoView());
+  await page.waitForTimeout(300);
+  await page.screenshot({ path: shot('legend') });
+  await page.evaluate(() => document.getElementById('about').scrollIntoView());
+  await page.waitForTimeout(300);
+  await page.screenshot({ path: shot('about') });
+  console.log(`SHOTS_OK ${name}`);
+}
+
+async function resetStep(page) {
+  await page.evaluate((i) => window.__space.setStep(i), SHOWN_STEP);
+  await page.waitForFunction(() => window.__space.settled(), null, { timeout: 30000 });
+  await page.waitForTimeout(200);
+}
+
+async function hoverAt(page, at) {
+  await page.mouse.move(at.x - 3, at.y - 3);
+  await page.mouse.move(at.x, at.y, { steps: 3 });
+  await page.waitForTimeout(60);
+  return page.evaluate(() => ({ selected: window.__space.selected, shown: document.getElementById('reading-text').textContent }));
+}
+
+/* Hover seeded samples of five groups; the panel must show the export's text for whatever got selected. */
+async function checkHover(page, args, schema, expectedText, name, mode) {
+  const setOf = readU8(args.export, 'attr_set.u8');
+  const stepOf = readU8(args.export, 'attr_step.u8');
+  const steps = schema.codes.steps;
+  const label = build(args);
+  const rand = seededRandom(20261210);
+  const groups = [
+    { label: 'train', set: 0, step: null }, { label: 'base', set: 1, step: null }, { label: 'tuned', set: 2, step: null },
+    { label: 'checkpoint8', set: 3, step: steps.indexOf(8) }, { label: 'checkpoint116', set: 3, step: steps.indexOf(116) },
+  ];
+  let ok = true;
+  for (const g of groups) {
+    if (g.step !== null) {
+      await page.evaluate((i) => window.__space.setStep(i), g.step);
+      await page.waitForFunction(() => window.__space.settled(), null, { timeout: 30000 });
+      await page.waitForTimeout(200);
+    }
+    const pool = [];
+    for (let i = 0; i < schema.N; i += 1) if (setOf[i] === g.set && (g.step === null || stepOf[i] === g.step)) pool.push(i);
+    const samples = await sampleOnScreen(page, pool, rand);
+    let hits = 0;
+    let wrongText = 0;
+    for (const { index, at } of samples) {
+      const got = await hoverAt(page, at);
+      if (got.selected >= 0 && got.shown !== expectedText(got.selected)) wrongText += 1;
+      if (got.selected >= 0 && setOf[got.selected] === g.set && got.shown === expectedText(got.selected)) hits += 1;
+    }
+    if (samples.length < SAMPLES || hits < MIN_HOVER_HITS || wrongText) ok = false;
+    console.log(`HOVER ${name} ${mode} ${label} ${g.label} hits=${hits}/${samples.length}${wrongText ? ` WRONG_TEXT=${wrongText}` : ''}`);
+    await page.mouse.move(2, 2);
+  }
+  await resetStep(page);
+  if (label === 'notrain') {
+    const index = pickTrain(schema);
+    const at = await page.evaluate((i) => window.__space.project(i), index);
+    if (at) {
+      const got = await hoverAt(page, at);
+      const reading = await page.evaluate(() => window.__space.readingText());
+      const noRowText = got.selected < 0 || got.shown === HELD;
+      console.log(`${noRowText && reading.includes('held until the dataset is public') ? 'HELD_OK' : 'HELD_FAIL'} ${name} ${mode} ${label}`);
+      if (!noRowText) ok = false;
+    }
+  }
+  return ok;
+}
+
+function pickTrain(schema) {
+  return Math.floor(schema.counts.train * 0.37);
+}
+
+/* Click one sample per set: the click keeps the point, its reading survives the pointer leaving, and the status region holds its sentence. */
+async function checkTap(page, args, schema, name, mode) {
+  const setOf = readU8(args.export, 'attr_set.u8');
+  const stepOf = readU8(args.export, 'attr_step.u8');
+  await page.evaluate(() => window.__space.setStep(15));
+  await page.waitForFunction(() => window.__space.settled(), null, { timeout: 30000 });
+  await page.waitForTimeout(200);
+  const rand = seededRandom(7);
+  let ok = true;
+  for (let set = 0; set < 4; set += 1) {
+    const pool = [];
+    for (let i = 0; i < schema.N; i += 1) if (setOf[i] === set && (set !== 3 || stepOf[i] === 15)) pool.push(i);
+    const [sample] = await sampleOnScreen(page, pool, rand);
+    if (!sample) { ok = false; continue; }
+    await page.mouse.move(sample.at.x, sample.at.y);
+    await page.mouse.click(sample.at.x, sample.at.y);
+    await page.waitForTimeout(60);
+    const kept = await page.evaluate(() => ({ selected: window.__space.selected, kept: window.__space.kept, reading: window.__space.readingText(), live: window.__space.live() }));
+    await page.mouse.move(2, 2);
+    await page.mouse.move(620, 330, { steps: 4 });
+    await page.waitForTimeout(80);
+    const after = await page.evaluate(() => ({ selected: window.__space.selected, reading: window.__space.readingText() }));
+    const same = kept.selected >= 0 && kept.kept && after.selected === kept.selected && after.reading === kept.reading;
+    const live = kept.live === (await page.evaluate((i) => window.__space.sentenceOf(i), kept.selected));
+    if (!same || !live) { ok = false; console.log(`TAP_FAIL ${name} ${mode} set ${set}: kept=${kept.kept} stays=${same} live=${live}`); }
+    await page.keyboard.press('Escape');
+  }
+  console.log(`${ok ? 'TAP_OK' : 'TAP_FAIL'} ${name} ${mode}`);
+  await resetStep(page);
+  return ok;
+}
+
+/* Keyboard path: Tab reaches the field, an arrow selects, a second arrow moves on screen the right way, Enter keeps, the live region has the sentence, Escape clears, ] steps. */
+async function checkKeys(page, args, schema, name, mode) {
+  await page.mouse.move(2, 2);
+  await page.evaluate(() => window.__space.setStep(3));
+  await page.waitForFunction(() => window.__space.settled(), null, { timeout: 30000 });
+  await page.keyboard.press('Tab');
+  const focused = await page.evaluate(() => document.activeElement && document.activeElement.id);
+  await page.keyboard.press('ArrowRight');
+  const first = await page.evaluate(() => window.__space.selected);
+  const firstAt = first >= 0 ? await page.evaluate((i) => window.__space.project(i), first) : null;
+  await page.keyboard.press('ArrowRight');
+  const second = await page.evaluate(() => window.__space.selected);
+  const secondAt = second >= 0 ? await page.evaluate((i) => window.__space.project(i), second) : null;
+  const movedRight = firstAt && secondAt && secondAt.x > firstAt.x && second !== first;
+  await page.keyboard.press('Enter');
+  const kept = await page.evaluate(() => window.__space.kept);
+  const live = await page.evaluate(() => window.__space.live());
+  const want = await page.evaluate((i) => window.__space.sentenceOf(i), second);
+  const sentenceOk = live === want && /[Ff]eeling/.test(live) && /[Aa]sked strength/.test(live) && /[Jj]udge/.test(live);
+  const reading = await page.evaluate(() => window.__space.readingText());
+  const clause = schema.judge.status.replace(/^\[/, '').replace(/\]$/, '');
+  const hasValue = reading.includes('Judge value');
+  const shown = reading.includes('Feeling') && reading.includes('Asked strength') && (hasValue ? reading.includes(clause) : /no judge value/.test(reading));
+  await page.screenshot({ path: path.join(shotDir, `reading-${build(args)}-${name}.png`) });
+  await page.keyboard.press('Escape');
+  const cleared = await page.evaluate(() => window.__space.selected === -1);
+  await page.keyboard.press(']');
+  await page.waitForFunction(() => window.__space.settled(), null, { timeout: 30000 });
+  const target = await page.evaluate(() => window.__space.playhead());
+  await resetStep(page);
+  const ok = focused === 'field' && first >= 0 && movedRight && kept && sentenceOk && shown && cleared && Math.abs(target - 4) < 0.01;
+  console.log(`${ok ? 'KEYS_OK' : 'KEYS_FAIL'} ${name} focused=${focused} first=${first} second=${second} movedRight=${!!movedRight} kept=${kept} live=${sentenceOk} panel=${shown} cleared=${cleared} playhead=${target}`);
+  return ok;
 }
 
 const DIGITS = /\d+(?:\.\d+)?/g;
@@ -298,6 +487,10 @@ async function runOne({ pw, name, spec, mode, base, args, schema, seeds, expecte
       if (!(await checkChannels(page, args, schema, encoding, name, mode))) result.noChannels = true;
     }
     if (args.copy && !(await checkCopy(page, args, name, mode))) result.noCopy = true;
+    if (args.shots) await takeShots(page, args, schema, name);
+    if (args.keys && !(await checkKeys(page, args, schema, name, mode))) result.noKeys = true;
+    if (args.hover && !(await checkHover(page, args, schema, expectedText, name, mode))) result.noHover = true;
+    if (args.hover && !(await checkTap(page, args, schema, name, mode))) result.noTap = true;
     result.fps = await measureFps(page);
     const shot = path.join(shotDir, `${args.tag}-${name}-${mode}.png`);
     const png = await page.screenshot({ path: shot });
@@ -326,7 +519,7 @@ async function runOne({ pw, name, spec, mode, base, args, schema, seeds, expecte
     }
     if (args.reduced && !(await checkReduced(browser, base, query, name, mode))) result.noReduced = true;
     result.stray = stray;
-    result.ok = !result.noCopy && !result.noMotion && !result.noChannels && !result.noPause && !result.noReduced && hits === seeds.length && png.length > 15000 && stray.length === 0 && result.count === schema.N;
+    result.ok = !result.noCopy && !result.noKeys && !result.noHover && !result.noTap && !result.noMotion && !result.noChannels && !result.noPause && !result.noReduced && hits === seeds.length && png.length > 15000 && stray.length === 0 && result.count === schema.N;
   } finally {
     await browser.close();
   }

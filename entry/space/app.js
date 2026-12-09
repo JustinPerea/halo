@@ -3,6 +3,8 @@ import { abs, float, instancedBufferAttribute, select, smoothstep, uv, vec3 } fr
 import { loadData } from './loader.js';
 import { renderLegend } from './legend.js';
 import { renderAbout } from './about.js';
+import { ARROWS, neighbour, pick, projectPoint } from './pick.js';
+import { describe, offsetsOf, readingText, setOf, showReading, textOf } from './reading.js';
 import { advancePlayhead, jumpPlayhead, settled } from './playhead.js';
 import { advect, makeField, makeTracers, seededRandom } from './field.js';
 
@@ -15,53 +17,15 @@ const TRACER_PX = 2;
 
 const canvas = document.getElementById('field');
 const ring = document.getElementById('ring');
-const metaEl = document.getElementById('meta');
-const textEl = document.getElementById('reading-text');
+const reading = {
+  meta: document.getElementById('meta'),
+  text: document.getElementById('reading-text'),
+  detail: document.getElementById('reading-detail'),
+  judge: document.getElementById('reading-judge'),
+  clause: document.getElementById('reading-clause'),
+};
+const liveEl = document.getElementById('live');
 const backendEl = document.getElementById('backend');
-
-function offsetsOf(schema) {
-  const starts = [];
-  let at = 0;
-  for (const set of schema.codes.set) {
-    starts.push(at);
-    at += schema.counts[set];
-  }
-  return starts;
-}
-
-function setOf(offsets, i) {
-  let s = 0;
-  while (s + 1 < offsets.length && i >= offsets[s + 1]) s += 1;
-  return s;
-}
-
-function textOf(data, offsets, i) {
-  const s = setOf(offsets, i);
-  const local = i - offsets[s];
-  if (s === 0) return data.texts.train ? data.texts.train[local] : null;
-  if (s === 3) return data.texts.checkpoints[local];
-  return data.texts.eval[i - offsets[1]];
-}
-
-function metaOf(data, offsets, i) {
-  const { codes } = data.schema;
-  const s = setOf(offsets, i);
-  const feeling = data.attrs.feeling[i];
-  const strength = data.attrs.strength[i];
-  const judge = data.attrs.judge[i];
-  const parts = [];
-  if (s === 0) {
-    parts.push(`training row ${i - offsets[0]}`);
-  } else if (s === 3) {
-    parts.push(`checkpoint line, step ${codes.steps[data.attrs.step[i]]}`);
-  } else {
-    parts.push(`${codes.set[s]} model line`);
-  }
-  if (feeling < codes.feeling.length) parts.push(`feeling ${codes.feeling[feeling]}`);
-  if (strength < codes.strength.length) parts.push(`asked strength ${codes.strength[strength]}`);
-  if (judge !== NONE_U8) parts.push(`judge ${((judge / 254) * 4).toFixed(1)} of 4`);
-  return parts.join(', ');
-}
 
 const LINES = 300;
 
@@ -210,41 +174,13 @@ function frameCamera(camera, positions) {
   camera.updateProjectionMatrix();
 }
 
-const projection = new THREE.Matrix4();
+const viewProjection = new THREE.Matrix4();
 
-function project(camera, positions, i, width, height) {
+/* The camera's view-projection as the 16 column-major numbers pick.js reads. */
+function matrixOf(camera) {
   camera.updateMatrixWorld();
-  projection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
-  const m = projection.elements;
-  const x = positions[3 * i];
-  const y = positions[3 * i + 1];
-  const z = positions[3 * i + 2];
-  const w = m[3] * x + m[7] * y + m[11] * z + m[15];
-  if (w <= 0) return null;
-  return {
-    x: ((m[0] * x + m[4] * y + m[8] * z + m[12]) / w * 0.5 + 0.5) * width,
-    y: (1 - ((m[1] * x + m[5] * y + m[9] * z + m[13]) / w * 0.5 + 0.5)) * height,
-    w,
-  };
-}
-
-function pick(camera, attrs, width, height, mx, my) {
-  let best = -1;
-  let bestScore = Infinity;
-  for (let i = 0; i < attrs.pickable.length; i += 1) {
-    if (!attrs.pickable[i]) continue;
-    const at = project(camera, attrs.position, i, width, height);
-    if (!at) continue;
-    const reach = Math.max(8, attrs.size[i] / 2 + 4);
-    const d2 = (at.x - mx) ** 2 + (at.y - my) ** 2;
-    if (d2 > reach * reach) continue;
-    const score = d2 + 1e-3 * at.w;
-    if (score < bestScore) {
-      bestScore = score;
-      best = i;
-    }
-  }
-  return best;
+  viewProjection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+  return viewProjection.elements;
 }
 
 /* Per-step mean movement of the 300 lines, from the real positions: the distance between consecutive step means. */
@@ -304,7 +240,7 @@ async function main() {
   const registry = [];
   const checking = params.get('check') === '1';
   const reducedQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
-  const state = { ready: false, backend: null, count: data.schema.N, selected: -1, step: SHOWN_STEP, target: SHOWN_STEP };
+  const state = { ready: false, backend: null, count: data.schema.N, selected: -1, kept: false, step: SHOWN_STEP, target: SHOWN_STEP };
   let paused = reducedQuery.matches;
   let playing = false;
   let hold = 0;
@@ -350,24 +286,61 @@ async function main() {
     camera.updateProjectionMatrix();
   }
 
-  function choose(slot) {
+  const canvasSize = () => {
+    const rect = canvas.getBoundingClientRect();
+    return [rect.width, rect.height];
+  };
+
+  function placeRing() {
+    const slot = state.selected >= 0 ? slotOf(state.selected) : -1;
+    const [width, height] = canvasSize();
+    const at = slot >= 0 ? projectPoint(matrixOf(camera), attrs.position, slot, width, height) : null;
+    if (!at) {
+      ring.classList.remove('on');
+      return;
+    }
+    ring.style.transform = `translate(${at.x}px, ${at.y}px)`;
+    ring.classList.add('on');
+  }
+
+  function clearSelection() {
+    state.selected = -1;
+    state.kept = false;
+    showReading(reading, null);
+    ring.classList.remove('on');
+  }
+
+  /* announce: keyboard and tap selections are read once by the status region; hover is not. */
+  function choose(slot, announce) {
     const i = dataIndexOf(slot);
     state.selected = i;
-    const text = textOf(data, offsets, i);
-    metaEl.textContent = metaOf(data, offsets, i);
-    textEl.textContent = text === null ? 'The training text is held until the dataset is public.' : text;
-    const rect = canvas.getBoundingClientRect();
-    const at = project(camera, attrs.position, slot, rect.width, rect.height);
-    ring.hidden = false;
-    ring.style.transform = `translate(${at.x}px, ${at.y}px)`;
+    const r = describe(data, offsets, i);
+    showReading(reading, r);
+    if (announce) liveEl.textContent = r.sentence;
+    placeRing();
   }
 
   canvas.addEventListener('pointermove', (event) => {
+    if (state.kept) return;
     const rect = canvas.getBoundingClientRect();
-    const slot = pick(camera, attrs, rect.width, rect.height, event.clientX - rect.left, event.clientY - rect.top);
-    if (slot >= 0 && dataIndexOf(slot) !== state.selected) choose(slot);
+    const slot = pick(matrixOf(camera), attrs, rect.width, rect.height, event.clientX - rect.left, event.clientY - rect.top);
+    if (slot >= 0 && dataIndexOf(slot) !== state.selected) choose(slot, false);
   });
-  window.addEventListener('resize', resize);
+  canvas.addEventListener('click', (event) => {
+    const rect = canvas.getBoundingClientRect();
+    const slot = pick(matrixOf(camera), attrs, rect.width, rect.height, event.clientX - rect.left, event.clientY - rect.top);
+    canvas.focus({ preventScroll: true });
+    if (slot < 0) {
+      clearSelection();
+      return;
+    }
+    choose(slot, true);
+    state.kept = true;
+  });
+  window.addEventListener('resize', () => {
+    resize();
+    placeRing();
+  });
   resize();
 
   if (checking) {
@@ -376,10 +349,26 @@ async function main() {
       const slot = slotOf(i);
       if (slot < 0) return null;
       const rect = canvas.getBoundingClientRect();
-      const at = project(camera, attrs.position, slot, rect.width, rect.height);
+      const at = projectPoint(matrixOf(camera), attrs.position, slot, rect.width, rect.height);
       return at ? { x: rect.left + at.x, y: rect.top + at.y } : null;
     };
     state.textOf = (i) => textOf(data, offsets, i);
+    state.crowded = (i, px) => {
+      const slot = slotOf(i);
+      const [width, height] = canvasSize();
+      const m = matrixOf(camera);
+      const at = slot >= 0 ? projectPoint(m, attrs.position, slot, width, height) : null;
+      if (!at) return true;
+      for (let j = 0; j < attrs.pickable.length; j += 1) {
+        if (j === slot || !attrs.pickable[j]) continue;
+        const other = projectPoint(m, attrs.position, j, width, height);
+        if (other && Math.hypot(other.x - at.x, other.y - at.y) < px) return true;
+      }
+      return false;
+    };
+    state.readingText = () => readingText(reading);
+    state.live = () => liveEl.textContent;
+    state.sentenceOf = (i) => describe(data, offsets, i).sentence;
     state.channels = () => registry.map((r) => ({ ...r }));
     state.instanceValues = (i) => {
       const at = 3 * i;
@@ -408,10 +397,34 @@ async function main() {
     setTarget(Number(controls.slider.value));
     syncButtons();
   });
-  controls.pause.addEventListener('click', () => {
+  function togglePause() {
     paused = !paused;
     if (paused) playing = false;
     syncButtons();
+  }
+  controls.pause.addEventListener('click', togglePause);
+  canvas.addEventListener('keydown', (event) => {
+    if (event.altKey || event.ctrlKey || event.metaKey) return;
+    const dir = ARROWS[event.key];
+    if (dir) {
+      event.preventDefault();
+      const [width, height] = canvasSize();
+      const from = state.selected >= 0 ? slotOf(state.selected) : -1;
+      const slot = neighbour(matrixOf(camera), attrs, width, height, from, dir);
+      if (slot >= 0) choose(slot, true);
+    } else if (event.key === 'Enter') {
+      event.preventDefault();
+      if (state.selected >= 0) state.kept = true;
+    } else if (event.key === 'Escape') {
+      clearSelection();
+    } else if (event.key === '[' || event.key === ']') {
+      playing = false;
+      setTarget(state.target + (event.key === ']' ? 1 : -1));
+      syncButtons();
+    } else if (event.key === ' ') {
+      event.preventDefault();
+      togglePause();
+    }
   });
   controls.play.addEventListener('click', () => {
     if (playing) {
@@ -440,10 +453,7 @@ async function main() {
     points.size.needsUpdate = true;
     points.color.needsUpdate = true;
     points.presence.needsUpdate = true;
-    state.selected = -1;
-    ring.hidden = true;
-    metaEl.textContent = 'Hover a point to read its line.';
-    textEl.textContent = '';
+    if (state.selected >= 0 && setOf(offsets, state.selected) === 3) clearSelection();
   }
 
   if (checking) {
@@ -488,6 +498,7 @@ async function main() {
       points.position.needsUpdate = true;
     }
     setPickable();
+    if (state.selected >= 0 && head.x !== before) placeRing();
     if (shown.h !== head.x || shown.target !== state.target) {
       shown = { h: head.x, target: state.target };
       controls.show(head.x, state.target);
@@ -499,6 +510,6 @@ async function main() {
 }
 
 main().catch((error) => {
-  metaEl.textContent = `The field did not load: ${error.message}`;
+  reading.meta.textContent = `The field did not load: ${error.message}`;
   window.__spaceError = String(error);
 });

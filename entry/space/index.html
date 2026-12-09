@@ -10,8 +10,8 @@
 </head>
 <body>
 <main id="stage">
-  <canvas id="field" tabindex="0" role="group" aria-label="Field of points, one per line of text. Hover a point to read it."></canvas>
-  <div id="ring" hidden></div>
+  <canvas id="field" tabindex="0" role="group" aria-label="Field of points, one per line of text. Arrow keys move to the nearest point in that direction, Enter keeps the point, Escape clears it, the bracket keys step the training step, Space pauses or resumes the drift."></canvas>
+  <div id="ring"></div>
   <section id="controls" aria-label="Training step">
     <div class="row">
       <button id="play" type="button">Play steps</button>
@@ -21,14 +21,20 @@
     <input id="step" type="range" min="0" max="15" step="1" value="15">
     <div id="step-ends"><span id="step-first"></span><span id="step-last"></span></div>
     <div id="bars" aria-hidden="true"></div>
-    <p id="bars-caption">Bars: how far the 300 lines moved, on average, between neighbouring steps. Only the labelled steps were measured; between them the points glide.</p>
+    <p id="bars-caption">Bars: how far the checkpoint lines moved, on average, between neighbouring steps. Only the labelled steps were measured; between them the points glide.</p>
     <ul id="bars-text" class="visually-hidden"></ul>
   </section>
 </main>
 <aside id="panel">
   <h1>Feeling lines</h1>
-  <p id="meta">Hover a point to read its line.</p>
-  <p id="reading-text"></p>
+  <section id="reading" aria-label="The selected line">
+    <p id="meta">Hover a point, or use the arrow keys, to read its line.</p>
+    <p id="reading-text"></p>
+    <p id="reading-detail"></p>
+    <p id="reading-judge"></p>
+    <p id="reading-clause"></p>
+  </section>
+  <p id="live" class="visually-hidden" role="status" aria-live="polite" aria-atomic="true"></p>
   <section id="legend" aria-label="How to read the field"></section>
   <section id="about" aria-label="The data behind the field"></section>
   <p id="backend" hidden></p>

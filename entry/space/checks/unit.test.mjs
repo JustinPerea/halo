@@ -7,6 +7,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { advect, makeField, makeTracers, sampleField, seededRandom } from '../field.js';
 import { advancePlayhead, settled, stepSpring } from '../playhead.js';
+import { ARROWS, neighbour, pick, projectPoint } from '../pick.js';
 
 const stage = process.env.HALO_SPACE_STAGE || path.join(os.homedir(), '.cache/halo-vis/viz/space-build/default');
 const HZ = 60;
@@ -111,4 +112,53 @@ test('the field.json probes of the staged build re-sample in field.js within 1e-
     const got = sampleField(field, probe.pos[0], probe.pos[1], probe.pos[2]);
     for (let a = 0; a < 3; a += 1) assert.ok(Math.abs(got[a] - probe.expected[a]) < 1e-5, `${probe.pos}: ${got[a]} vs ${probe.expected[a]}`);
   }
+});
+
+/* pick.js: a flat view where x and y in [-1, 1] map to a 200 x 200 canvas (screen x = 100 + 100 x, y = 100 - 100 y). */
+const FLAT = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+
+function sprites(list) {
+  return {
+    position: new Float32Array(list.flatMap(([x, y]) => [x, y, 0])),
+    size: new Float32Array(list.map(([, , size]) => size ?? 4)),
+    pickable: new Uint8Array(list.map(([, , , on]) => (on === undefined ? 1 : on))),
+  };
+}
+
+test('pick takes the nearest pickable point inside its reach and nothing outside it', () => {
+  const attrs = sprites([[0, 0], [0.04, 0], [0.5, 0.5, 4, 0]]);
+  assert.equal(pick(FLAT, attrs, 200, 200, 103, 100), 1);
+  assert.equal(pick(FLAT, attrs, 200, 200, 99, 100), 0);
+  assert.equal(pick(FLAT, attrs, 200, 200, 150, 50), -1, 'a point that is not pickable is never taken');
+  assert.equal(pick(FLAT, attrs, 200, 200, 130, 100), -1, 'outside the reach');
+});
+
+test('the reach grows with the sprite size and never drops below eight pixels', () => {
+  const small = sprites([[0, 0, 4]]);
+  const large = sprites([[0, 0, 30]]);
+  assert.equal(pick(FLAT, small, 200, 200, 109, 100), -1);
+  assert.equal(pick(FLAT, small, 200, 200, 107, 100), 0);
+  assert.equal(pick(FLAT, large, 200, 200, 118, 100), 0);
+});
+
+test('neighbour walks to the nearest point within 45 degrees of the arrow', () => {
+  const attrs = sprites([[0, 0], [0.3, 0.02], [0.6, 0], [0.1, 0.4], [-0.3, 0], [0.2, -0.5, 4, 0], [0.0, 0.0]]);
+  assert.equal(neighbour(FLAT, attrs, 200, 200, 0, ARROWS.ArrowRight), 1);
+  assert.equal(neighbour(FLAT, attrs, 200, 200, 1, ARROWS.ArrowRight), 2);
+  assert.equal(neighbour(FLAT, attrs, 200, 200, 0, ARROWS.ArrowLeft), 4);
+  assert.equal(neighbour(FLAT, attrs, 200, 200, 0, ARROWS.ArrowUp), 3, 'screen up is a larger y here');
+  assert.equal(neighbour(FLAT, attrs, 200, 200, 2, ARROWS.ArrowRight), -1, 'nothing further right');
+  assert.equal(neighbour(FLAT, attrs, 200, 200, 0, ARROWS.ArrowDown), -1, 'the only point below is not pickable');
+});
+
+test('neighbour skips a point drawn on top of the selected one, and from nothing takes the point nearest the centre', () => {
+  const attrs = sprites([[0.5, 0], [0.5, 0], [0.9, 0], [0.45, 0.05]]);
+  assert.equal(neighbour(FLAT, attrs, 200, 200, 0, ARROWS.ArrowRight), 2);
+  assert.equal(neighbour(FLAT, attrs, 200, 200, -1, ARROWS.ArrowRight), 3);
+});
+
+test('projectPoint refuses a point behind the camera', () => {
+  const behind = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, -1, 0, 0, 0, -1];
+  assert.equal(projectPoint(behind, new Float32Array([0, 0, 0]), 0, 200, 200), null);
+  assert.deepEqual(projectPoint(FLAT, new Float32Array([0, 0, 0]), 0, 200, 200).x, 100);
 });
