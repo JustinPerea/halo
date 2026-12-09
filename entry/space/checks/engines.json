@@ -3,6 +3,7 @@
  "chrome": {"launcher": "chromium", "channel": "chrome", "expectedAutoBackend": "webgpu"},
  "firefox": {"launcher": "firefox", "revisionPath": "firefox-1578/firefox/Nightly.app/Contents/MacOS/firefox", "expectedAutoBackend": "webgl2"},
  "webkit": {"launcher": "webkit", "revisionPath": "webkit-2359/pw_run.sh", "expectedAutoBackend": "webgpu"},
+ "chromium-uncapped": {"launcher": "chromium", "args": ["--enable-unsafe-webgpu", "--use-angle=metal", "--disable-frame-rate-limit", "--disable-gpu-vsync"], "expectedAutoBackend": "webgpu"},
  "chromium-default": {"launcher": "chromium", "args": [], "expectedAutoBackend": "webgl2"},
  "all": ["chromium-webgpu", "chrome", "firefox", "webkit"]
 }

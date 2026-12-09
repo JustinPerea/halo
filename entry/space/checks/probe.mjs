@@ -648,11 +648,11 @@ export async function checkDrawnAtPick(page, args, schema, name, mode, stats = {
       const where = await page.evaluate((i) => window.__space.project(i), picked);
       await page.mouse.move(2, 2);
       const clip = clipAround(where, DRAWN_CLIP);
-      await page.evaluate(() => window.__space.isolateInstance(null));
+      await page.evaluate(() => window.__space.isolate(null));
       await frames(page, 3);
       const empty = await page.screenshot({ clip });
       const emptyAgain = await page.screenshot({ clip });
-      await page.evaluate((i) => window.__space.isolateInstance(i), picked);
+      await page.evaluate((i) => window.__space.isolate(i), picked);
       await frames(page, 3);
       const alone = await page.screenshot({ clip });
       await page.evaluate(() => window.__space.restoreInstances());
@@ -704,6 +704,147 @@ export async function checkBloom(page, name, mode) {
   const ok = ok0 && strength > 0 && withBloom > without;
   console.log(`${ok ? 'BLOOM_OK' : 'BLOOM_FAIL'} ${name} ${mode} module=${loaded.module} strength=${strength} with=${withBloom.toFixed(1)} without=${without.toFixed(1)}`);
   return { pass: ok, with: withBloom, without, strength, module: loaded.module };
+}
+
+const ADVECT_MAX_DELTA = 1e-5; // of the field's largest extent
+const ADVECT_MIN_AGREE = 0.999;
+const DRAWN_SAMPLES = 20;
+const CLIP_PX_TOLERANCE = 1e-3;
+const COLOUR_TOLERANCE = 3; // per 8-bit channel
+const COLOUR_CENTRE_PX = 0.5;
+const COLOUR_CLIP = 21;
+const STROKE_AT = 0.7; // of the ring's radius, the middle of its fully covered band (0.6 to 0.8)
+const STROKE_BAND = 0.09;
+const RING_BIG_PX = 8;
+
+/* One GPU step of the drawn tracers against one field.js step from the same state. */
+export async function checkAdvectExact(page, name, mode) {
+  const r = await page.evaluate(() => window.__space.advectCheck());
+  const limit = ADVECT_MAX_DELTA * r.extent;
+  const agree = r.respawnAgree / r.tracers;
+  const ok = r.maxDelta <= limit && agree >= ADVECT_MIN_AGREE && r.sameSlot === r.respawnBoth;
+  console.log(`${ok ? 'ADVECT_OK' : 'ADVECT_FAIL'} ${name} ${mode} tracers=${r.tracers} maxDelta=${r.maxDelta.toExponential(2)} limit=${limit.toExponential(2)} agree=${agree.toFixed(5)} respawnBoth=${r.respawnBoth} sameSlot=${r.sameSlot}`);
+  return { pass: ok, ...r, limit, agree };
+}
+
+function f32Bits(value) {
+  const view = new DataView(new ArrayBuffer(4));
+  view.setFloat32(0, value);
+  return view.getUint32(0);
+}
+
+/* Node's own projection of a world point through the page's matrices (column-major), in canvas CSS px. */
+function projectWith(projection, view, p, width, height) {
+  const mul = (m, v) => [0, 1, 2, 3].map((r) => m[r] * v[0] + m[4 + r] * v[1] + m[8 + r] * v[2] + m[12 + r] * v[3]);
+  const clip = mul(projection, mul(view, [p[0], p[1], p[2], 1]));
+  return { x: ((clip[0] / clip[3] + 1) / 2) * width, y: ((1 - clip[1] / clip[3]) / 2) * height, clip };
+}
+
+/* 20 seeded points of each set, the checkpoint lines at the settled step: the drawn position buffer equals positions.f32 bit for bit, and the
+   shader's own read-back projected position lies within 1e-3 px of node's projection of positions.f32. */
+export async function checkDrawnExact(page, args, schema, name, mode) {
+  const setOf = readU8(args.export, 'attr_set.u8');
+  const stepOf = readU8(args.export, 'attr_step.u8');
+  const positions = new Float32Array(fs.readFileSync(path.join(args.export, 'positions.f32')).buffer.slice(0));
+  await resetStep(page);
+  const rand = seededRandom(51);
+  const indices = [];
+  for (const set of [0, 1, 2, 3]) {
+    const pool = poolOf(schema, setOf, stepOf, set, SHOWN_STEP);
+    for (let k = 0; k < DRAWN_SAMPLES; k += 1) indices.push(pool[Math.floor(rand() * pool.length)]);
+  }
+  const drawn = await page.evaluate((list) => window.__space.drawnPositions(list), indices);
+  const clips = await page.evaluate((list) => window.__space.drawnClip(list), indices);
+  const m = await page.evaluate(() => window.__space.cameraMatrices());
+  const [width, height] = await page.evaluate(() => { const r = document.getElementById('field').getBoundingClientRect(); return [r.width, r.height]; });
+  let bitMismatch = 0;
+  let worstPx = 0;
+  indices.forEach((index, k) => {
+    for (let a = 0; a < 3; a += 1) if (f32Bits(drawn[3 * k + a]) !== f32Bits(positions[3 * index + a])) bitMismatch += 1;
+    const want = projectWith(m.projection, m.view, [positions[3 * index], positions[3 * index + 1], positions[3 * index + 2]], width, height);
+    const got = clips.slice(4 * k, 4 * k + 4);
+    const gx = ((got[0] / got[3] + 1) / 2) * width;
+    const gy = ((1 - got[1] / got[3]) / 2) * height;
+    worstPx = Math.max(worstPx, Math.hypot(gx - want.x, gy - want.y));
+  });
+  const ok = bitMismatch === 0 && worstPx <= CLIP_PX_TOLERANCE;
+  console.log(`${ok ? 'DRAWN_EXACT_OK' : 'DRAWN_EXACT_FAIL'} ${name} ${mode} points=${indices.length} bitMismatch=${bitMismatch} worstProjectionGap=${worstPx.toExponential(2)}px`);
+  return { pass: ok, points: indices.length, bitMismatch, worstPx };
+}
+
+const toLinear = (v) => { const c = v / 255; return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; };
+const toSrgb8 = (l) => Math.round(255 * (l <= 0.0031308 ? l * 12.92 : 1.055 * l ** (1 / 2.4) - 0.055));
+
+function pixelAt(png, x, y) {
+  const img = decodePng(png);
+  const at = (y * img.width + x) * img.channels;
+  return [img.data[at], img.data[at + 1], img.data[at + 2]];
+}
+
+/* A lone point drawn against the data-hidden frame: centred within 0.5 px of its projected position, and the pixel at its centre (for a ring, on
+   its stroke) equal within 3 per channel to its palette colour blended at its set's opacity over the pixel the hidden frame holds there. */
+export async function checkDataColour(page, args, schema, encoding, palette, name, mode, label, stats = {}) {
+  const setOf = readU8(args.export, 'attr_set.u8');
+  const stepOf = readU8(args.export, 'attr_step.u8');
+  const feeling = readU8(args.export, 'attr_feeling.u8');
+  const expect = expectedValues(args.export, schema, encoding, SHOWN_STEP);
+  const rand = seededRandom(61);
+  await resetStep(page);
+  await page.evaluate(() => window.__space.setRingVisible(false));
+  stats.colour = stats.colour || {};
+  const failed = [];
+  for (const [set, setName] of [[0, 'train'], [1, 'base'], [2, 'tuned'], [3, 'checkpoint']]) {
+    const found = await sampleOnScreen(page, poolOf(schema, setOf, stepOf, set, SHOWN_STEP), rand, false);
+    if (set === 1) found.sort((a, b) => expect(b.index).size - expect(a.index).size);
+    let done = false;
+    for (const { index, at } of found) {
+      const values = expect(index);
+      const clip = clipAround(at, COLOUR_CLIP);
+      const where = { x: at.x - clip.x, y: at.y - clip.y };
+      await page.mouse.move(2, 2);
+      await page.evaluate(() => window.__space.setDataVisible(false));
+      await page.evaluate((i) => window.__space.isolate(i), index);
+      await frames(page, 3);
+      const hidden = await page.screenshot({ clip });
+      await page.evaluate(() => window.__space.setDataVisible(true));
+      await frames(page, 3);
+      const alone = await page.screenshot({ clip });
+      await page.evaluate(() => window.__space.restoreInstances());
+      const found2 = diffCentroid(hidden, alone);
+      if (Number.isNaN(found2.x)) continue;
+      const radius = values.size / 2;
+      let px = Math.floor(where.x);
+      let py = Math.floor(where.y);
+      if (values.shape === 1) {
+        let best = Infinity;
+        for (let dy = -Math.ceil(radius); dy <= Math.ceil(radius); dy += 1) {
+          for (let dx = -Math.ceil(radius); dx <= Math.ceil(radius); dx += 1) {
+            const cx = Math.floor(where.x) + dx;
+            const cy = Math.floor(where.y) + dy;
+            const gap = Math.abs(Math.hypot(cx + 0.5 - where.x, cy + 0.5 - where.y) / radius - STROKE_AT);
+            if (gap < best) { best = gap; px = cx; py = cy; }
+          }
+        }
+        if (best > STROKE_BAND || values.size < RING_BIG_PX) continue;
+      }
+      const hue = palette.feelings[values.hue].hex;
+      const colour = [1, 3, 5].map((s) => toLinear(parseInt(hue.slice(s, s + 2), 16)));
+      const behind = pixelAt(hidden, px, py).map(toLinear);
+      const want = colour.map((c, k) => toSrgb8(values.opacity * c + (1 - values.opacity) * behind[k]));
+      const got = pixelAt(alone, px, py);
+      const off = Math.hypot(found2.x - where.x, found2.y - where.y);
+      const worst = Math.max(...got.map((g, k) => Math.abs(g - want[k])));
+      stats.colour[`${label}/${setName}`] = { index, off: Math.round(off * 1000) / 1000, worst, got, want };
+      if (off > COLOUR_CENTRE_PX || worst > COLOUR_TOLERANCE) failed.push(`${setName}#${index}`);
+      done = true;
+      break;
+    }
+    if (!done) failed.push(`${setName}: no usable point`);
+  }
+  await page.evaluate(() => window.__space.setRingVisible(true));
+  const ok = failed.length === 0;
+  console.log(`${ok ? 'COLOUR_OK' : 'COLOUR_FAIL'} ${name} ${mode} ${label} ${ok ? '' : failed.join(',')} ${JSON.stringify(stats.colour)}`);
+  return ok;
 }
 
 /* Frames the page rendered over `seconds`, after a warm-up, from its own counter. */

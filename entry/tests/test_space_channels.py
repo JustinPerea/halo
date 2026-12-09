@@ -153,6 +153,16 @@ class EncodingTests(unittest.TestCase):
         self.assertEqual(sizes, sorted(sizes))
         self.assertGreaterEqual(min(sizes), 4)
 
+    def test_tracer_channels_name_their_rules_and_sources(self):
+        by = {c["attribute"]: c for c in self.enc["channels"]}
+        self.assertEqual(by["tracerPosition"]["rule"]["kind"], "advect")
+        self.assertIn("no other term", by["tracerPosition"]["rule"]["note"])
+        self.assertEqual(by["tracerAlpha"]["rule"]["kind"], "field_magnitude")
+        self.assertEqual(by["tracerSpawn"]["rule"]["kind"], "copy")
+        self.assertEqual(by["tracerSpawn"]["field"], "positions.f32")
+        for name in ("tracerPosition", "tracerAlpha", "tracerSpawn"):
+            self.assertEqual(by[name]["legend_key"], "drift")
+
     def test_visible_copy_names_no_renderer_or_library(self):
         for key, text in self.enc["legend"].items():
             self.assertIsNone(RENDERER_WORDS.search(text), key)

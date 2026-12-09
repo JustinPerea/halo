@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import zlib from 'node:zlib';
-import { advect, makeField, makeTracers, sampleField, seededRandom } from '../field.js';
+import { advect, hashU32, makeField, makeTracers, respawnSlot, sampleField, seededRandom } from '../field.js';
 import { advancePlayhead, settled, stepSpring } from '../playhead.js';
 import { ARROWS, neighbour, pick, projectPoint } from '../pick.js';
 import { clipDiff, decodePng } from './probe.mjs';
@@ -38,7 +38,7 @@ function syntheticField(vector, weight) {
 }
 
 function seededTracers(field, base, count = 8) {
-  const tracers = makeTracers(count, field, base, seededRandom(5), Float64Array);
+  const tracers = makeTracers(count, field, base, 5, Float64Array);
   for (let i = 0; i < count; i += 1) {
     tracers.pos.set([0.5 + 0.2 * i, 1.0 + 0.1 * i, 1.5], 3 * i);
     tracers.age[i] = 0;
@@ -79,7 +79,7 @@ test('advect with a constant field moves every tracer by exactly field times spe
   const tracers = seededTracers(field, base);
   const before = Float64Array.from(tracers.pos);
   const dt = 0.1;
-  advect(tracers, field, base, dt, seededRandom(1));
+  advect(tracers, field, base, dt, 1);
   for (let i = 0; i < tracers.count; i += 1) {
     for (let a = 0; a < 3; a += 1) assert.ok(Math.abs(tracers.pos[3 * i + a] - (before[3 * i + a] + vector[a] * field.meta.speed * dt)) < 1e-12);
   }
@@ -90,7 +90,7 @@ test('advect with a zero field leaves tracers younger than their lifetime where 
   const base = Float64Array.of(1, 1, 1);
   const tracers = seededTracers(field, base);
   const before = Float64Array.from(tracers.pos);
-  for (let k = 0; k < 20; k += 1) advect(tracers, field, base, 0.05, seededRandom(1));
+  for (let k = 0; k < 20; k += 1) advect(tracers, field, base, 0.05, 1);
   assert.deepEqual(Array.from(tracers.pos), Array.from(before));
 });
 
@@ -98,12 +98,37 @@ test('advect respawns a tracer in a zero-weight cell at one of the given base po
   const field = syntheticField([0.2, 0, 0], 0);
   const base = Float64Array.of(1, 1, 1, 2, 2, 2);
   const tracers = seededTracers(field, base, 6);
-  advect(tracers, field, base, 0.05, seededRandom(3));
+  advect(tracers, field, base, 0.05, 3);
   for (let i = 0; i < tracers.count; i += 1) {
     const p = [tracers.pos[3 * i], tracers.pos[3 * i + 1], tracers.pos[3 * i + 2]];
     assert.ok(p.every((c) => c === 1) || p.every((c) => c === 2), `tracer ${i} at ${p}`);
     assert.equal(tracers.age[i], 0);
+    assert.equal(tracers.generation[i], 2, 'a respawn increments the generation');
   }
+});
+
+test('respawnSlot is a pure hash: same arguments same slot, generations differ, every slot is reached evenly', () => {
+  assert.equal(respawnSlot(7, 12, 3, 3600), respawnSlot(7, 12, 3, 3600));
+  const slots = new Set();
+  for (let g = 0; g < 16; g += 1) slots.add(respawnSlot(7, 12, g, 3600));
+  assert.ok(slots.size >= 14, `generations of one tracer gave ${slots.size} distinct slots of 16`);
+  const n = 3600;
+  const calls = 100000;
+  const hits = new Uint32Array(n);
+  for (let k = 0; k < calls; k += 1) hits[respawnSlot(1, k % 4096, Math.floor(k / 4096), n)] += 1;
+  assert.equal(hits.filter((h) => h === 0).length, 0, 'a slot was never hit');
+  assert.ok(Math.max(...hits) <= 3 * (calls / n), `a slot took ${Math.max(...hits)} of ${calls}`);
+  assert.notEqual(hashU32(1, 2, 3, 4), hashU32(1, 2, 3, 5));
+});
+
+test('a seeded start state is reproducible and another seed differs', () => {
+  const field = syntheticField([0.1, 0, 0], 1);
+  const base = Float64Array.from({ length: 30 }, (_, k) => k);
+  const a = makeTracers(50, field, base, 9, Float64Array);
+  const b = makeTracers(50, field, base, 9, Float64Array);
+  const c = makeTracers(50, field, base, 10, Float64Array);
+  for (const key of ['pos', 'age', 'life', 'generation']) assert.deepEqual(Array.from(a[key]), Array.from(b[key]));
+  assert.notDeepEqual(Array.from(a.pos), Array.from(c.pos));
 });
 
 test('the field.json probes of the staged build re-sample in field.js within 1e-5 of the Python values', () => {

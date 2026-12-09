@@ -1,5 +1,5 @@
 import * as THREE from './vendor/three/three.webgpu.js';
-import { abs, float, instancedBufferAttribute, neutralToneMapping, pass, renderOutput, select, smoothstep, uniform, uv, vec3, vec4 } from './vendor/three/three.tsl.js';
+import { Fn, abs, float, instanceIndex, int, instancedArray, instancedBufferAttribute, neutralToneMapping, pass, renderOutput, select, smoothstep, storage, uniform, uv, vec3, vec4 } from './vendor/three/three.tsl.js';
 import { bloom } from './vendor/three/BloomNode.js';
 import { loadData } from './loader.js';
 import { renderLegend } from './legend.js';
@@ -7,14 +7,15 @@ import { renderAbout } from './about.js';
 import { ARROWS, neighbour, pick, projectPoint } from './pick.js';
 import { describe, offsetsOf, readingText, setOf, showReading, textOf } from './reading.js';
 import { advancePlayhead, jumpPlayhead, settled } from './playhead.js';
-import { advect, makeField, makeTracers, seededRandom } from './field.js';
+import { makeField } from './field.js';
+import { buildTracers } from './tracers.js';
 
 const params = new URLSearchParams(location.search);
 const SHOWN_STEP = 15;
 const PLAY_HOLD_SECONDS = 1.2;
 const NONE_U8 = 255;
-const TRACERS = 30000;
-const TRACER_PX = 2;
+const TRACERS = 65536;
+const CLIP_CAPACITY = 256;
 const DECORATION_LAYER = 1;
 const BLOOM_MODULE = 'vendor/three/BloomNode.js';
 const BLOOM_LOOK = { strength: 0.9, radius: 0.5, threshold: 0.05 };
@@ -122,6 +123,15 @@ function instanced(registry, spec, array, itemSize, dynamic) {
   return { node: instancedBufferAttribute(attribute), attribute };
 }
 
+/* The one node that turns a point's three stored floats into its drawn position; the check kernel evaluates this same function. */
+const dataPosition = (x, y, z) => vec3(x, y, z);
+
+function pageSeed(query, checking) {
+  if (query.has('seed')) return Number(query.get('seed')) >>> 0;
+  if (checking) return 1;
+  return crypto.getRandomValues(new Uint32Array(1))[0];
+}
+
 function buildPoints(data, attrs, registry) {
   const material = new THREE.PointsNodeMaterial({ transparent: true, depthWrite: false, sizeAttenuation: false });
   const position = instanced(registry, { attribute: 'position', channel: 'position', field: 'positions.f32' }, attrs.position, 3, true);
@@ -130,7 +140,7 @@ function buildPoints(data, attrs, registry) {
   const shape = instanced(registry, { attribute: 'shape', channel: 'shape', field: 'attr_set.u8' }, attrs.shape, 1, false);
   const alpha = instanced(registry, { attribute: 'alpha', channel: 'opacity', field: 'attr_set.u8' }, attrs.alpha, 1, false);
   const presence = instanced(registry, { attribute: 'presence', channel: 'step presence', field: 'attr_step.u8' }, attrs.presence, 1, true);
-  material.positionNode = position.node;
+  material.positionNode = dataPosition(position.node.x, position.node.y, position.node.z);
   material.sizeNode = size.node;
   const p = uv().sub(0.5).mul(2);
   const d = p.length();
@@ -143,24 +153,6 @@ function buildPoints(data, attrs, registry) {
   sprite.count = attrs.size.length;
   sprite.frustumCulled = false;
   return { sprite, position: position.attribute, size: size.attribute, color: color.attribute, presence: presence.attribute };
-}
-
-function buildTracerPoints(tracers, registry, palette, encoding) {
-  const position = instanced(registry, { attribute: 'tracerPosition', channel: 'tracer position', field: 'field.f32' }, tracers.pos, 3, true);
-  const alpha = instanced(registry, { attribute: 'tracerAlpha', channel: 'tracer opacity', field: 'field.f32' }, tracers.alpha, 1, true);
-  const material = new THREE.PointsNodeMaterial({ transparent: true, depthWrite: false, sizeAttenuation: false });
-  material.positionNode = position.node;
-  material.sizeNode = float(TRACER_PX);
-  const d = uv().sub(0.5).mul(2).length();
-  const tint = new THREE.Color().setHex(parseInt(palette.tracer.slice(1), 16));
-  material.colorNode = vec3(tint.r, tint.g, tint.b);
-  material.opacityNode = alpha.node.mul(rule(encoding, 'tracerAlpha').max_alpha).mul(float(1).sub(smoothstep(0.8, 1, d)));
-  material.blending = THREE.AdditiveBlending;
-  const sprite = new THREE.Sprite(material);
-  sprite.count = tracers.count;
-  sprite.frustumCulled = false;
-  sprite.layers.set(DECORATION_LAYER);
-  return { sprite, posAttr: position.attribute, alphaAttr: alpha.attribute };
 }
 
 /* Data points render in their own pass and are composited over the toned decoration, so a point keeps its palette colour.
@@ -183,6 +175,32 @@ function buildPost(renderer, scene, camera, fieldHex) {
   pipeline.outputColorTransform = false;
   pipeline.outputNode = renderOutput(vec4(composite, 1), THREE.NoToneMapping, THREE.SRGBColorSpace);
   return { pipeline, bloomNode, dataGain };
+}
+
+/* Check-only: a kernel that evaluates dataPosition over the stored floats and the camera's projection and view, and reads the clip positions back. */
+function buildClipProbe(renderer, positions) {
+  const floats = storage(new THREE.StorageInstancedBufferAttribute(positions, 1), 'float', positions.length).setPBO(true).toReadOnly();
+  const slots = instancedArray(CLIP_CAPACITY, 'float');
+  const clip = instancedArray(CLIP_CAPACITY, 'vec4');
+  const projection = uniform(new THREE.Matrix4());
+  const view = uniform(new THREE.Matrix4());
+  const kernel = Fn(() => {
+    const at = int(slots.element(instanceIndex)).mul(3);
+    const p = dataPosition(floats.element(at), floats.element(at.add(1)), floats.element(at.add(2)));
+    clip.element(instanceIndex).assign(projection.mul(view).mul(vec4(p, 1)));
+  })().compute(CLIP_CAPACITY);
+  return async (list, camera) => {
+    if (list.length > CLIP_CAPACITY) throw new Error(`drawnClip takes at most ${CLIP_CAPACITY} points`);
+    slots.value.array.fill(0);
+    slots.value.array.set(list);
+    slots.value.needsUpdate = true;
+    camera.updateMatrixWorld();
+    projection.value.copy(camera.projectionMatrix);
+    view.value.copy(camera.matrixWorldInverse);
+    renderer.compute(kernel);
+    const out = new Float32Array(await renderer.getArrayBufferAsync(clip.value));
+    return Array.from(out.subarray(0, 4 * list.length));
+  };
 }
 
 function frameCamera(camera, positions) {
@@ -266,6 +284,7 @@ async function main() {
   const offsets = offsetsOf(data.schema);
   const attrs = buildAttributes(data, offsets);
   const registry = [];
+  const probe = {};
   const checking = params.get('check') === '1';
   const reducedQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
   const state = { ready: false, backend: null, count: data.schema.N, selected: -1, kept: false, step: SHOWN_STEP, target: SHOWN_STEP };
@@ -294,14 +313,15 @@ async function main() {
   const field = makeField(data.field.meta, data.field.data, data.field.weight);
   const baseStart = offsets[1];
   const basePoints = data.positions.subarray(3 * baseStart, 3 * (baseStart + data.schema.counts.base));
-  const random = checking ? seededRandom(1) : Math.random;
-  const tracers = makeTracers(TRACERS, field, basePoints, random);
-  const tracerDraw = buildTracerPoints(tracers, registry, data.palette, data.encoding);
-  scene.add(tracerDraw.sprite);
+  const seed = pageSeed(params, checking);
+  const tracerCount = checking && params.has('tracers') ? Number(params.get('tracers')) : TRACERS;
+  const tracers = buildTracers({ count: tracerCount, field, basePoints, seed, register: (spec) => registry.push(spec), palette: data.palette, encoding: data.encoding });
+  tracers.sprite.layers.set(DECORATION_LAYER);
+  scene.add(tracers.sprite);
   const post = buildPost(renderer, scene, camera, parseInt(data.palette.field.slice(1), 16));
   const decorationOff = checking && params.get('decoration') === 'off';
   if (decorationOff) {
-    tracerDraw.sprite.visible = false;
+    tracers.sprite.visible = false;
     post.bloomNode.strength.value = 0;
   }
 
@@ -419,7 +439,7 @@ async function main() {
       ring.style.visibility = on ? '' : 'hidden';
     };
     /* Check-only: draw one instance alone (or none), so a sprite's own pixels can be read with nothing over or beside it. */
-    state.isolateInstance = (i) => {
+    state.isolate = (i) => {
       const slot = i === null ? -1 : slotOf(i);
       if (i !== null && slot < 0) return false;
       attrs.presence.fill(0);
@@ -454,10 +474,21 @@ async function main() {
     state.setDataVisible = (on) => {
       post.dataGain.value = on ? 1 : 0;
     };
-    state.tracerChecksum = () => {
-      let sum = 0;
-      for (let i = 0; i < tracers.pos.length; i += 1) sum += tracers.pos[i] * ((i % 7) + 1);
-      return sum;
+    state.tracerChecksum = () => tracers.checksum(renderer);
+    state.advectCheck = () => tracers.advectCheck(renderer);
+    state.cameraMatrices = () => {
+      camera.updateMatrixWorld();
+      return { projection: Array.from(camera.projectionMatrix.elements), view: Array.from(camera.matrixWorldInverse.elements) };
+    };
+    /* The drawn position buffer's floats for these data indices, read back from the GPU's copy of the attribute. */
+    state.drawnPositions = async (list) => {
+      const floats = new Float32Array(await renderer.getArrayBufferAsync(points.position));
+      return list.flatMap((i) => Array.from(floats.subarray(3 * slotOf(i), 3 * slotOf(i) + 3)));
+    };
+    /* Clip-space positions from a kernel that runs the data material's own position function against the camera's matrices. */
+    state.drawnClip = (list) => {
+      probe.clip ??= buildClipProbe(renderer, attrs.position);
+      return probe.clip(list.map(slotOf), camera);
     };
   }
 
@@ -553,9 +584,7 @@ async function main() {
     const dt = Math.min(0.1, (now - last) / 1000);
     last = now;
     if (!paused) {
-      advect(tracers, field, basePoints, dt, random);
-      tracerDraw.posAttr.needsUpdate = true;
-      tracerDraw.alphaAttr.needsUpdate = true;
+      tracers.step(renderer, dt);
       if (playing && settled(head, state.target)) {
         hold += dt;
         if (hold >= PLAY_HOLD_SECONDS) {

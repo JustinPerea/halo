@@ -56,34 +56,71 @@ export function sampleWeight(field, x, y, z) {
   return sum;
 }
 
-/* Tracer state as flat arrays: pos (3 per tracer), age, life, alpha. */
-export function makeTracers(count, field, basePoints, rng, PosArray = Float32Array) {
-  const tracers = { count, pos: new PosArray(3 * count), age: new Float32Array(count), life: new Float32Array(count), alpha: new Float32Array(count) };
+/* The hash's constants, read by the shader mirror in tracers.js. */
+export const HASH = {
+  streamSlot: 0x51ed270b,
+  streamLife: 0x2c1b3c6d,
+  streamAge: 0x297a2d39,
+  mixSeed: 0x9e3779b1,
+  mixIndex: 0x85ebca6b,
+  mixGeneration: 0xc2b2ae35,
+  finalA: 0x7feb352d,
+  finalB: 0x846ca68b,
+};
+
+/* A u32 integer hash of (seed, tracer, generation, stream), written so the page's shader can mirror it step for step. */
+export function hashU32(seed, i, generation, stream) {
+  let h = (Math.imul(seed ^ stream, HASH.mixSeed) ^ Math.imul(i, HASH.mixIndex) ^ Math.imul(generation, HASH.mixGeneration)) >>> 0;
+  h ^= h >>> 16;
+  h = Math.imul(h, HASH.finalA) >>> 0;
+  h ^= h >>> 15;
+  h = Math.imul(h, HASH.finalB) >>> 0;
+  h ^= h >>> 16;
+  return h >>> 0;
+}
+
+/* The top 24 bits of a hash as a fraction in [0, 1): exact in both f32 and f64. */
+export function unitFraction(hash) {
+  return (hash >>> 8) / 16777216;
+}
+
+/* The base-point slot tracer i respawns at on its `generation`-th respawn. */
+export function respawnSlot(seed, i, generation, n) {
+  return hashU32(seed, i, generation, HASH.streamSlot) % n;
+}
+
+/* Tracer state as flat arrays: pos (3 per tracer), age, life, alpha and the respawn generation; the seed fixes every draw. */
+export function makeTracers(count, field, basePoints, seed, PosArray = Float32Array) {
+  const tracers = {
+    count, pos: new PosArray(3 * count), age: new Float32Array(count), life: new Float32Array(count), alpha: new Float32Array(count), generation: new Uint32Array(count),
+  };
   for (let i = 0; i < count; i += 1) {
-    respawn(tracers, i, field, basePoints, rng);
-    tracers.age[i] = rng() * tracers.life[i];
+    respawn(tracers, i, field, basePoints, seed);
+    tracers.age[i] = unitFraction(hashU32(seed, i, 0, HASH.streamAge)) * tracers.life[i];
   }
   return tracers;
 }
 
-function respawn(tracers, i, field, basePoints, rng) {
+function respawn(tracers, i, field, basePoints, seed) {
   const n = basePoints.length / 3;
-  const pick = Math.min(Math.floor(rng() * n), n - 1);
-  tracers.pos[3 * i] = basePoints[3 * pick];
-  tracers.pos[3 * i + 1] = basePoints[3 * pick + 1];
-  tracers.pos[3 * i + 2] = basePoints[3 * pick + 2];
+  const generation = tracers.generation[i];
+  const slot = respawnSlot(seed, i, generation, n);
+  tracers.pos[3 * i] = basePoints[3 * slot];
+  tracers.pos[3 * i + 1] = basePoints[3 * slot + 1];
+  tracers.pos[3 * i + 2] = basePoints[3 * slot + 2];
   tracers.age[i] = 0;
-  tracers.life[i] = field.meta.lifetime_seconds * (0.5 + rng());
+  tracers.life[i] = field.meta.lifetime_seconds * (0.5 + unitFraction(hashU32(seed, i, generation, HASH.streamLife)));
+  tracers.generation[i] = generation + 1;
 }
 
 const v = [0, 0, 0];
 
 /*
- * Move each tracer by the field at its position times the speed constant times dt, age it, and respawn it at a
- * base point drawn by rng when its age passes its lifetime or no displacement data supports its cell.
+ * Move each tracer by the field at its position times the speed constant times dt, age it, and respawn it at the
+ * base point respawnSlot names when its age passes its lifetime or no displacement data supports its cell.
  * Nothing else changes a position. alpha is the local field size over the mean displacement, capped at 1.
  */
-export function advect(tracers, field, basePoints, dt, rng) {
+export function advect(tracers, field, basePoints, dt, seed) {
   const { speed, weight_threshold: floor, mean_magnitude: mean } = field.meta;
   for (let i = 0; i < tracers.count; i += 1) {
     const x = tracers.pos[3 * i];
@@ -96,7 +133,7 @@ export function advect(tracers, field, basePoints, dt, rng) {
     tracers.age[i] += dt;
     tracers.alpha[i] = Math.min(1, Math.hypot(v[0], v[1], v[2]) / mean);
     if (tracers.age[i] > tracers.life[i] || sampleWeight(field, tracers.pos[3 * i], tracers.pos[3 * i + 1], tracers.pos[3 * i + 2]) < floor) {
-      respawn(tracers, i, field, basePoints, rng);
+      respawn(tracers, i, field, basePoints, seed);
     }
   }
 }

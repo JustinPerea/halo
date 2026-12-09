@@ -20,6 +20,8 @@
               "other_sets": 1, "note": "the current step is drawn by the moving lines, so its fixed copy is hidden; neighbouring steps stay faint and cannot be picked"}},
     {"attribute": "tracerPosition", "channel": "tracer position", "field": "field.f32", "legend_key": "drift",
      "rule": {"kind": "advect", "note": "moves by the field at its position times the speed in field.json; no other term"}},
+    {"attribute": "tracerSpawn", "channel": "tracer spawn point", "field": "positions.f32", "legend_key": "drift",
+     "rule": {"kind": "copy", "applies_to": ["base"], "note": "a tracer that ages out, or leaves the measured field, restarts at one base model line, chosen by a seeded hash"}},
     {"attribute": "tracerAlpha", "channel": "tracer opacity", "field": "field.f32", "legend_key": "drift",
      "rule": {"kind": "field_magnitude", "max_alpha": 0.3, "note": "the local field size over the mean displacement in field.json, at most 1, times max_alpha"}}
   ],
