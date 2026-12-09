@@ -280,7 +280,7 @@ class EvalSection(unittest.TestCase):
         return [self.run_dir(r, s, 0.5 if r == "base" else 0.75) for r in ("base", "tuned") for s in seeds]
 
     def test_means_and_every_figure_line_carry_the_judge_status(self):
-        text = fill_cards.eval_section(self.runs(), BASE)
+        text = fill_cards.eval_section(self.runs(), BASE, judge_check.read_judge_check())
         figures = [ln for ln in text.splitlines() if ln.startswith("- order")]
         self.assertEqual(len(figures), 8 + 4 + 2)  # eval and fresh: each seed of both roles, the means, the mean difference
         for ln in figures:
@@ -292,9 +292,9 @@ class EvalSection(unittest.TestCase):
     def test_refuses_a_missing_seed_and_another_model(self):
         runs = self.runs()
         with self.assertRaises(fill_cards.FillError):
-            fill_cards.eval_section(runs[:3], BASE)
+            fill_cards.eval_section(runs[:3], BASE, judge_check.read_judge_check())
         with self.assertRaises(fill_cards.FillError):
-            fill_cards.eval_section(runs, "other/model")
+            fill_cards.eval_section(runs, "other/model", judge_check.read_judge_check())
 
 
 if __name__ == "__main__":
@@ -305,7 +305,7 @@ class EvalLead(unittest.TestCase):
     """The line above the model card's eval table names the seed and carries the judge note when it failed."""
 
     def test_seed_and_judge_note(self):
-        lead = fill_cards.eval_lead({"settings": {"generation": {"seed": 0}}})
+        lead = fill_cards.eval_lead({"settings": {"generation": {"seed": 0}}}, judge_check.read_judge_check())
         self.assertTrue(lead.startswith("Eval seed 0; the manifest's result gives every seed."))
         failed = judge_check.read_judge_check()["verdict"] == "FAIL"
         self.assertEqual("Judge not validated:" in lead, failed)

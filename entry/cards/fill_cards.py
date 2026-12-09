@@ -240,16 +240,16 @@ def training_settings(config_path: str) -> tuple:
     return cfg, table(("Setting", "Value"), rows)
 
 
-def eval_lead(score: dict) -> str:
+def eval_lead(score: dict, check: dict) -> str:
     """The line above the eval table: which eval seed it shows, and the judge's check against the team lead's
     labels when it failed (eval/judge_check.judge_note, the same words as the manifest)."""
     seed = score.get("settings", {}).get("generation", {}).get("seed")
-    note = judge_check.judge_note(judge_check.read_judge_check())
+    note = judge_check.judge_note(check)
     lead = f"Eval seed {seed}; the manifest's result gives every seed." if seed is not None else ""
     return (lead + (f" {note[0].upper()}{note[1:]}." if note else "")).strip()
 
 
-def eval_section(run_dirs: list, base: str) -> str:
+def eval_section(run_dirs: list, base: str, check: dict) -> str:
     """The card's eval section from scored runs of every seed: the means over seeds first, then each seed's
     figure, one line each, every line ending with the judge status (report_scores.judge_clause), provisional."""
     runs = report_scores.load_runs(run_dirs)
@@ -262,7 +262,7 @@ def eval_section(run_dirs: list, base: str) -> str:
     seeds = {role: sorted(r["seed"] for r in runs if r["role"] == role) for role in report_scores.ROLES}
     if not seeds["base"] or seeds["base"] != seeds["tuned"]:
         raise FillError(f"the base and tuned runs cover different seeds: {seeds}")
-    clause = report_scores.judge_clause(judge, judge_check.read_judge_check(), True)
+    clause = report_scores.judge_clause(judge, check, True)
     lines = report_scores.order_lines(runs, clause, CARD_NAMESPACES, per_seed_diffs=False)
     means = [ln for ln in lines if ln.startswith("order mean")]
     each = [ln for ln in lines if not ln.startswith("order mean")]
@@ -386,6 +386,7 @@ def repro_text(paths: list, card_data_sha256: str | None = None) -> str | None:
 
 def model_values(args, tp: dict, card_data_sha256: str | None = None) -> dict:
     v = {}
+    check = judge_check.read_judge_check(args.judge_check)
     cfg, v["training_settings"] = training_settings(args.train_config)
     base = cfg["model_name_or_path"]
     if base not in tp["models"]:
@@ -417,11 +418,11 @@ def model_values(args, tp: dict, card_data_sha256: str | None = None) -> dict:
     if base_s and tuned_s and base_s.get("pairs_sha256") != tuned_s.get("pairs_sha256"):
         raise FillError("the base and tuned runs read different pairs (pairs_sha256 differs)")
     if args.score_runs:
-        v["eval_table"] = eval_section(args.score_runs, base)
+        v["eval_table"] = eval_section(args.score_runs, base, check)
     else:
         v["eval_table"] = eval_table(base_s, tuned_s)
     if v["eval_table"] and not args.score_runs:
-        v["eval_table"] = eval_lead(base_s or tuned_s) + "\n\n" + v["eval_table"]
+        v["eval_table"] = eval_lead(base_s or tuned_s, check) + "\n\n" + v["eval_table"]
     v["general_table"] = general_table_runs(args.general) or general_table(tuned_s)
     v["dev_lines_table"] = dev_lines_table(args.dev_lines, args.dev_columns)
     v["repro_text"] = repro_text(args.repro, card_data_sha256)
@@ -444,6 +445,7 @@ def main(argv=None) -> int:
                     help="scored run folders of every seed, base and tuned: the eval section shows the means over "
                          "seeds and each seed, instead of one --base-score/--tuned-score pair")
     ap.add_argument("--allow-mock", action="store_true")
+    ap.add_argument("--judge-check", default=judge_check.JUDGE_CHECK_PATH, help="the judge's validation status")
     ap.add_argument("--general", nargs="*", default=[], help="general_check/run_general.py reports, one per run")
     ap.add_argument("--dev-lines", help="eval/line_checks.py --json output for the dev lines")
     ap.add_argument("--dev-columns", help='which runs of --dev-lines, in order: "base=Base,det1=Fine-tuned"')
@@ -456,7 +458,7 @@ def main(argv=None) -> int:
         dv = dataset_values(args.run, args.ledger, args.ledger_purpose, tp, args.allow_mock, args.ledger_since,
                          args.train_file)
         mv = model_values(args, tp, (dv.get("train_file_sha256") or "").strip("`") or None)
-    except (FillError, FileNotFoundError, KeyError) as e:
+    except (FillError, FileNotFoundError, KeyError, judge_check.JudgeCheckError) as e:
         print(f"fill_cards: {e}", file=sys.stderr)
         return 2
     common = {"third_party_table": third_party_table(tp), "model_repo": cs["model_repo"],

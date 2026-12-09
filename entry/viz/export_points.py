@@ -142,10 +142,20 @@ def read_meta(projection_meta: str, embed_meta: str, choice: str, judge_status: 
             "choice": {"chosen": ch["chosen"]}, "judge_status": judge_status}
 
 
-def run_time_judge_status() -> str:
+def run_time_judge_status(judge_check_path: str = judge_check.JUDGE_CHECK_PATH) -> str:
     with open(os.path.join(_ENTRY, "eval", "eval_settings.json"), encoding="utf-8") as f:
         judge = json.load(f)["judge"]
-    return report_scores.judge_clause(judge, judge_check.read_judge_check(), provisional=False)
+    return report_scores.judge_clause(judge, judge_check.read_judge_check(judge_check_path), provisional=False)
+
+
+def with_judge_status(schema_bytes: bytes, status: str) -> bytes:
+    """schema.json with judge.status replaced and every other byte as the exporter wrote it; raises when the
+    file is not in the exporter's own serialisation, so a rewrite cannot move anything else."""
+    schema = json.loads(schema_bytes)
+    if _json(schema) != schema_bytes:
+        raise ValueError("schema.json is not in the exporter's serialisation")
+    schema["judge"]["status"] = status
+    return _json(schema)
 
 
 def main() -> None:

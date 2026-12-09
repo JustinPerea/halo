@@ -35,7 +35,7 @@ class PinnedWording(unittest.TestCase):
         self.assertEqual(report_scores.judge_clause(JUDGE, check, False), CLAUSE)
         self.assertEqual(report_scores.judge_clause(JUDGE, check, True), PROVISIONAL)
         self.assertEqual(export_points.run_time_judge_status(), CLAUSE)
-        self.assertEqual(fill_cards.eval_lead({"settings": {"generation": {"seed": 0}}}), LEAD)
+        self.assertEqual(fill_cards.eval_lead({"settings": {"generation": {"seed": 0}}}, check), LEAD)
 
     def test_the_generated_limitation_is_the_sentence_settings_held(self):
         self.assertEqual(judge_check.judge_limitation(judge_check.read_judge_check()), LIMITATION)
