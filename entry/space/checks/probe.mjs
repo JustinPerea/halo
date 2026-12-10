@@ -266,14 +266,26 @@ export async function checkMotion(page, name, mode) {
   return { pass, moved, count, share };
 }
 
+/* Screenshots of a page go through shoot(), which counts them: WebKit logs one style-src refusal for the stylesheet Playwright
+   injects into the page for each screenshot, and the console check allows no more of those than screenshots taken. */
+const shotCounts = new WeakMap();
+export async function shoot(page, options = {}, selector = null) {
+  shotCounts.set(page, (shotCounts.get(page) || 0) + 1);
+  return selector ? page.locator(selector).screenshot(options) : page.screenshot(options);
+}
+export const shotsTaken = (page) => shotCounts.get(page) || 0;
+const HARNESS_STYLE = /^Refused to apply a stylesheet because its hash, its nonce, or 'unsafe-inline' does not appear in the style-src directive/;
+
 /* The page's console errors, and warnings that report an invalid call (a GL or GPU call that did not run as written).
-   Other warnings, such as a driver's note that a read-back stalled, are kept apart and do not fail. */
+   Other warnings, such as a driver's note that a read-back stalled, are kept apart and do not fail; so are style-src refusals,
+   which the console check holds to the screenshot count. */
 export function watchConsole(page) {
-  const notes = { errors: [], other: [] };
+  const notes = { errors: [], other: [], harnessStyle: [] };
   page.on('console', (msg) => {
     if (msg.type() !== 'error' && msg.type() !== 'warning') return;
     const text = `${msg.type()}: ${msg.text()}`.slice(0, 300);
-    (msg.type() === 'error' || /invalid/i.test(msg.text()) ? notes.errors : notes.other).push(text);
+    if (msg.type() === 'error' && HARNESS_STYLE.test(msg.text())) notes.harnessStyle.push(text);
+    else (msg.type() === 'error' || /invalid/i.test(msg.text()) ? notes.errors : notes.other).push(text);
   });
   return notes;
 }
@@ -646,10 +658,10 @@ export async function checkDrawnExact(page, name, mode) {
     const clip = { x: Math.round(at.x) - half, y: Math.round(at.y) - half, width: DRAWN_CLIP, height: DRAWN_CLIP };
     await page.evaluate((i) => window.__space.isolate(i), spark);
     await frames(page, 3);
-    const lone = await page.screenshot({ clip });
+    const lone = await shoot(page, { clip });
     await page.evaluate((i) => window.__space.isolate(i), count);
     await frames(page, 3);
-    const none = await page.screenshot({ clip });
+    const none = await shoot(page, { clip });
     const c = diffCentroid(lone, none);
     results.push({ spark, sum: c.sum, dx: c.x - (at.x - clip.x), dy: c.y - (at.y - clip.y) });
   }
@@ -675,10 +687,10 @@ export async function checkBloom(page, name, mode) {
   await page.evaluate(() => window.__space.hold(true));
   const strength = await page.evaluate(() => window.__space.bloomStrength());
   await frames(page, 3);
-  const withBloom = linearSum(await page.locator('#frame').screenshot());
+  const withBloom = linearSum(await shoot(page, {}, '#frame'));
   await page.evaluate(() => window.__space.setBloomStrength(0));
   await frames(page, 3);
-  const without = linearSum(await page.locator('#frame').screenshot());
+  const without = linearSum(await shoot(page, {}, '#frame'));
   await page.evaluate((s) => { window.__space.setBloomStrength(s); window.__space.hold(false); }, strength);
   const ok = loaded.loaded === true && loaded.module === BLOOM_MODULE && strength > 0 && withBloom > without;
   console.log(`${ok ? 'BLOOM_OK' : 'BLOOM_FAIL'} ${name} ${mode} module=${loaded.module} strength=${strength} with=${withBloom.toFixed(1)} without=${without.toFixed(1)}`);

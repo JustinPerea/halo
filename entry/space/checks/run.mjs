@@ -5,7 +5,8 @@
 // sim.js), inFrame, decay (fade and tail against the logged loss), legend (rows and the judge tag), copy, motion, pause,
 // readingHover, readingKeep, readingKeys (the pair reading by pointer, click and arrow keys), frame rate, noLowPower, reduced motion,
 // drawnExact (a lone spark lights its simulated position), bloom, writeup (the panel's link reached by keyboard and followed),
-// for inline cells no request outside the page, and console (no console error or invalid-call warning).
+// for inline cells no request outside the page, and console (no console error or invalid-call warning; style-src refusals no
+// more than the screenshots taken, one per screenshot in WebKit).
 // The chromium-default cell (a software renderer) is not judged on frame rate; it must pass ready, backend, lowPower (the plain
 // view at ready with its notice and control, a hovered spark read, the control turning every spark on), stepExact and console.
 // Prints CHECKS_OK <cells> only if every judged cell passes with at least 30 frames per second.
@@ -15,7 +16,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
-  allowedPath, watchConsole, checkBloom, checkChannels, checkCopy, checkDecay, checkDrawnExact, checkInFrame, checkLegend, checkLowPower, checkMotion, checkNoLowPower,
+  allowedPath, watchConsole, shoot, shotsTaken, checkBloom, checkChannels, checkCopy, checkDecay, checkDrawnExact, checkInFrame, checkLegend, checkLowPower, checkMotion, checkNoLowPower,
   checkPairValues, checkPause, checkReadingHover, checkReadingKeep, checkReadingKeys, checkReduced, checkStepExact, checkWriteup, expectedPairs, freePort,
   launchOptions, loadExport, measureFrames, readBackend, setShotDir, stagedJson, waitForServer, waitReady,
 } from './probe.mjs';
@@ -69,9 +70,11 @@ async function runCell({ pw, engineName, spec, mode, build, base, args, ex, expe
     page.on('pageerror', (e) => console.log(`PAGEERROR ${tag} ${e.message}`));
     const notes = watchConsole(page);
     const recordConsole = () => {
-      const { errors, other } = notes;
-      record(cell, 'console', errors.length === 0, { errors: errors.length, first: errors.slice(0, 5), other: other.length, otherFirst: other.slice(0, 3) });
-      console.log(`${errors.length ? 'CONSOLE_FAIL' : 'CONSOLE_OK'} ${tag} errors=${errors.length} other=${other.length}${errors.length ? ` ${errors[0]}` : ''}`);
+      const { errors, other, harnessStyle } = notes;
+      const shots = shotsTaken(page);
+      const pass = errors.length === 0 && harnessStyle.length <= shots;
+      record(cell, 'console', pass, { errors: errors.length, first: errors.slice(0, 5), harnessStyle: harnessStyle.length, shots, other: other.length, otherFirst: other.slice(0, 3) });
+      console.log(`${pass ? 'CONSOLE_OK' : 'CONSOLE_FAIL'} ${tag} errors=${errors.length} harness_style=${harnessStyle.length}/${shots} other=${other.length}${errors.length ? ` ${errors[0]}` : ''}`);
     };
     const query = `?check=1${mode === 'webgl' ? '&renderer=webgl' : ''}`;
     await page.goto(`${base}/index.html${query}`);
@@ -90,7 +93,7 @@ async function runCell({ pw, engineName, spec, mode, build, base, args, ex, expe
     if (!cell.judged) {
       cell.load = os.loadavg()[0];
       cell.fps = await measureFrames(page);
-      await page.screenshot({ path: path.join(args.shots, `${tag}.png`), timeout: SOFTWARE_SHOT_MS });
+      await shoot(page, { path: path.join(args.shots, `${tag}.png`), timeout: SOFTWARE_SHOT_MS });
       console.log(`CELL ${tag} version=${cell.version} backend=${cell.backend} fps=${cell.fps} load=${cell.load.toFixed(2)} (not judged)`);
       const lowPower = await checkLowPower(page, ex, numbers, encoding);
       record(cell, 'lowPower', lowPower.pass, lowPower);
@@ -124,7 +127,7 @@ async function runCell({ pw, engineName, spec, mode, build, base, args, ex, expe
     cell.load = os.loadavg()[0];
     cell.fps = await measureFrames(page);
     record(cell, 'fps', cell.fps >= MIN_FPS, { fps: cell.fps, load: cell.load });
-    await page.screenshot({ path: path.join(args.shots, `${tag}.png`) });
+    await shoot(page, { path: path.join(args.shots, `${tag}.png`) });
     const noLowPower = await checkNoLowPower(page, encoding, ex.n, engineName, mode);
     record(cell, 'noLowPower', noLowPower.pass, { state: noLowPower.state });
     const drawn = await checkDrawnExact(page, engineName, mode);
