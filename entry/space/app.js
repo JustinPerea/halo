@@ -160,7 +160,8 @@ async function main() {
   /* The pair reading: a hovered pair shows until the pointer leaves; a tapped or arrowed pair is kept until Escape. */
   const offsets = setOffsets(schema);
   const samples = sampleNumbers(data, offsets[1], box.n);
-  const pick = { kept: -1, hovered: -1, shown: -1, pointer: null, busy: false, picks: 0 };
+  /* shown starts as null, not -1 (no pair), so the first show() writes the prompt. */
+  const pick = { kept: -1, hovered: -1, shown: null, pointer: null, busy: false, picks: 0 };
   const endsOf = (p) => ({ base: toLocal(box.base[2 * p], box.base[2 * p + 1]), tuned: toLocal(box.tuned[2 * p], box.tuned[2 * p + 1]) });
   function placeMark() {
     mark.hidden = pick.shown < 0;

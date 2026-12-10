@@ -6,6 +6,7 @@ import net from 'node:net';
 import os from 'node:os';
 import zlib from 'node:zlib';
 import path from 'node:path';
+import { PROMPT } from '../reading.js';
 
 const home = os.homedir();
 const cacheRoot = process.env.PLAYWRIGHT_BROWSERS_PATH || path.join(home, 'Library/Caches/ms-playwright');
@@ -459,6 +460,7 @@ const leaveCanvas = (page) => page.hover('#panel h1');
 
 /* Hovering a lit spark shows its pair: the panel's text is the export's two lines and judge values, and the mark joins the pair's ends. */
 export async function checkReadingHover(page, ex, numbers, name, mode) {
+  const start = await page.evaluate(() => window.__space.reading().text);
   await page.click('#pause');
   await frames(page, 2);
   const samples = await sampleSparks(page, SAMPLED_SPARKS, 20261210);
@@ -480,6 +482,8 @@ export async function checkReadingHover(page, ex, numbers, name, mode) {
   await leaveCanvas(page);
   const cleared = await page.evaluate(() => window.__space.reading());
   await page.click('#pause');
+  if (start !== PROMPT) off.push(`before any hover: ${JSON.stringify(start)}`);
+  if (cleared.text !== PROMPT) off.push(`after leaving: ${JSON.stringify(cleared.text)}`);
   const ok = samples.length === SAMPLED_SPARKS && off.length === 0 && cleared.pair === -1 && !cleared.markShown;
   console.log(`${ok ? 'READING_HOVER_OK' : 'READING_HOVER_FAIL'} ${name} ${mode} samples=${samples.length}${ok ? '' : ` cleared=${cleared.pair} ${off.join(' | ')}`}`);
   return { pass: ok, samples: samples.length, off };
