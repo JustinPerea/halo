@@ -2,6 +2,7 @@
 
   publish_space.py stage --out DIR [--no-train-text] [--inline-data] [--export DIR | --export-root DIR]
                          [--runs DIR --pin FILE --hub FILE --choice FILE --projection-meta FILE --judge-check FILE]
+                         [--overlap FILE --scan-reviewed FILE] [--manifest FILE --description FILE ...]
   publish_space.py publish --stage DIR --record PATH
   publish_space.py readback --stage DIR --record PATH
 
@@ -27,6 +28,7 @@ import urllib.request
 from urllib.parse import urlsplit
 
 import httpx
+import yaml
 from huggingface_hub import HfApi, get_token
 from huggingface_hub.errors import RepositoryNotFoundError
 
@@ -34,6 +36,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 import build_field  # noqa: E402
 import build_numbers  # noqa: E402
+import writeup  # noqa: E402
 from local_paths import find_local_path  # noqa: E402
 from cards.publish_adapter import PublishError, read_json  # noqa: E402
 from eval import judge_check  # noqa: E402
@@ -50,20 +53,8 @@ PAGE_DATA = ("palette.json", "encoding.json")  # page inputs that travel with th
 MANIFEST = "space-build.json"
 RUNTIME_FAILED = {"CONFIG_ERROR", "BUILD_ERROR", "RUNTIME_ERROR", "NO_APP_FILE"}
 
-README = """---
-title: Feeling lines field
-colorFrom: gray
-colorTo: gray
-sdk: static
-app_file: index.html
-license: apache-2.0
-short_description: Training rows and model lines as a field of points
-header: mini
----
-
-Each point is one line of text, placed by what it says: training rows, base model lines, tuned model lines and checkpoint lines.
-Hover or select a point to read it.
-"""
+# The writeup's sources the stage reads under options of its own: the staged encoding, --judge-check, --vendor-pin.
+WRITEUP_OPTIONS = tuple(name for name in writeup.default_paths() if name not in ("encoding", "judge_check", "vendor"))
 
 
 def sha256_hex(data: bytes) -> str:
@@ -199,11 +190,24 @@ def numbers_bytes(args, export_dir: str) -> bytes:
     with tempfile.TemporaryDirectory() as tmp:
         target = os.path.join(tmp, "numbers.json")
         try:
-            build_numbers.build(export_dir, args.runs, args.pin, args.hub, args.choice, args.projection_meta, target, args.judge_check, args.root)
+            build_numbers.build(export_dir, args.runs, args.pin, args.hub, args.choice, args.projection_meta, target,
+                                args.judge_check, args.root, args.overlap, args.scan_reviewed)
         except build_numbers.NumbersError as e:
             raise PublishError(f"numbers.json was not built: {e}") from e
         with open(target, "rb") as f:
             return f.read()
+
+
+def writeup_files(args, numbers: bytes) -> dict:
+    """README.md and writeup.html as {name: bytes}, rendered from the staged numbers.json and encoding.json."""
+    paths = {**writeup.default_paths(), "encoding": os.path.join(args.source, "encoding.json"),
+             "judge_check": args.judge_check, "vendor": args.vendor_pin,
+             **{name: getattr(args, name) for name in WRITEUP_OPTIONS}}
+    try:
+        readme, page = writeup.render_pair(writeup.load_inputs(paths, json.loads(numbers)))
+    except (writeup.WriteupError, judge_check.JudgeCheckError, KeyError, ValueError, OSError, yaml.YAMLError) as e:
+        raise PublishError(f"the writeup was not rendered: {e}") from e
+    return {"README.md": readme.encode(), "writeup.html": page.encode()}
 
 
 def stage(args) -> dict:
@@ -223,6 +227,7 @@ def stage(args) -> dict:
     except build_field.FieldError as e:
         raise PublishError(f"the flow field was not built: {e}") from e
     export["numbers.json"] = numbers_bytes(args, export_folder(args))
+    texts = writeup_files(args, export["numbers.json"])
     prepare_out(out)
     page = {}
     for name in sorted(os.listdir(args.source)):
@@ -246,7 +251,8 @@ def stage(args) -> dict:
     if not args.inline_data:
         for name, blob in export.items():
             write_file(out, f"data/{name}", blob)
-    write_file(out, "README.md", README.encode())
+    for name, blob in texts.items():
+        write_file(out, name, blob)
     listing = {}
     for root, _, files in os.walk(out):
         for fn in files:
@@ -438,6 +444,11 @@ def main(argv=None, api=None, client=None) -> int:
     s.add_argument("--projection-meta", default=os.path.join(CACHE, "viz", "projection-v1", "meta.json"))
     s.add_argument("--judge-check", default=judge_check.JUDGE_CHECK_PATH)
     s.add_argument("--root", default=CACHE, help="the run root; numbers.json sources are written relative to it")
+    s.add_argument("--overlap", default=os.path.join(CACHE, "reports", "phase-2-overlap.json"))
+    s.add_argument("--scan-reviewed", default=os.path.join(CACHE, "viz", "scan-reviewed.json"))
+    for name, path in writeup.default_paths().items():
+        if name in WRITEUP_OPTIONS:
+            s.add_argument(f"--{name.replace('_', '-')}", default=path, help="a source of the writeup")
     for name in ("publish", "readback"):
         p = sub.add_parser(name)
         p.add_argument("--stage", required=True)

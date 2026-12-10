@@ -3,6 +3,7 @@
 every surface that states the judge's status and nothing else; an incomplete one changes nothing."""
 import contextlib
 import copy
+import difflib
 import hashlib
 import io
 import json
@@ -18,10 +19,12 @@ import yaml
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ENTRY = os.path.dirname(HERE)
+SPACE = os.path.join(ENTRY, "space")
 sys.path.insert(0, ENTRY)
-sys.path.insert(0, os.path.join(ENTRY, "space"))
+sys.path.insert(0, SPACE)
 sys.path.insert(0, HERE)
 
+from eval import judge_check  # noqa: E402
 from submission import fill  # noqa: E402
 from submission.manifest import load  # noqa: E402
 from viz import export_points as ex  # noqa: E402
@@ -35,6 +38,7 @@ from test_space_vendor import synthetic_tarball  # noqa: E402
 SEEDS = (0, 1, 2)
 SCORES = {"base": (0.50, 0.52, 0.51), "tuned": (0.61, 0.60, 0.62)}
 REVISION = "9" * 40
+WRITEUP_FILES = ("README.md", "writeup.html")
 
 
 def pt(set_, text, item, step=None):
@@ -43,7 +47,8 @@ def pt(set_, text, item, step=None):
 
 
 POINTS = [pt("train", "a train line", 0), pt("base", "a base line", "eval-1-high"),
-          pt("tuned", "a tuned line", "eval-1-high"), pt("checkpoint", "a step line", "eval-1-high", 16)]
+          pt("tuned", "a tuned line", "eval-1-high"), pt("checkpoint", "a first step line", "eval-1-high", 0),
+          pt("checkpoint", "an early step line", "eval-1-high", 8), pt("checkpoint", "a step line", "eval-1-high", 16)]
 
 
 def write(path, text):
@@ -101,7 +106,8 @@ class RefreshCase(unittest.TestCase):
         self.runs = os.path.join(self.t, "runs")
         eval_lines = [lines_file(os.path.join(self.runs, f"eval-{r}-seed0", "lines.jsonl"), [f"a {r} line"])
                       for r in ("base", "tuned")]
-        ck = lines_file(os.path.join(self.t, "curve", "evalsub", "lines.jsonl"), ["a step line"])
+        ck = lines_file(os.path.join(self.t, "curve", "evalsub", "lines.jsonl"),
+                        [p["text"] for p in POINTS if p["set"] == "checkpoint"])
         self.dev = lines_file(os.path.join(self.t, "dev", "lines.jsonl"), ["some dev line"])
         sources = {p: sha(p) for p in [train, *eval_lines, ck]}
         self.points_meta = write_json(os.path.join(v, "points-meta.json"), {"sources_sha256": sources})
@@ -109,7 +115,7 @@ class RefreshCase(unittest.TestCase):
 
     def build_exports(self):
         self.export_root = os.path.join(self.t, "viz")
-        coords = struct.pack("<12f", *range(12))
+        coords = struct.pack(f"<{3 * len(POINTS)}f", *range(3 * len(POINTS)))
         meta = {"projection": {"version": "v1", "params": {"n_components": 3},
                                "coords_sha256": hashlib.sha256(coords).hexdigest()},
                 "embedder": {"model": "fixture/embedder", "revision": "abcdef0123456789abcdef0123456789abcdef01"},
@@ -151,7 +157,11 @@ class RefreshCase(unittest.TestCase):
             cfg = yaml.safe_load(f)
         cfg["model_name_or_path"] = ts.MODEL
         self.train_config = write(os.path.join(self.t, "train.yaml"), yaml.safe_dump(cfg))
-        self.settings = write_json(os.path.join(self.t, "settings.json"), load_json(fill.SETTINGS_PATH))
+        # the shipped prose states the shipped row count, which the fixture numbers do not hold; the judge aside stays
+        self.settings = write_json(os.path.join(self.t, "settings.json"), {
+            **load_json(fill.SETTINGS_PATH), "description": "A fixture adapter.",
+            "what_changed": "A fixture adapter. By the eval's judge{judge_aside}, its lines follow the feeling more "
+                            "often than the base model's."})
         self.rehearsal = write_json(os.path.join(self.t, "rehearsal", "results.json"),
                                     {"rows": [{"step": "run_command", "seconds": 301, "exit": 0}]})
         self.reports = os.path.join(self.t, "reports")
@@ -163,11 +173,13 @@ class RefreshCase(unittest.TestCase):
         self.source = os.path.join(self.t, "source")
         for n, b in FIXTURE_PAGE.items():
             write(os.path.join(self.source, n), b.decode())
-        for n in ("palette.json", "encoding.json"):
-            write(os.path.join(self.source, n), '{"name": "%s"}' % n)
+        write(os.path.join(self.source, "palette.json"), '{"name": "palette.json"}')
+        shutil.copy(os.path.join(SPACE, "encoding.json"), os.path.join(self.source, "encoding.json"))
         self.names = write(os.path.join(self.t, "names.txt"), "zzforbiddenzz\n")
-        opts = fx.write_runs(os.path.join(self.t, "numbers-sources"))
+        sources = os.path.join(self.t, "numbers-sources")
+        opts = fx.write_third_party(sources, fx.write_findings(sources, fx.write_runs(sources)), pin)
         self.pin, self.hub, self.choice = opts["pin"], opts["hub"], opts["choice"]
+        self.overlap, self.reviewed, self.third_party = opts["overlap"], opts["scan_reviewed"], opts["third_party"]
         self.stage_root = os.path.join(self.t, "space-build")
 
     def argv(self, *extra):
@@ -176,7 +188,8 @@ class RefreshCase(unittest.TestCase):
                 "--cards-out", self.cards, "--train-file", self.train_file, "--train-config", self.train_config,
                 "--settings", self.settings, "--rehearsal", self.rehearsal, "--manifest", self.manifest, "--description", self.description,
                 "--template", self.template, "--stage-root", self.stage_root, "--pin", self.pin, "--hub", self.hub,
-                "--choice", self.choice, "--projection-meta", self.projection_meta, "--vendor-pin", self.vendor[1],
+                "--choice", self.choice, "--projection-meta", self.projection_meta, "--overlap", self.overlap,
+                "--reviewed-allow", self.reviewed, "--third-party", self.third_party, "--vendor-pin", self.vendor[1],
                 "--vendor-cache", self.vendor[0], "--names", self.names, "--source", self.source,
                 "--root", self.t, *extra]
 
@@ -214,6 +227,7 @@ class Refresh(RefreshCase):
         before = self.everything()
         schemas = {d: load_json(os.path.join(self.export_root, d, "schema.json")) for d in ("export", "export-notrain")}
         manifest_before = load(self.text(self.manifest))
+        writeups = {(b, n): self.text(self.stage_root, b, n) for b in ("default", "notrain") for n in WRITEUP_FILES}
         self.swap_to_pass()
         rc, out, err = self.run_refresh()
         self.assertEqual(rc, 0, err)
@@ -226,7 +240,17 @@ class Refresh(RefreshCase):
                      os.path.join("repo", "competition", "SUBMISSION.md")}
         expected |= {os.path.join("space-build", b, "data.js") for b in ("default", "notrain")}
         expected |= {os.path.join("space-build", b, "space-build.json") for b in ("default", "notrain")}
+        expected |= {os.path.join("space-build", b, n) for b in ("default", "notrain") for n in WRITEUP_FILES}
         self.assertEqual(changed, expected, sorted(changed ^ expected))
+        # the writeup: every changed line carries the new clause or the generated limitation
+        clause = load_json(os.path.join(self.export_root, "export", "schema.json"))["judge"]["status"]
+        limit = judge_check.judge_limitation(fj.passing())
+        for (build, name), old_text in writeups.items():
+            diff = list(difflib.ndiff(old_text.splitlines(), self.text(self.stage_root, build, name).splitlines()))
+            added = [ln[2:] for ln in diff if ln.startswith("+ ")]
+            self.assertTrue(added, (build, name))
+            for line in added:
+                self.assertTrue(clause in line.replace("&amp;", "&") or limit in line, (build, name, line[:100]))
         # the exports: schema.json differs from the source in judge.status alone; every other file is byte-identical
         for d, old in schemas.items():
             new = load_json(os.path.join(self.export_root, d, "schema.json"))

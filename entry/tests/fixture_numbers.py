@@ -1,5 +1,7 @@
 """Fixture run files for numbers.json: two seeds of a base and a tuned eval run, a general-check report per tuned
-run (one set flags a clear drop in one run), a pin, a hub record, a choice, a projection meta and settings."""
+run (one set flags a clear drop in one run), a pin, a hub record, a choice, a projection meta and settings; the
+findings' files (a choice with its candidates, an overlap report, a reviewed scan) and the writeup's manifest and
+description."""
 import json
 import os
 import sys
@@ -26,6 +28,18 @@ GENERAL = {  # seed -> sets
     1: [{"set": "ifeval", "n": 20, "base": 0.55, "adapter": 0.3, "delta": -0.25, "delta_ci95": [-0.3, 0.1], "clear_drop": False},
         {"set": "gsm8k", "n": 30, "base": 0.9, "adapter": 0.92, "delta": 0.02, "delta_ci95": [-0.1, 0.1], "clear_drop": False}],
 }
+FIT = [(1, 0, 0), (-1, 0, 0), (0, 2, 0), (0, -2, 0), (0, 0, 0), (0, 0, 0), (0, 0, 0)]  # 3 train, 2 base, 2 tuned
+CHECKPOINT = [(0, 0, 0), (0, 0, 0), (3, 0, 0), (3, 0, 0), (3, 4, 0), (3, 4, 0)]  # two lines at each of steps 0, 8, 16
+CANDIDATES = {"ck8": {"D": 0.55, "F": 0.3}, "ck16": {"D": 0.7, "F": 0.35}}
+OVERLAP = {"eval": {"exact": 0, "near": 0, "max_jaccard": 0.41, "near_threshold": 0.5},
+           "fresh": {"exact": 0, "near": 0, "max_jaccard": 0.4, "near_threshold": 0.5}}
+SCAN = [{"line": "a", "sources": ["dev: x", "text_train"]}, {"line": "b", "sources": ["text_train"]},
+        {"line": "c", "sources": ["text_checkpoints", "text_eval"]}]
+DESCRIPTION = ("# Submission\n\n- Team lead: @someone\n\n## Acknowledgment\n\n"
+               "- Rules read and accepted by: @{handle}, 2026-12-04\n")
+MANIFEST = {"description": "A fixture adapter, trained on 3 rows.", "run": {"command": "run-it --out here", "gpus": 1,
+            "hardware": "H100", "minutes": 6}, "finetune": {"eval_command": "eval-it --seed 0"},
+            "agents": [{"name": "Claude Code", "model": "claude-opus-5-5"}]}
 
 
 def judge_status():
@@ -76,6 +90,34 @@ def write_runs(tmp):
     }
 
 
+def write_findings(tmp, opts, handle="someone"):
+    """opts with the findings' files and the writeup's manifest and description added; the choice gains its
+    candidates, so numbers.json carries the curve and the jump (the export needs checkpoint lines at three steps)."""
+    put(opts["choice"], {"chosen": 16, "candidates": CANDIDATES})
+    manifest = os.path.join(tmp, "manifest.yaml")
+    with open(manifest, "w", encoding="utf-8") as f:
+        json.dump(MANIFEST, f)
+    description = os.path.join(tmp, "SUBMISSION.md")
+    with open(description, "w", encoding="utf-8") as f:
+        f.write(DESCRIPTION.format(handle=handle))
+    return {**opts, "overlap": put(os.path.join(tmp, "overlap.json"), OVERLAP),
+            "scan_reviewed": put(os.path.join(tmp, "scan-reviewed.json"), SCAN), "manifest": manifest,
+            "description": description}
+
+
+def write_third_party(tmp, opts, vendor_pin):
+    """opts with a copy of the shipped third_party.json whose three.js version is the fixture vendor pin's."""
+    with open(os.path.join(ENTRY, "cards", "third_party.json"), encoding="utf-8") as f:
+        tp = json.load(f)
+    with open(vendor_pin, encoding="utf-8") as f:
+        tp["libraries"]["three.js"]["version"] = json.load(f)["version"]
+    return {**opts, "third_party": put(os.path.join(tmp, "third_party.json"), tp)}
+
+
 def stage_argv(opts):
-    return ["--runs", opts["runs"], "--pin", opts["pin"], "--hub", opts["hub"], "--choice", opts["choice"],
+    argv = ["--runs", opts["runs"], "--pin", opts["pin"], "--hub", opts["hub"], "--choice", opts["choice"],
             "--projection-meta", opts["projection_meta"], "--judge-check", opts["judge_check"]]
+    for key in ("overlap", "scan_reviewed", "manifest", "description", "third_party"):
+        if key in opts:
+            argv += [f"--{key.replace('_', '-')}", opts[key]]
+    return argv

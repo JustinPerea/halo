@@ -6,6 +6,7 @@ import io
 import json
 import os
 import re
+import shutil
 import struct
 import sys
 import tempfile
@@ -34,16 +35,18 @@ FIXTURE_PAGE = {
 
 
 def fixture_export(tmp, with_train=True, name="export"):
-    """A 5-point export folder (one training row, two base and tuned pairs) with every schema file and a correct schema.json."""
+    """A 13-point export folder (three training rows, two base and tuned pairs, two checkpoint lines at each of three
+    steps) with every schema file and a correct schema.json."""
     folder = os.path.join(tmp, name)
     os.makedirs(folder)
-    positions = struct.pack("<15f", 1, 2, 3, 2, 3, 4, 3, 4, 5, 2.5, 3.5, 4.5, 3.5, 4.5, 5.5)
-    files = {"positions.f32": positions, "attr_set.u8": b"\x00\x01\x01\x02\x02",
+    points = [*fx.FIT, *fx.CHECKPOINT]
+    positions = struct.pack(f"<{3 * len(points)}f", *[c for p in points for c in p])
+    files = {"positions.f32": positions, "attr_set.u8": bytes([0, 0, 0, 1, 1, 2, 2, 3, 3, 3, 3, 3, 3]),
              "ids.json": fx.ids_json(),
              "text_eval.json": b'{"lines":["x"]}', "text_checkpoints.json": b'{"lines":["y"]}'}
     if with_train:
         files["text_train.json"] = b'{"lines":["z"]}'
-    schema = {"N": 5, "counts": {"train": 1, "base": 2, "tuned": 2}, **fx.schema_extras(), "files": {n: {"dtype": "x", "shape": None, "bytes": len(b),
+    schema = {"N": 13, "counts": {"train": 3, "base": 2, "tuned": 2, "checkpoint": 6}, **fx.schema_extras(), "files": {n: {"dtype": "x", "shape": None, "bytes": len(b),
                                     "sha256": hashlib.sha256(b).hexdigest()} for n, b in files.items()}}
     for n, b in files.items():
         with open(os.path.join(folder, n), "wb") as f:
@@ -75,16 +78,17 @@ class StageCase(unittest.TestCase):
         for n, b in FIXTURE_PAGE.items():
             with open(os.path.join(self.source, n), "wb") as f:
                 f.write(b)
-        for n in ("palette.json", "encoding.json"):
-            with open(os.path.join(self.source, n), "w") as f:
-                f.write('{"name": "%s"}' % n)
+        with open(os.path.join(self.source, "palette.json"), "w") as f:
+            f.write('{"name": "palette.json"}')
+        shutil.copy(os.path.join(SPACE, "encoding.json"), os.path.join(self.source, "encoding.json"))
         with open(os.path.join(self.source, "publish_space.py"), "w") as f:
             f.write("# not a page file")
         self.names = os.path.join(self.t, "names.txt")
         with open(self.names, "w") as f:
             f.write("zzforbiddenzz\n")
         self.export, self.export_files = fixture_export(self.t)
-        self.opts = fx.write_runs(os.path.join(self.t, "numbers-sources"))
+        sources = os.path.join(self.t, "numbers-sources")
+        self.opts = fx.write_third_party(sources, fx.write_findings(sources, fx.write_runs(sources)), self.pin)
         self.out = os.path.join(self.t, "stage")
 
     def run_stage(self, *extra, export=None):
@@ -113,7 +117,7 @@ class StageTests(StageCase):
         self.assertEqual(code, 0, err)
         want = ["README.md", "app.js", "index.html", "loader.js", "space-build.json", "style.css",
                 "vendor/three/BloomNode.js", "vendor/three/LICENSE", "vendor/three/three.core.js", "vendor/three/three.tsl.js",
-                "vendor/three/three.webgpu.js", "data/schema.json"] + [f"data/{n}" for n in (*self.export_files, *FIELD_FILES)]
+                "vendor/three/three.webgpu.js", "writeup.html", "data/schema.json"] + [f"data/{n}" for n in (*self.export_files, *FIELD_FILES)]
         self.assertEqual(self.listing(), sorted(want))
         for n, b in self.export_files.items():
             self.assertEqual(self.read(f"data/{n}"), b)
@@ -146,6 +150,27 @@ class StageTests(StageCase):
         code, err = self.run_stage()
         self.assertNotEqual(code, 0)
         self.assertIn("hub.json", err)
+
+    def test_the_stage_renders_the_writeup_from_the_numbers_it_stages(self):
+        code, err = self.run_stage()
+        self.assertEqual(code, 0, err)
+        numbers = json.loads(self.read("data/numbers.json"))
+        readme, page = self.read("README.md").decode(), self.read("writeup.html").decode()
+        for want in (numbers["jump"]["move"]["display"], numbers["collisions"]["total"]["display"],
+                     numbers["overlap"]["eval_max"]["display"], "Team lead: @someone"):
+            self.assertIn(want, readme)
+            self.assertIn(want, page)
+        low = json.loads(self.read("data/encoding.json"))["low_power"]
+        self.assertIn(f"fewer than {low['fps_floor']} frames a second", readme)
+        self.assertIn('href="./index.html"', page)
+
+    def test_a_writeup_that_does_not_render_leaves_no_stage(self):
+        with open(self.opts["description"], "w", encoding="utf-8") as f:
+            f.write("# Submission\n")
+        code, err = self.run_stage()
+        self.assertNotEqual(code, 0)
+        self.assertIn("the writeup was not rendered", err)
+        self.assertFalse(os.path.exists(self.out))
 
     def test_readme_frontmatter(self):
         self.run_stage()
@@ -550,11 +575,12 @@ class PageFilesTests(unittest.TestCase):
             names = os.path.join(t, "n.txt")
             with open(names, "w") as f:
                 f.write("zzforbiddenzz\n")
-            out = os.path.join(t, "stage")
+            out, src = os.path.join(t, "stage"), os.path.join(t, "numbers-sources")
             with contextlib.redirect_stdout(io.StringIO()):
                 code = ps.main(["stage", "--out", out, "--export", export, "--vendor-pin", pin,
                                 "--vendor-cache", cache, "--names", names, "--inline-data",
-                                *fx.stage_argv(fx.write_runs(os.path.join(t, "numbers-sources"))), "--root", t])
+                                *fx.stage_argv(fx.write_third_party(src, fx.write_findings(src, fx.write_runs(src)), pin)),
+                                "--root", t])
             self.assertEqual(code, 0)
             with open(os.path.join(out, "index.html"), encoding="utf-8") as f:
                 staged = f.read()

@@ -87,4 +87,10 @@ export function renderAbout(root, n) {
   const p = n.positions;
   root.appendChild(el('p', `Each line was turned into a vector by ${text(p.embedder)} at revision ${text(p.embedder_revision)}, then placed in three dimensions by one UMAP fit on ${text(p.fit)} points (the training rows and the base and tuned lines): ${text(p.neighbours)} neighbours, minimum distance ${text(p.min_dist)}, ${text(p.metric)} distance, random state ${text(p.random_state)}.`, 'note'));
   root.appendChild(el('p', `The ${text(p.transform)} checkpoint lines were placed into that fit afterwards and did not shape it.`, 'note'));
+
+  const writeup = el('a', 'Read the writeup');
+  writeup.href = './writeup.html';
+  const line = el('p');
+  line.appendChild(writeup);
+  root.appendChild(line);
 }

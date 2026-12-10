@@ -40,8 +40,6 @@ header: mini
 ---
 """
 FIRST_ENTRY = "ft-hf, Qwen3-4B"
-# TODO(low-power): one sentence for machines without graphics acceleration, once the fallback is decided.
-LOW_POWER_SENTENCE = ""
 CSP = "default-src 'self'; script-src 'none'; style-src 'self'; img-src 'self' data:; connect-src 'self'"
 ACKNOWLEDGMENT = re.compile(r"Rules read and accepted by: @([A-Za-z0-9][A-Za-z0-9-]*)")
 NUMBER = re.compile(r"\d+(?:[.,]\d+)*")
@@ -83,12 +81,13 @@ def read_handle(description: str) -> str:
     return found.group(1)
 
 
-def load_inputs(paths: dict) -> dict:
-    """Every source of the writeup, parsed; `numbers` has no default and names the staged numbers.json."""
+def load_inputs(paths: dict, numbers: dict | None = None) -> dict:
+    """Every source of the writeup, parsed. `numbers`, when given, is the parsed numbers.json; otherwise
+    paths["numbers"] names it (it has no default)."""
     with open(paths["manifest"], encoding="utf-8") as f:
         manifest = yaml.safe_load(f)
     return {
-        "numbers": read_json_file(paths["numbers"]),
+        "numbers": numbers if numbers is not None else read_json_file(paths["numbers"]),
         "encoding": read_json_file(paths["encoding"]),
         "check": judge_check.read_judge_check(paths["judge_check"]),
         "manifest": manifest,
@@ -111,6 +110,11 @@ def show(numbers: dict, *path) -> str:
     if not isinstance(node, dict) or "display" not in node:
         raise WriteupError(f"numbers.json at {'.'.join(map(str, path))} is not a figure")
     return node["display"]
+
+
+def listed(items: list) -> str:
+    """Items as running text: "a", "a and b", "a, b and c"."""
+    return items[0] if len(items) == 1 else ", ".join(items[:-1]) + " and " + items[-1]
 
 
 def code(text: str) -> str:
@@ -147,9 +151,18 @@ def credit_section(inp: dict) -> tuple:
     ]
 
 
+def low_power_sentence(encoding: dict) -> str:
+    """The plain view the page falls back to, with the thresholds encoding.json's low_power gives the page."""
+    low = encoding["low_power"]
+    return ("The page has a plain view with no trails, glows or light, and every point and its text kept. It opens on "
+            "that view where the browser draws in software, and switches to it when the page draws fewer than "
+            f"{low['fps_floor']} frames a second, by the median gap between frames, for {low['windows']} windows of "
+            f"{low['window_seconds']} seconds in a row. A button in that view turns the decoration back on.")
+
+
 def method_section(inp: dict) -> tuple:
     n, clause = inp["numbers"], inp["numbers"]["judge_clause"]
-    checks = ", ".join(show(row, "set") for row in n["general"])
+    checks = listed([show(row, "set") for row in n["general"]])
     decoration = inp["encoding"]["decoration"]
     blocks = [
         ("p", f"Training: Halo's unchanged SFT script trained a LoRA adapter on {show(n, 'dataset', 'rows')} rows of "
@@ -164,11 +177,11 @@ def method_section(inp: dict) -> tuple:
               f"stronger, a tie counting half. {clause}"),
         ("p", f"General check: subsets of {checks} run on the base and the tuned model, to see what the training "
               "costs elsewhere."),
-        ("p", f"The field: each line is embedded with {code(show(n, 'positions', 'embedder'))} (revision "
-              f"{show(n, 'positions', 'embedder_revision')}) and projected to three dimensions with UMAP, projection "
-              f"{show(n, 'positions', 'version')} (neighbours {show(n, 'positions', 'neighbours')}, minimum distance "
-              f"{show(n, 'positions', 'min_dist')}, metric {show(n, 'positions', 'metric')}, random state "
-              f"{show(n, 'positions', 'random_state')}). The projection was fitted once on the "
+        ("p", f"The field: each line is embedded with {code(show(n, 'positions', 'embedder'))} at revision "
+              f"{show(n, 'positions', 'embedder_revision')} and projected to three dimensions with UMAP. Projection "
+              f"{show(n, 'positions', 'version')} uses {show(n, 'positions', 'neighbours')} neighbours, minimum distance "
+              f"{show(n, 'positions', 'min_dist')}, the {show(n, 'positions', 'metric')} metric and random state "
+              f"{show(n, 'positions', 'random_state')}. The projection was fitted once on the "
               f"{show(n, 'positions', 'fit')} training, base and tuned lines, and the {show(n, 'positions', 'transform')} "
               f"checkpoint lines were placed with the same fit. The page draws the saved coordinates "
               f"(checksum {show(n, 'positions', 'coords_sha256')})."),
@@ -176,8 +189,7 @@ def method_section(inp: dict) -> tuple:
         ("p", inp["encoding"]["legend"]["decoration"]),
         ("ul", [f"{item['label']}: {item['shows']}" for item in decoration]),
     ]
-    if LOW_POWER_SENTENCE:
-        blocks.append(("p", LOW_POWER_SENTENCE))
+    blocks.append(("p", low_power_sentence(inp["encoding"])))
     return "Method", blocks
 
 
@@ -204,7 +216,7 @@ def general_rows(n: dict) -> list:
 def results_section(inp: dict) -> tuple:
     n, clause = inp["numbers"], inp["numbers"]["judge_clause"]
     limits = f"{judge_check.judge_limitation(inp['check'])} {inp['settings']['limitations']}"
-    return "Results, before and after", [
+    return "Results before and after tuning", [
         ("p", f"Order score before and after tuning, the mean over the eval seeds, then each seed with its 95% interval. "
               f"{clause}"),
         ("table", ["", "Base", "Tuned"], score_rows(n)),
@@ -226,12 +238,16 @@ def findings_section(inp: dict) -> tuple:
     return "Findings", [
         ("h3", "IFEval cost"),
         ("p", f"IFEval, the check of following written instructions, scored {show(row, 'base')} before tuning and "
-              f"{show(row, 'adapter')} after, a change of {show(row, 'delta')}. A clear drop in any run: "
-              f"{show(row, 'drop')}. The tuned model writes the short plain lines it was trained on, which is not what "
-              "IFEval asks for."),
+              f"{show(row, 'adapter')} after, a change of {show(row, 'delta')}. "
+              + ("At least one run flagged it as a clear drop. " if row["drop"]["value"] else "No run flagged a clear drop. ")
+              + "The tuned model answers in the short plain prose it was trained on and drops the formatting and "
+              "length constraints IFEval sets."),
         ("h3", "Checkpoint curve"),
-        ("p", f"Dev order score and held-apart IFEval share at each saved checkpoint, from a rule fixed before any of "
-              f"them was read. The kept checkpoint is {show(n, 'models', 'adapter_checkpoint')}. {clause}"),
+        ("p", "Dev order score and held-apart IFEval share at each saved checkpoint. The dev items come from the "
+              "training bank, not the eval bank. The held-apart IFEval prompts are separate from the ones the general "
+              "check reports, so choosing a checkpoint read no reported item. The kept checkpoint, "
+              f"{show(n, 'models', 'adapter_checkpoint')}, was chosen by a rule fixed before any of these scores was "
+              f"read. {clause}"),
         ("table", ["Step", "Dev order score", "Held-apart IFEval"], curve_rows),
         ("h3", "Memorised lines"),
         ("p", f"{show(n, 'collisions', 'total')} lines that a model wrote on held-apart items equal a line already in "
@@ -239,14 +255,15 @@ def findings_section(inp: dict) -> tuple:
               f"{show(n, 'collisions', 'shared')} are short lines two models both wrote. Each was read next to its source; "
               "none carries a held-apart item or its score."),
         ("p", f"No eval or fresh item is a copy of a training row: exact copies number {show(n, 'overlap', 'eval_exact')} and {show(n, 'overlap', 'fresh_exact')}, and the nearest "
-              f"pair shares {show(n, 'overlap', 'eval_max')} (eval) and {show(n, 'overlap', 'fresh_max')} (fresh) of its "
-              f"words, against a near-copy threshold of {show(n, 'overlap', 'threshold')}."),
+              f"pair shares {show(n, 'overlap', 'eval_max')} of its words on the eval items and "
+              f"{show(n, 'overlap', 'fresh_max')} on the fresh items, against a near-copy threshold of "
+              f"{show(n, 'overlap', 'threshold')}."),
         ("h3", "The jump at the first checkpoint"),
         ("p", f"The mean position of the checkpoint lines moves {show(n, 'jump', 'move')} from step "
               f"{show(n, 'jump', 'from_step')} to step {show(n, 'jump', 'to_step')}, more than the "
               f"{show(n, 'jump', 'radius')} RMS radius of the fitted cloud. For every later step it stays between "
-              f"{show(n, 'jump', 'later_min')} and {show(n, 'jump', 'later_max')} from its first position. The time axis "
-              "is one large move and then slow drift, and the page shows it that way."),
+              f"{show(n, 'jump', 'later_min')} and {show(n, 'jump', 'later_max')} from its first position, so the "
+              "page's Training step slider shows one large move and then slow drift."),
     ]
 
 
@@ -254,8 +271,8 @@ def reproduce_section(inp: dict) -> tuple:
     manifest = inp["manifest"]
     run, tune = manifest["run"], manifest["finetune"]
     return "How to reproduce", [
-        ("p", f"Both commands run from a clean checkout of the submission branch on {run['gpus']} {run['hardware']} GPU, "
-              "with no token."),
+        ("p", f"Both commands run from a clean checkout of the submission branch on {run['gpus']} {run['hardware']} GPU "
+              "and need no access token."),
         ("p", f"Training, {code('run.command')} (about {run['minutes']} minutes):"),
         ("code", run["command"]),
         ("p", f"Evaluation, {code('finetune.eval_command')}:"),
@@ -324,11 +341,14 @@ def platforms_section(inp: dict) -> tuple:
 
 
 def made_section(inp: dict) -> tuple:
-    agents = ", ".join(f"{a['name']} ({a['model']})" for a in inp["manifest"]["agents"])
+    models = {}
+    for agent in inp["manifest"]["agents"]:
+        models.setdefault(agent["name"], []).append(agent["model"])
+    agents = "; ".join(f"{name} running {listed(names)}" for name, names in models.items())
     return "How it was made", [
         ("p", f"The work was planned and run by coding agents: {agents}. Each decision was dated and logged as it was "
-              f"made; {code('competition/decision-log.md')} is a scrubbed copy of that log."),
-        ("p", "The calls that were a person's: the track and the base model, the rule for choosing the checkpoint, "
+              f"made; {code('competition/decision-log.md')} is a copy of that log with private details removed."),
+        ("p", "A person made these calls: the track and the base model, the rule for choosing the checkpoint, "
               "which model reads the pairs, and what gets published."),
     ]
 
@@ -420,7 +440,7 @@ def allowed_text(inp: dict) -> str:
     parts = [json.dumps(inp["numbers"]), json.dumps(inp["third_party"]), inp["platforms"], inp["settings"]["runtime"],
              json.dumps(manifest["run"]), json.dumps(manifest["finetune"]), json.dumps(manifest["agents"]),
              json.dumps(inp["vendor"]["version"]), json.dumps(inp["encoding"]["decoration"]),
-             json.dumps(inp["encoding"]["legend"]), FIRST_ENTRY]
+             json.dumps(inp["encoding"]["legend"]), json.dumps(inp["encoding"]["low_power"]), FIRST_ENTRY]
     return "\n".join(parts)
 
 

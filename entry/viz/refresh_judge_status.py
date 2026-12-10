@@ -5,7 +5,7 @@
 Run from the entry folder. In order: the file is read and validated (an incomplete file stops here and nothing is
 written); judge.status of schema.json in both export builds is rewritten, no other export byte moves; the export
 scan reruns; the order report, the card text, the manifest and the description are rebuilt; both Space builds are
-restaged, which rebuilds numbers.json. Every input defaults to the run root; the stage options left unset take
+restaged, which rebuilds numbers.json and the writeup. Every input defaults to the run root; the stage options left unset take
 space/publish_space.py's own defaults. Prints JUDGE_REFRESH_OK and the files whose bytes changed.
 """
 from __future__ import annotations
@@ -35,7 +35,8 @@ from viz import export_points, scan_export  # noqa: E402
 CACHE = os.path.expanduser("~/.cache/halo-vis")
 DEFAULT_REHEARSAL = os.path.join(CACHE, "rehearsal", "train", "results.json")
 EXPORTS = {"default": "export", "notrain": "export-notrain"}
-STAGE_OPTIONS = ("pin", "hub", "choice", "projection-meta", "vendor-pin", "vendor-cache", "names", "source", "root")
+STAGE_OPTIONS = ("pin", "hub", "choice", "projection-meta", "overlap", "third-party", "vendor-pin", "vendor-cache",
+                 "names", "source", "root")
 
 
 class RefreshError(Exception):
@@ -182,7 +183,9 @@ def rebuild_submission(a, dirs: dict) -> None:
 def restage(a) -> None:
     for build, export in EXPORTS.items():
         argv = ["stage", "--out", os.path.join(a.stage_root, build), "--export-root", a.export_root,
-                "--runs", a.runs_root, "--judge-check", a.judge_check, "--inline-data"]
+                "--runs", a.runs_root, "--judge-check", a.judge_check, "--manifest", a.manifest,
+                "--description", a.description, "--settings", a.settings, "--scan-reviewed", a.reviewed_allow,
+                "--inline-data"]
         if build == "notrain":
             argv.append("--no-train-text")
         for name in STAGE_OPTIONS:

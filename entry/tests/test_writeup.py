@@ -22,18 +22,6 @@ from eval import judge_check, report_scores  # noqa: E402
 
 PASS_CHECK = {"verdict": "PASS", "agreed": 9, "decided": 10, "pass_mark": 0.8, "per_writer": {"teacher": [5, 5]}, "source": "a fixture"}
 STEPS = [0, 8, 16]
-FIT = [(1, 0, 0), (-1, 0, 0), (0, 2, 0), (0, -2, 0), (0, 0, 0), (0, 0, 0), (0, 0, 0)]
-CHECKPOINT = [(0, 0, 0), (0, 0, 0), (3, 0, 0), (3, 0, 0), (3, 4, 0), (3, 4, 0)]
-CANDIDATES = {"ck8": {"D": 0.55, "F": 0.3}, "ck16": {"D": 0.7, "F": 0.35}}
-OVERLAP = {"eval": {"exact": 0, "near": 0, "max_jaccard": 0.41, "near_threshold": 0.5},
-           "fresh": {"exact": 0, "near": 0, "max_jaccard": 0.4, "near_threshold": 0.5}}
-SCAN = [{"line": "a", "sources": ["dev: x", "text_train"]}, {"line": "b", "sources": ["text_train"]},
-        {"line": "c", "sources": ["text_checkpoints", "text_eval"]}]
-DESCRIPTION = ("# Submission\n\n- Team lead: @someone\n\n## Acknowledgment\n\n"
-               "- Rules read and accepted by: @{handle}, 2026-12-04\n")
-MANIFEST = {"description": "A fixture adapter, trained on 3 rows.", "run": {"command": "run-it --out here", "gpus": 1,
-            "hardware": "H100", "minutes": 6}, "finetune": {"eval_command": "eval-it --seed 0"},
-            "agents": [{"name": "Claude Code", "model": "claude-opus-5-5"}]}
 
 
 def write(path, text):
@@ -54,20 +42,16 @@ def make_inputs(tmp, check=None, handle="someone", name="case"):
     fx.put(os.path.join(export, "schema.json"), schema)
     with open(os.path.join(export, "ids.json"), "wb") as f:
         f.write(fx.ids_json())
-    points = [*FIT, *CHECKPOINT]
+    points = [*fx.FIT, *fx.CHECKPOINT]
     with open(os.path.join(export, "positions.f32"), "wb") as f:
         f.write(struct.pack(f"<{3 * len(points)}f", *[c for p in points for c in p]))
-    opts = fx.write_runs(base)
+    opts = fx.write_findings(base, fx.write_runs(base), handle)
     opts["judge_check"] = fx.put(os.path.join(base, "judge_check_case.json"), check)
-    fx.put(opts["choice"], {"chosen": 16, "candidates": CANDIDATES})
-    overlap = fx.put(os.path.join(base, "overlap.json"), OVERLAP)
-    scan = fx.put(os.path.join(base, "scan-reviewed.json"), SCAN)
     numbers_path = os.path.join(base, "numbers.json")
     nums = bn.build(export, opts["runs"], opts["pin"], opts["hub"], opts["choice"], opts["projection_meta"], numbers_path,
-                    opts["judge_check"], base, overlap, scan)
+                    opts["judge_check"], base, opts["overlap"], opts["scan_reviewed"])
     paths = {**wu.default_paths(), "numbers": numbers_path, "judge_check": opts["judge_check"],
-             "manifest": write(os.path.join(base, "manifest.yaml"), json.dumps(MANIFEST)),
-             "description": write(os.path.join(base, "SUBMISSION.md"), DESCRIPTION.format(handle=handle))}
+             "manifest": opts["manifest"], "description": opts["description"]}
     return paths, nums, wu.load_inputs(paths), base
 
 
@@ -116,11 +100,11 @@ class NumbersTests(unittest.TestCase):
     def test_jump_figures_equal_an_independent_computation(self):
         mean = lambda ps: tuple(sum(p[k] for p in ps) / len(ps) for k in range(3))  # noqa: E731
         dist = lambda a, b: math.dist(a, b)  # noqa: E731
-        first = mean(CHECKPOINT[0:2])
-        want_move = dist(first, mean(CHECKPOINT[2:4]))
-        want_later = dist(first, mean(CHECKPOINT[4:6]))
-        centre = mean(FIT)
-        want_radius = math.sqrt(sum(dist(p, centre) ** 2 for p in FIT) / len(FIT))
+        first = mean(fx.CHECKPOINT[0:2])
+        want_move = dist(first, mean(fx.CHECKPOINT[2:4]))
+        want_later = dist(first, mean(fx.CHECKPOINT[4:6]))
+        centre = mean(fx.FIT)
+        want_radius = math.sqrt(sum(dist(p, centre) ** 2 for p in fx.FIT) / len(fx.FIT))
         j = self.nums["jump"]
         self.assertAlmostEqual(j["move"]["value"], want_move, places=3)
         self.assertEqual((j["later_min"]["value"], j["later_max"]["value"]), (want_later, want_later))
@@ -190,7 +174,7 @@ class NumbersTests(unittest.TestCase):
 class SectionTests(Case):
     def test_sections_in_the_stated_order(self):
         self.assertEqual([t for t, _ in wu.sections(self.inp)],
-                         ["Task", "What this entry adds", "Method", "Results, before and after", "Findings", "How to reproduce",
+                         ["Task", "What this entry adds", "Method", "Results before and after tuning", "Findings", "How to reproduce",
                           "Third-party models, datasets and code", "Platforms used", "How it was made", "Team lead"])
 
     def test_readme_and_page_carry_the_same_text(self):
@@ -209,12 +193,12 @@ class SectionTests(Case):
                 self.assertIn(want, text)
 
     def test_commands_are_quoted_verbatim(self):
-        self.assertIn(MANIFEST["run"]["command"], self.readme)
-        self.assertIn(MANIFEST["finetune"]["eval_command"], self.readme)
-        self.assertIn(MANIFEST["run"]["command"], self.page)
+        self.assertIn(fx.MANIFEST["run"]["command"], self.readme)
+        self.assertIn(fx.MANIFEST["finetune"]["eval_command"], self.readme)
+        self.assertIn(fx.MANIFEST["run"]["command"], self.page)
 
     def test_a_number_no_source_gives_fails_the_render(self):
-        with mock.patch.object(wu, "LOW_POWER_SENTENCE", "It runs at 77777 frames."):
+        with mock.patch.object(wu, "low_power_sentence", lambda encoding: "It runs at 77777 frames."):
             with self.assertRaisesRegex(wu.WriteupError, "77777"):
                 wu.render_pair(self.inp)
         self.assertEqual(wu.stray_numbers("a 1,234 b", self.inp), ["1,234"])
@@ -271,13 +255,19 @@ class SectionTests(Case):
         self.assertIn("- Sparkle: Shows the sparkle.", readme)
         self.assertNotIn("Trails:", readme)
 
-    def test_the_low_power_sentence_is_empty_and_renders_nothing_until_filled(self):
-        self.assertEqual(wu.LOW_POWER_SENTENCE, "")
-        with mock.patch.object(wu, "LOW_POWER_SENTENCE", "Without graphics acceleration the page shows the still view."):
-            readme, page = wu.render_pair(self.inp)
-        self.assertEqual(readme.count("Without graphics acceleration"), 1)
-        self.assertIn("Without graphics acceleration", page)
-        self.assertNotIn("Without graphics acceleration", self.readme)
+    def test_the_low_power_sentence_renders_once_with_the_thresholds_the_page_reads(self):
+        low = self.inp["encoding"]["low_power"]
+        want = (f"fewer than {low['fps_floor']} frames a second, by the median gap between frames, for {low['windows']} "
+                f"windows of {low['window_seconds']} seconds in a row")
+        self.assertEqual(self.readme.count(want), 1)
+        self.assertEqual(re.sub(r"<[^>]+>", "", self.page).count(want), 1)
+        changed = {**self.inp["encoding"], "low_power": {**low, "fps_floor": 12, "window_seconds": 4}}
+        readme, _ = wu.render_pair({**self.inp, "encoding": changed})
+        self.assertIn("fewer than 12 frames a second", readme)
+        self.assertIn("windows of 4 seconds", readme)
+        without = {k: v for k, v in self.inp["encoding"].items() if k != "low_power"}
+        with self.assertRaisesRegex(KeyError, "low_power"):
+            wu.render_pair({**self.inp, "encoding": without})
 
     def test_the_credit_names_the_first_entry_and_what_this_one_adds(self):
         titles = dict(wu.sections(self.inp))
