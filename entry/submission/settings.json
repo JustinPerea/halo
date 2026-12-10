@@ -44,7 +44,9 @@
     "competition/runs/train-1/hub.json",
     "competition/runs/reports/phase-2-overlap.json",
     "competition/runs/reports/phase-3-choice.txt",
-    "competition/runs/rehearsal-summary.json"
+    "competition/runs/rehearsal-summary.json",
+    "competition/decision-log.md",
+    "competition/spend-ledger.md"
   ],
   "agents": [
     {
