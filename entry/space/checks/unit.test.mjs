@@ -501,6 +501,20 @@ test('newFrameWatch fires on a sustained slow rate, and not on a fast one, a bri
   assert.equal(feed(stalled, 2, 3.2, 14000), false, 'a fast window in between clears the count');
 });
 
+test('newFrameWatch does not fire on a smooth page that a blocking script stalls, and still fires on a very slow one', () => {
+  const stalled = newFrameWatch(WATCH);
+  let fired = false;
+  let t = 0;
+  for (let k = 0; k < 4; k += 1) {
+    fired = feed(stalled, 60, 0.15, t) || fired;
+    t += 150 + 2900;
+  }
+  fired = feed(stalled, 60, 3, t) || fired;
+  assert.equal(fired, false, 'stalls of 2.9 s between smooth frames are not a slow frame rate');
+  const crawling = newFrameWatch(WATCH);
+  assert.equal(feed(crawling, 0.1, 30), true, 'one frame every 10 s is slow');
+});
+
 test('newFrameWatch ignores hidden frames and restarts its window when the page is visible again', () => {
   const watch = newFrameWatch(WATCH);
   assert.equal(feed(watch, 1, 30, 0, false), false);
