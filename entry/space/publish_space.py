@@ -49,6 +49,8 @@ TOKEN_SHAPE = re.compile(rb"hf_\w{20,}|Bearer ")
 HOST_INJECTION = re.compile(rb"<script>window\.huggingface=.*?</script>", re.S)
 PAGE_STYLE = "style.css"
 PAGE_DATA = ("palette.json", "encoding.json")  # page inputs that travel with the data files
+# The export files the page reads, with every attr_ file; the stage ships these and no other export file.
+PAGE_EXPORT = ("positions.f32", "ids.json", "text_eval.json")
 MANIFEST = "space-build.json"
 RUNTIME_FAILED = {"CONFIG_ERROR", "BUILD_ERROR", "RUNTIME_ERROR", "NO_APP_FILE"}
 
@@ -152,6 +154,22 @@ def read_export(folder: str, no_train_text: bool) -> dict:
     return out
 
 
+def is_page_input(name: str) -> bool:
+    return name in PAGE_EXPORT or name.startswith("attr_")
+
+
+def page_export(export: dict) -> dict:
+    """The export files the page reads, and a schema.json whose file list names only those; raises if one is missing."""
+    schema = json.loads(export["schema.json"])
+    missing = [name for name in PAGE_EXPORT if name not in schema["files"]]
+    if missing:
+        raise PublishError(f"the export has no {', '.join(missing)}, which the page reads")
+    schema["files"] = {name: meta for name, meta in schema["files"].items() if is_page_input(name)}
+    shipped = {name: export[name] for name in schema["files"]}
+    shipped["schema.json"] = (json.dumps(schema, ensure_ascii=False, indent=1) + "\n").encode("utf-8")
+    return shipped
+
+
 def inline_payload(files: dict) -> bytes:
     """data.js: a classic script that sets globalThis.__spaceData, JSON files as text and the rest as base64."""
     payload = {}
@@ -214,7 +232,7 @@ def stage(args) -> dict:
     out = os.path.abspath(args.out)
     pin = read_json(args.vendor_pin)
     vendored = vendor_files(pin, args.vendor_cache)
-    export = read_export(export_folder(args), args.no_train_text)
+    export = page_export(read_export(export_folder(args), args.no_train_text))
     for name in PAGE_DATA:
         path = os.path.join(args.source, name)
         if not os.path.isfile(path):

@@ -25,6 +25,9 @@ from test_space_vendor import MEMBERS, synthetic_tarball  # noqa: E402
 import fixture_numbers as fx  # noqa: E402
 
 PAGE_DATA = ("palette.json", "encoding.json", "numbers.json")
+# The fixture export's files the page reads, and the line texts it never shows.
+PAGE_FILES = ("positions.f32", "attr_set.u8", "ids.json", "text_eval.json")
+UNREAD_TEXT = ("text_checkpoints.json", "text_train.json")
 PAGE_SCRIPT = b'<script type="module" src="./app.js"></script>'
 FIXTURE_PAGE = {
     "index.html": b"<!doctype html><meta charset=utf-8><link rel=stylesheet href=./style.css>" + PAGE_SCRIPT,
@@ -117,10 +120,10 @@ class StageTests(StageCase):
         self.assertEqual(code, 0, err)
         want = ["README.md", "app.js", "index.html", "loader.js", "space-build.json", "style.css",
                 "vendor/three/BloomNode.js", "vendor/three/LICENSE", "vendor/three/three.core.js", "vendor/three/three.tsl.js",
-                "vendor/three/three.webgpu.js", "writeup.html", "data/schema.json"] + [f"data/{n}" for n in (*self.export_files, *PAGE_DATA)]
+                "vendor/three/three.webgpu.js", "writeup.html", "data/schema.json"] + [f"data/{n}" for n in (*PAGE_FILES, *PAGE_DATA)]
         self.assertEqual(self.listing(), sorted(want))
-        for n, b in self.export_files.items():
-            self.assertEqual(self.read(f"data/{n}"), b)
+        for n in PAGE_FILES:
+            self.assertEqual(self.read(f"data/{n}"), self.export_files[n])
         manifest = json.loads(self.read("space-build.json"))
         self.assertEqual((manifest["repo"], manifest["build"]), (ps.REPO, "default"))
         numbers = json.loads(self.read("data/numbers.json"))
@@ -128,6 +131,27 @@ class StageTests(StageCase):
         self.assertEqual(set(numbers["judge"]), {"tag", "note"})
         self.assertEqual(manifest["files"]["index.html"]["sha256"], hashlib.sha256(self.read("index.html")).hexdigest())
         self.assertNotIn("space-build.json", manifest["files"])
+
+    def test_the_staged_schema_lists_only_the_files_the_page_reads_and_keeps_the_rest(self):
+        code, err = self.run_stage()
+        self.assertEqual(code, 0, err)
+        staged = json.loads(self.read("data/schema.json"))
+        with open(os.path.join(self.export, "schema.json"), encoding="utf-8") as f:
+            source = json.load(f)
+        self.assertTrue(set(UNREAD_TEXT) <= set(source["files"]))
+        self.assertEqual(staged["files"], {n: source["files"][n] for n in PAGE_FILES})
+        self.assertEqual({k: v for k, v in staged.items() if k != "files"}, {k: v for k, v in source.items() if k != "files"})
+
+    def test_an_export_without_a_file_the_page_reads_is_refused_by_name(self):
+        path = os.path.join(self.export, "schema.json")
+        with open(path, encoding="utf-8") as f:
+            schema = json.load(f)
+        del schema["files"]["text_eval.json"]
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(schema, f)
+        code, err = self.run_stage()
+        self.assertNotEqual(code, 0)
+        self.assertIn("text_eval.json", err)
 
     def test_an_export_file_that_differs_from_its_schema_is_refused_by_name(self):
         with open(os.path.join(self.export, "positions.f32"), "ab") as f:
@@ -203,10 +227,12 @@ class StageTests(StageCase):
         prefix = "globalThis.__spaceData = "
         self.assertTrue(text.startswith(prefix))
         payload = json.loads(text[len(prefix):].rstrip().rstrip(";"))
-        for n, b in self.export_files.items():
+        for n in PAGE_FILES:
             item = payload[n]
             got = item["data"].encode() if item["enc"] == "text" else base64.b64decode(item["data"])
-            self.assertEqual(got, b)
+            self.assertEqual(got, self.export_files[n])
+        for n in UNREAD_TEXT:
+            self.assertNotIn(n, payload)
         self.assertIn("schema.json", payload)
         for n in PAGE_DATA:
             self.assertIn(n, payload)
