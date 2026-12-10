@@ -1,5 +1,7 @@
 """The card templates and cards/fill_cards.py, on a mock data run and made-up eval results."""
+import contextlib
 import copy
+import io
 import json
 import os
 import re
@@ -254,6 +256,47 @@ class NewSectionTests(unittest.TestCase):
         other = self.put("o.json", {"run": "r2", "data": {"sha256": "e" * 64, "rows": 7}, "result": res})
         with self.assertRaises(fill_cards.FillError):
             fill_cards.repro_text([a, other])
+
+    def rehearsal(self, exit=0, tail=None, sha="d" * 64):
+        tail = tail or [{"step": 7, "loss": 1.25}, {"step": 8, "loss": 1.5}]
+        sub = {"literal": "repo::file", "replacement": "/inputs/file", "why": "the shipped training file", "sha256": sha}
+        return self.put("rehearsal.json", {
+            "machine": "Some GPU 80GB, 81559 MiB, 1.0\n1\n", "token_seen": False,
+            "rows": [{"step": "run_command", "exit": exit, "substitutions": [sub],
+                      "collected": {"ck-8/trainer_state.json": {"log_history_tail": tail}, "ck-8/other.txt": "text"}}]})
+
+    def test_rehearsal_compares_every_logged_loss_with_the_published_run(self):
+        losses = self.put("losses.json", [{"step": 6, "loss": 2.0}, {"step": 7, "loss": 1.25}, {"step": 8, "loss": 1.5},
+                                           {"step": 9}])
+        t = fill_cards.rehearsal_text(self.rehearsal(), losses, "d" * 64)
+        self.assertIn("| Rehearsal of the training command | Result |", t)
+        self.assertIn("| Run | `run.command` from a clean clone of the submission branch, with no Hub token |", t)
+        self.assertIn("| GPU | Some GPU 80GB |", t)
+        self.assertIn("| Training data | `dddddddddddd`: the shipped training file |", t)
+        self.assertIn("| Logged loss compared | 2 steps, from 7 to 8 |", t)
+        self.assertIn("| Equal to the published run's loss | 2 of 2 |", t)
+        off = self.rehearsal(tail=[{"step": 7, "loss": 1.25}, {"step": 8, "loss": 1.5000001}])
+        self.assertIn("| Equal to the published run's loss | 1 of 2 |", fill_cards.rehearsal_text(off, losses))
+        self.assertIn("(not this card's training data)", fill_cards.rehearsal_text(self.rehearsal(), losses, "e" * 64))
+
+    def test_rehearsal_refuses_an_unfinished_run_or_an_unlogged_step(self):
+        losses = self.put("losses.json", [{"step": 7, "loss": 1.25}])
+        with self.assertRaisesRegex(fill_cards.FillError, "steps \\[8\\]"):
+            fill_cards.rehearsal_text(self.rehearsal(), losses)
+        with self.assertRaisesRegex(fill_cards.FillError, "exited 0"):
+            fill_cards.rehearsal_text(self.rehearsal(exit=1), losses)
+        with self.assertRaisesRegex(fill_cards.FillError, "--train-losses"):
+            fill_cards.rehearsal_text(self.rehearsal(), None)
+        self.assertIsNone(fill_cards.rehearsal_text(None, losses))
+
+    def test_repro_and_rehearsal_are_not_given_together(self):
+        losses = self.put("losses.json", [{"step": 7, "loss": 1.25}, {"step": 8, "loss": 1.5}])
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            rc = fill_cards.main(["--out", os.path.join(self.tmp.name, "out"), "--repro", "a.json", "b.json",
+                                  "--rehearsal", self.rehearsal(), "--train-losses", losses])
+        self.assertEqual(rc, 2)
+        self.assertIn("fill the same section", err.getvalue())
 
 
 class EvalSection(unittest.TestCase):

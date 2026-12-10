@@ -4,7 +4,7 @@
 
 Run from the entry folder. In order: the file is read and validated (an incomplete file stops here and nothing is
 written); judge.status of schema.json in both export builds is rewritten, no other export byte moves; the export
-scan reruns; the order report, the card text, the manifest and the description are rebuilt; both Space builds are
+scan reruns; the order report, the card text (with the rehearsal and dev-line sections when their inputs exist), the manifest and the description are rebuilt; both Space builds are
 restaged, which rebuilds numbers.json and the writeup. Every input defaults to the run root; the stage options left unset take
 space/publish_space.py's own defaults. Prints JUDGE_REFRESH_OK and the files whose bytes changed.
 """
@@ -34,6 +34,8 @@ from viz import export_points, scan_export  # noqa: E402
 
 CACHE = os.path.expanduser("~/.cache/halo-vis")
 DEFAULT_REHEARSAL = os.path.join(CACHE, "rehearsal", "train", "results.json")
+DEFAULT_TRAIN_LOSSES = os.path.join(CACHE, "runs", "train-1", "loss_per_step.json")
+DEFAULT_DEV_LINE_CHECKS = os.path.join(CACHE, "reports", "dev-line-checks.json")
 EXPORTS = {"default": "export", "notrain": "export-notrain"}
 STAGE_OPTIONS = ("pin", "hub", "choice", "projection-meta", "overlap", "third-party", "vendor-pin", "vendor-cache",
                  "names", "source", "root")
@@ -65,6 +67,12 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--settings", default=fill.SETTINGS_PATH)
     ap.add_argument("--rehearsal", help="the rehearsal's train-phase results.json (default: the rehearsal's own "
                                         "file, when it exists), so the refill keeps run.minutes")
+    ap.add_argument("--train-losses", default=DEFAULT_TRAIN_LOSSES,
+                    help="the published run's loss_per_step.json, which the card compares with the rehearsal's")
+    ap.add_argument("--dev-line-checks", help="eval/line_checks.py --json output for the card's dev-line table "
+                                              "(default: the reports folder's dev-line-checks.json, when it exists)")
+    ap.add_argument("--dev-columns", default="dev-base=Base,dev-ck116=Fine-tuned",
+                    help="the runs of --dev-line-checks the card shows, in order")
     ap.add_argument("--manifest", required=True)
     ap.add_argument("--description", required=True)
     ap.add_argument("--template", required=True)
@@ -73,6 +81,10 @@ def build_parser() -> argparse.ArgumentParser:
         ap.add_argument(f"--{name}", help="passed to publish_space stage when set")
     ap.add_argument("--dry-run", action="store_true", help="print the files it would write and write nothing")
     return ap
+
+
+def rehearsal_path(a):
+    return a.rehearsal or (DEFAULT_REHEARSAL if os.path.isfile(DEFAULT_REHEARSAL) else None)
 
 
 def dev_line_files(a) -> list:
@@ -151,6 +163,12 @@ def rebuild_cards(a, dirs: dict) -> None:
     argv = ["--out", a.cards_out, "--judge-check", a.judge_check, "--score-runs", *folders, "--train-file", a.train_file, "--general", *general]
     if a.train_config:
         argv += ["--train-config", a.train_config]
+    rehearsal = rehearsal_path(a)
+    if rehearsal:
+        argv += ["--rehearsal", rehearsal, "--train-losses", a.train_losses]
+    checks = a.dev_line_checks or (DEFAULT_DEV_LINE_CHECKS if os.path.isfile(DEFAULT_DEV_LINE_CHECKS) else None)
+    if checks:
+        argv += ["--dev-lines", checks, "--dev-columns", a.dev_columns]
     notes = run_quietly("fill_cards", fill_cards.main, argv)
     with open(os.path.join(a.cards_out, "pending.txt"), "w", encoding="utf-8") as f:
         f.write(notes)
@@ -163,7 +181,7 @@ def rebuild_submission(a, dirs: dict) -> None:
             "--eval-tuned", *[d for _, d in sorted(dirs["tuned"].items())]]
     if a.train_config:
         argv += ["--train-config", a.train_config]
-    rehearsal = a.rehearsal or (DEFAULT_REHEARSAL if os.path.isfile(DEFAULT_REHEARSAL) else None)
+    rehearsal = rehearsal_path(a)
     if rehearsal:
         argv += ["--rehearsal", rehearsal]
     run_quietly("fill", fill.main, argv)

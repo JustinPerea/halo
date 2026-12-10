@@ -162,8 +162,14 @@ class RefreshCase(unittest.TestCase):
             **load_json(fill.SETTINGS_PATH), "description": "A fixture adapter.",
             "what_changed": "A fixture adapter. By the eval's judge{judge_aside}, its lines follow the feeling more "
                             "often than the base model's."})
-        self.rehearsal = write_json(os.path.join(self.t, "rehearsal", "results.json"),
-                                    {"rows": [{"step": "run_command", "seconds": 301, "exit": 0}]})
+        tail = [{"step": 1, "loss": 2.0}, {"step": 2, "loss": 1.5}]
+        self.rehearsal = write_json(os.path.join(self.t, "rehearsal", "results.json"), {
+            "machine": "Some GPU, 80 GiB", "token_seen": False,
+            "rows": [{"step": "run_command", "seconds": 301, "exit": 0,
+                      "collected": {"checkpoint-2/trainer_state.json": {"log_history_tail": tail}}}]})
+        self.train_losses = write_json(os.path.join(self.t, "train", "loss_per_step.json"), tail)
+        rate = {"lines": 3, "dash": {"n": 1, "share": 0.3333}, "median_words": 9.0}
+        self.dev_checks = write_json(os.path.join(self.t, "dev-line-checks.json"), {"dev-base": rate, "dev-ck": rate})
         self.reports = os.path.join(self.t, "reports")
         self.cards = os.path.join(self.t, "card")
 
@@ -186,7 +192,8 @@ class RefreshCase(unittest.TestCase):
         return ["--judge-check", self.check_path, "--export-root", self.export_root, "--points-meta", self.points_meta,
                 "--dev-lines", self.dev, "--runs-root", self.runs, "--reports", self.reports,
                 "--cards-out", self.cards, "--train-file", self.train_file, "--train-config", self.train_config,
-                "--settings", self.settings, "--rehearsal", self.rehearsal, "--manifest", self.manifest, "--description", self.description,
+                "--settings", self.settings, "--rehearsal", self.rehearsal, "--train-losses", self.train_losses,
+                "--dev-line-checks", self.dev_checks, "--dev-columns", "dev-base=Base,dev-ck=Fine-tuned", "--manifest", self.manifest, "--description", self.description,
                 "--template", self.template, "--stage-root", self.stage_root, "--pin", self.pin, "--hub", self.hub,
                 "--choice", self.choice, "--projection-meta", self.projection_meta, "--overlap", self.overlap,
                 "--reviewed-allow", self.reviewed, "--third-party", self.third_party, "--vendor-pin", self.vendor[1],
@@ -293,6 +300,15 @@ class Refresh(RefreshCase):
         rc, _, err = self.run_refresh()
         self.assertEqual(rc, 0, err)
         self.assertEqual(load(self.text(self.manifest))["run"]["minutes"], 6)
+
+    def test_the_card_fills_the_rehearsal_and_dev_line_sections(self):
+        self.settle()
+        card = self.text(self.cards, "model", "README.md")
+        repro = card.split("## Reproducibility", 1)[1].split("## ", 1)[0]
+        dev = card.split("## Dev-line checks", 1)[1].split("## ", 1)[0]
+        self.assertNotIn("PENDING", repro + dev)
+        self.assertIn("| Equal to the published run's loss | 2 of 2 |", repro)
+        self.assertIn("| Check | Base | Fine-tuned |", dev)
 
     def test_the_default_rehearsal_file_is_used_when_it_exists(self):
         argv = [a for i, a in enumerate(self.argv()) if a != "--rehearsal" and self.argv()[i - 1] != "--rehearsal"]

@@ -20,6 +20,9 @@ Writes DIR/model/README.md and DIR/dataset/README.md from model_card.md and data
   --general      general_check/run_general.py report.json files, one per run, for the general check's table.
   --dev-lines    eval/line_checks.py --json output (dev items only), shown as a table; --dev-columns picks runs.
   --repro        the run records of two runs of the training config (notes/training), compared bitwise.
+  --rehearsal    instead of --repro: the clean-clone rehearsal's train-phase results.json (rehearsal/steps.py),
+                 whose checkpoints' logged loss is compared step by step with --train-losses, the published
+                 run's loss_per_step.json.
 
 Every value no input gives is written as PENDING and listed on stderr. A generating model that third_party.json
 does not list, or a mock source without --allow-mock, stops the fill. Nothing is uploaded.
@@ -384,6 +387,42 @@ def repro_text(paths: list, card_data_sha256: str | None = None) -> str | None:
     return table((head, "Result"), rows)
 
 
+def rehearsal_text(results_path: str | None, losses_path: str | None, card_data_sha256: str | None = None) -> str | None:
+    """The clean-clone rehearsal of run.command against the published run: every loss the rehearsal's checkpoints
+    logged is compared exactly with the published run's loss at that step. Raises on a rehearsal that did not finish
+    or a step the published run did not log."""
+    if not results_path:
+        return None
+    if not losses_path:
+        raise FillError("--rehearsal needs --train-losses, the published run's loss_per_step.json")
+    rec = read_json(results_path)
+    step = next((r for r in rec["rows"] if r["step"] == "run_command"), None)
+    if step is None or int(step["exit"]) != 0:
+        raise FillError("the rehearsal record holds no run_command step that exited 0")
+    logged = {e["step"]: e["loss"] for state in step["collected"].values() if isinstance(state, dict)
+              for e in state.get("log_history_tail", []) if "loss" in e}
+    if not logged:
+        raise FillError("the rehearsal record holds no logged loss")
+    published = {e["step"]: e["loss"] for e in read_json(losses_path) if "loss" in e}
+    missing = sorted(set(logged) - set(published))
+    if missing:
+        raise FillError(f"the published run logged no loss at the rehearsal's steps {missing}")
+    equal = sum(logged[s] == published[s] for s in logged)
+    run = "`run.command` from a clean clone of the submission branch"
+    if rec.get("token_seen") is False:
+        run += ", with no Hub token"
+    rows = [("Run", run), ("GPU", rec["machine"].split(",")[0])]
+    for sub in step.get("substitutions", []):
+        if sub.get("sha256"):
+            same = card_data_sha256 is None or sub["sha256"] == card_data_sha256
+            rows.append(("Training data", f"`{sub['sha256'][:12]}`: {sub['why']}"
+                                          + ("" if same else " (not this card's training data)")))
+    rows += [("Logged loss compared", f"{len(logged)} steps, from {min(logged)} to {max(logged)}"),
+             ("Equal to the published run's loss", f"{equal} of {len(logged)}"),
+             ("Adapter weights", "not compared")]
+    return table(("Rehearsal of the training command", "Result"), rows)
+
+
 def model_values(args, tp: dict, card_data_sha256: str | None = None) -> dict:
     v = {}
     check = judge_check.read_judge_check(args.judge_check)
@@ -425,7 +464,10 @@ def model_values(args, tp: dict, card_data_sha256: str | None = None) -> dict:
         v["eval_table"] = eval_lead(base_s or tuned_s, check) + "\n\n" + v["eval_table"]
     v["general_table"] = general_table_runs(args.general) or general_table(tuned_s)
     v["dev_lines_table"] = dev_lines_table(args.dev_lines, args.dev_columns)
-    v["repro_text"] = repro_text(args.repro, card_data_sha256)
+    if args.repro and args.rehearsal:
+        raise FillError("--repro and --rehearsal fill the same section; give one")
+    v["repro_text"] = (repro_text(args.repro, card_data_sha256)
+                       or rehearsal_text(args.rehearsal, args.train_losses, card_data_sha256))
     return v
 
 
@@ -450,6 +492,8 @@ def main(argv=None) -> int:
     ap.add_argument("--dev-lines", help="eval/line_checks.py --json output for the dev lines")
     ap.add_argument("--dev-columns", help='which runs of --dev-lines, in order: "base=Base,det1=Fine-tuned"')
     ap.add_argument("--repro", nargs="*", default=[], help="the run records of two runs of the training config")
+    ap.add_argument("--rehearsal", help="the clean-clone rehearsal's train-phase results.json")
+    ap.add_argument("--train-losses", help="the published run's loss_per_step.json, for --rehearsal")
     args = ap.parse_args(argv)
 
     tp = read_json(os.path.join(HERE, "third_party.json"))
