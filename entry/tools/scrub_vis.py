@@ -5,7 +5,10 @@
 The pinned first-entry scrub (structure, keys, trufflehog) and the pinned checker (its patterns) are imported by
 path after their sha256 is checked against scrub-pin.json; a mismatch stops the run before any transcript is read.
 Every private list is read at run time from an uncommitted file and never copied. The copies go to
-STAGING/trajectories/ and the counts to STAGING/report.json, which holds no matched text.
+STAGING/trajectories/ and the counts to STAGING/report.json, which holds no matched text. A record type the pinned
+scrub does not handle keeps only its structural keys, and the account ids those records held are removed wherever
+they appear. A base64 run of OPAQUE_RUN's length (an image, a file copy, a signature) becomes a marker before any name
+rule runs: no scan reads pixels, and the pinned checker's line join is quadratic in a run's length.
 """
 from __future__ import annotations
 
@@ -28,6 +31,10 @@ PINNED = ("scrub_trajectories.py", "check_entry.py")
 CHECKER_PYTHON = "/opt/homebrew/bin/python3.12"
 FINDING = re.compile(r"^(?P<path>.+?):(?P<line>\d+): (?P<rule>[\w-]+): (?P<excerpt>.*)$")
 SUMMARY = re.compile(r"scanned (\d+) files, (\d+) findings, (\d+) suppressed")
+OPAQUE_RUN = re.compile(r"(?<![A-Za-z0-9+/=_-])[A-Za-z0-9+/=_-]{4096,}")
+CONVERSATION = frozenset({"user", "assistant", "attachment", "system", "queue-operation"})
+ID_KEYS = frozenset({"accountUuid", "organizationUuid", "ownerAccountUuid", "ownerOrganizationUuid", "account",
+                     "bridgeSessionId"})
 
 
 class ScrubError(Exception):
@@ -76,10 +83,12 @@ def alternation(items: list):
 
 
 class Rules:
-    """The replacements of this entry, in order: names, local details, the owner's name, then the checker's rules."""
+    """The replacements of this entry, in order: opaque runs, account ids, names, local details, the owner's name,
+    then the checker's rules."""
 
-    def __init__(self, check, names, private_names, local_patterns, seeds, public, owner_name, owner_mode):
+    def __init__(self, check, names, private_names, local_patterns, seeds, public, owner_name, owner_mode, ids=frozenset()):
         self.check = check
+        self.ids = ids
         self.names = alternation(names)
         self.private_names = alternation(private_names)
         self.local = local_patterns
@@ -90,6 +99,13 @@ class Rules:
         self.owner = check.Owner(patterns, check.load_public_ids(Path(public), patterns))
 
     def apply(self, s: str, counts: collections.Counter) -> str:
+        s, n = OPAQUE_RUN.subn(removed("opaque data"), s)
+        counts["opaque data"] += n
+        for value in self.ids:
+            n = s.count(value)
+            if n:
+                s = s.replace(value, removed("account id"))
+                counts["account id"] += n
         for kind, rx in (("name", self.names), ("private name", self.private_names)):
             s, n = rx.subn(removed("name"), s)
             counts[kind] += n
@@ -141,10 +157,36 @@ class Rules:
 
 
 def build_scrubber(pinned, rules, home: str, secrets_found=()):
+    structural = pinned.STRUCTURAL | {"agentId"}
+
     class VisScrubber(pinned.Scrubber):
+        def record(self, r):
+            t = r.get("type")
+            if t not in CONVERSATION and any(k not in structural for k in r):
+                self.counts[f"metadata:{t}"] += 1
+                r = {k: (v if k in structural else removed("metadata")) for k, v in r.items()}
+            return super().record(r)
+
         def text(self, s):
             return super().text(rules.apply(s, self.counts) if s else s)
     return VisScrubber(home, [], {}, secrets_found)
+
+
+def collect_ids(sources: list) -> frozenset:
+    """The account and bridge ids held by the source logs' non-conversation records."""
+    found = set()
+    for src, _ in sources:
+        if src.suffix != ".jsonl":
+            continue
+        with open(src, encoding="utf-8") as f:
+            for line in f:
+                try:
+                    rec = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                if isinstance(rec, dict) and rec.get("type") not in CONVERSATION:
+                    found.update(v for k, v in rec.items() if k in ID_KEYS and isinstance(v, str) and v)
+    return frozenset(found)
 
 
 def line_count(path) -> int:
@@ -233,6 +275,14 @@ def count_matches(rx, files: list) -> int:
     return total
 
 
+def count_fixed(values, files: list) -> int:
+    total = 0
+    for path in files:
+        with open(path, encoding="utf-8") as f:
+            total += sum(line.count(v) for line in f for v in values)
+    return total
+
+
 def run_gitleaks(runner, folder: str, report: str) -> list:
     """Gitleaks' hits on folder as (rule, file name, line); the matched text is never read."""
     code, _, err = runner(["gitleaks", "dir", folder, "--redact", "--no-banner", "--report-path", report])
@@ -251,10 +301,11 @@ def scan_output(pinned, check, rules, tools, out_dir: Path, owner_name: str, run
     scans = {
         "forbidden_names": count_matches(rules.names, files),
         "private_names": count_matches(rules.private_names, files),
-        "local_detail": sum(sum(line.count(p) for p in rules.local) for f in files for line in open(f, encoding="utf-8")),
+        "local_detail": count_fixed(rules.local, files),
         "secret_patterns": sum(count_matches(rx, files) for rx in secret_rx),
         "trufflehog": len(trufflehog(out_dir, image)),
         "gitleaks_unreviewed": sum(1 for hit in leaks if hit not in gitleaks_reviewed),
+        "account_ids": count_fixed(rules.ids, files),
     }
     kept = rules.kept
     lines, _, _, _ = run_checker(runner, tools, str(out_dir), owner_name)
@@ -282,10 +333,10 @@ def run(args, runner=run_process, trufflehog=None) -> dict:
     if out.exists() and any(out.iterdir()):
         raise ScrubError(f"{out} is not empty")
     owner_name = args.owner_name or check.read_owner_name(os.getcwd())
+    sources = gather(Path(args.src))
     rules = Rules(check, read_list(args.names), read_list(args.private_names), read_list(args.local_patterns),
                   os.path.join(args.tools, "seeds.json"), os.path.join(args.tools, "check_entry_public.txt"),
-                  owner_name, args.owner)
-    sources = gather(Path(args.src))
+                  owner_name, args.owner, collect_ids(sources))
     out_dir = out / "trajectories"
     home = os.path.expanduser("~")
     sc = scrub_sources(pinned, rules, sources, out_dir, home)

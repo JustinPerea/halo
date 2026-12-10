@@ -22,6 +22,11 @@ HOME_PATH = "/" + "Users" + "/" + "nobody" + "/work"
 KEY = "hf_" + "a" * 24
 CHECKER_STRING = "town" + "-that-" + "remembers"
 SOURCE_LINES = 5
+ACCOUNT = "-".join(("abcdefab", "cdef", "abcd", "efab", "cdefabcdefab"))
+ORG = ACCOUNT.replace("a", "f")
+DIGEST = "ab" * 32
+BRIDGE = "cse_" + "Q" * 24
+BETA = "zzbeta-" + "2025-04-20"
 
 
 def write(path, text):
@@ -153,6 +158,71 @@ class RuleTests(ScrubCase):
         scans = sv.scan_output(pinned, check, rules, TOOLS, Path(out, "trajectories"), OWNER, fake_runner,
                                no_findings, "image", os.path.join(self.t, "gl.json"))
         self.assertEqual(scans["forbidden_names"], 1)
+
+
+class RecordTests(ScrubCase):
+    def metadata_source(self):
+        records = [{"type": "user", "uuid": "u1", "sessionId": "s1", "message": {"role": "user", "content": f"seat {ACCOUNT}"}},
+                   {"type": "bridge-session", "sessionId": "s1", "ownerAccountUuid": ACCOUNT, "ownerOrganizationUuid": ORG,
+                    "bridgeSessionId": BRIDGE},
+                   {"type": "api-request", "sessionId": "s1", "agentId": "g1", "account": DIGEST, "params": {"betas": [BETA]}},
+                   {"type": "never-seen", "sessionId": "s1", "payload": "unlisted words"}]
+        write(os.path.join(self.src, "main.jsonl"), "\n".join(json.dumps(r) for r in records) + "\n")
+        return len(records)
+
+    def test_a_record_type_the_pinned_scrub_does_not_handle_keeps_only_its_structural_keys(self):
+        count = self.metadata_source()
+        code, out = self.run_main()
+        with open(os.path.join(out, "trajectories", "session", "main.jsonl"), encoding="utf-8") as f:
+            rows = [json.loads(line) for line in f]
+        self.assertEqual(len(rows), count)
+        text = json.dumps(rows)
+        for gone in (ACCOUNT, ORG, DIGEST, BRIDGE, BETA, "unlisted words"):
+            self.assertNotIn(gone, text)
+        self.assertEqual([r["type"] for r in rows], ["user", "bridge-session", "api-request", "never-seen"])
+        self.assertEqual(rows[2]["agentId"], "g1")
+        self.assertEqual(rows[1]["sessionId"], "s1")
+        with open(os.path.join(out, "report.json"), encoding="utf-8") as f:
+            report = json.load(f)
+        self.assertEqual(report["scans"]["account_ids"], 0)
+        self.assertEqual(report["removals"]["metadata:bridge-session"], 1)
+        self.assertEqual(code, 0)
+
+    def test_an_account_id_in_conversation_text_is_removed(self):
+        self.metadata_source()
+        _, out = self.run_main()
+        text = self.output_text(out)
+        self.assertIn("seat [removed: account id]", text)
+
+    def test_a_planted_account_id_makes_its_scan_count_nonzero(self):
+        _, out = self.run_main()
+        with open(os.path.join(out, "trajectories", "main.jsonl"), "a", encoding="utf-8") as f:
+            f.write(json.dumps({"x": ACCOUNT}) + "\n")
+        pinned, check = sv.load_pinned(TOOLS)
+        rules = sv.Rules(check, [FORBIDDEN], [PRIVATE], [LOCAL], os.path.join(TOOLS, "seeds.json"),
+                         os.path.join(TOOLS, "check_entry_public.txt"), OWNER, "keep", frozenset({ACCOUNT}))
+        scans = sv.scan_output(pinned, check, rules, TOOLS, Path(out, "trajectories"), OWNER, fake_runner,
+                               no_findings, "image", os.path.join(self.t, "gl.json"))
+        self.assertEqual(scans["account_ids"], 1)
+
+    def test_a_long_base64_run_is_removed_before_the_name_rules_run(self):
+        payload = "A" * 3000 + FORBIDDEN + "B" * 3000
+        short = "QUJD" * 25
+        records = [{"type": "user", "uuid": "u1", "message": {"role": "user", "content": [
+            {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": payload}},
+            {"type": "text", "text": short}]}}]
+        write(os.path.join(self.src, "main.jsonl"), json.dumps(records[0]) + "\n")
+        code, out = self.run_main()
+        with open(os.path.join(out, "trajectories", "session", "main.jsonl"), encoding="utf-8") as f:
+            row = json.loads(f.readline())
+        image, text = row["message"]["content"]
+        self.assertEqual(image["source"]["data"], "[removed: opaque data]")
+        self.assertEqual(image["source"]["media_type"], "image/png")
+        self.assertEqual(text["text"], short)
+        with open(os.path.join(out, "report.json"), encoding="utf-8") as f:
+            report = json.load(f)
+        self.assertEqual(report["removals"]["opaque data"], 1)
+        self.assertEqual(code, 0)
 
 
 class GitleaksTests(ScrubCase):
