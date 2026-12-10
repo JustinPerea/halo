@@ -5,7 +5,7 @@
       "key": "modal",
       "ledger": "modal",
       "name": "Modal",
-      "what": "Every GPU job ran on Modal: Halo's SFT training of the LoRA adapter (one H100), generating both models' lines on the held-out eval (three seeds each) and the Gemma judge, the general check (IFEval, GSM8K, MMLU-Pro and BFCL, served with vLLM), the checkpoint curve (lines and judge for every saved checkpoint), and one embedding pass over the lines. The smoke run and the serving spike before training ran there too, and so did the rehearsal that runs the manifest's two commands from a clean clone in Halo's public images.",
+      "what": "Every GPU job ran on Modal. Halo's SFT training of the LoRA adapter used one H100. On the held-out eval, Modal generated both models' lines, three seeds each, and ran the Gemma judge. The general check (IFEval, GSM8K, MMLU-Pro and BFCL) served both models with vLLM there, and the checkpoint curve wrote and judged lines for every saved checkpoint. One embedding pass over the lines, the smoke run and the serving spike before training ran there too, and so did the rehearsal that runs the manifest's two commands from a clean clone in Halo's public images.",
       "code": [
         "entry/train/modal_app.py"
       ]

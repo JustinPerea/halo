@@ -4,7 +4,7 @@ Figures from the entry's spend ledger, as of 2026-12-09. Compute: the platform's
 
 ### Modal (best-use track `modal`)
 
-Every GPU job ran on Modal: Halo's SFT training of the LoRA adapter (one H100), generating both models' lines on the held-out eval (three seeds each) and the Gemma judge, the general check (IFEval, GSM8K, MMLU-Pro and BFCL, served with vLLM), the checkpoint curve (lines and judge for every saved checkpoint), and one embedding pass over the lines. The smoke run and the serving spike before training ran there too, and so did the rehearsal that runs the manifest's two commands from a clean clone in Halo's public images.
+Every GPU job ran on Modal. Halo's SFT training of the LoRA adapter used one H100. On the held-out eval, Modal generated both models' lines, three seeds each, and ran the Gemma judge. The general check (IFEval, GSM8K, MMLU-Pro and BFCL) served both models with vLLM there, and the checkpoint curve wrote and judged lines for every saved checkpoint. One embedding pass over the lines, the smoke run and the serving spike before training ran there too, and so did the rehearsal that runs the manifest's two commands from a clean clone in Halo's public images.
 
 - Use: 18 apps with 24 recorded runs; 2.37 GPU-hours, $10.27 (the platform's bill where it has reported one, else the estimate from listed prices).
 - GPUs requested: H100; GPUs the runs reported: H100 80GB HBM3.

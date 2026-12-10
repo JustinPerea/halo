@@ -30,7 +30,7 @@ A LoRA adapter of Ministral-3-8B-Instruct-2512-BF16, trained with Halo's unchang
 python entry/train/with_dataset.py entry/train/sft_feeling_lines_lora_ministral3.yaml JustinGoodMachines/feeling-lines-sft::halo_train.jsonl /tmp/sft_feeling_lines.yaml && PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True python scripts/training/sft.py /tmp/sft_feeling_lines.yaml --output_dir=/tmp/feeling-lines-lora
 ```
 
-about 6 minutes. Training runs in `public.ecr.aws/whitecircle/halo:hopper-1.3.0` (whitehalo==1.3.0), the eval in `public.ecr.aws/whitecircle/halo:vllm-0.32.0-1.3.0`, whose Transformers `--route hf` uses. That image has no parquet reader, so `eval_command` first installs pinned pyarrow.
+about 6 minutes. Training runs in `public.ecr.aws/whitecircle/halo:hopper-1.3.0` (whitehalo==1.3.0), the eval in `public.ecr.aws/whitecircle/halo:vllm-0.32.0-1.3.0`, whose Transformers install is what `--route hf` uses. That image has no parquet reader, so `eval_command` first installs pinned pyarrow.
 
 The eval, `finetune.eval_command`:
 

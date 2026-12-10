@@ -62,5 +62,5 @@
   "limitations": "One base model, one training seed, English only.",
   "branch": "ft-mistral",
   "what_changed": "A LoRA adapter of Ministral-3-8B-Instruct-2512-BF16, trained with Halo's unchanged `scripts/training/sft.py` on 3,885 rows of `JustinGoodMachines/feeling-lines-sft`. Given a note naming a listener, an event and each feeling's strength, the model speaks one line that sounds stronger as the feeling does, without naming it. By the eval's judge{judge_aside}, fine-tuned lines follow it more often than the base model's. The dataset, its generation code and the eval are our first entry's (ft-hf, Qwen3-4B), credited there; this entry adds another base model, its own training and measurements, and a view of how lines moved.",
-  "runtime": "Training runs in `public.ecr.aws/whitecircle/halo:hopper-1.3.0` (whitehalo==1.3.0), the eval in `public.ecr.aws/whitecircle/halo:vllm-0.32.0-1.3.0`, whose Transformers `--route hf` uses. That image has no parquet reader, so `eval_command` first installs pinned pyarrow"
+  "runtime": "Training runs in `public.ecr.aws/whitecircle/halo:hopper-1.3.0` (whitehalo==1.3.0), the eval in `public.ecr.aws/whitecircle/halo:vllm-0.32.0-1.3.0`, whose Transformers install is what `--route hf` uses. That image has no parquet reader, so `eval_command` first installs pinned pyarrow"
 }
