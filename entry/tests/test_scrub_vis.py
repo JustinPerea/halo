@@ -225,6 +225,40 @@ class RecordTests(ScrubCase):
         self.assertEqual(code, 0)
 
 
+class EncodedViewTests(ScrubCase):
+    """The pinned checker reads each line as written, escapes included; the copies must read 0 in that view."""
+
+    def scan(self, records):
+        write(os.path.join(self.src, "main.jsonl"), "\n".join(json.dumps(r) for r in records) + "\n")
+        code, out = self.run_main()
+        with open(os.path.join(out, "report.json"), encoding="utf-8") as f:
+            report = json.load(f)
+        with open(os.path.join(out, "trajectories", "session", "main.jsonl"), encoding="utf-8") as f:
+            return code, report, [json.loads(line) for line in f]
+
+    def test_an_email_shape_made_by_an_escape_is_removed(self):
+        decorators = "def f():\n" + "@" + "app" + ".route\n\t" + "@" + "unit" + ".skip"
+        code, report, _ = self.scan([{"type": "user", "uuid": "u1", "message": {"role": "user", "content": decorators}}])
+        self.assertEqual((report["scans"]["checker_pass_b"], report["scans"]["checker_pass_a_other"]), (0, 0))
+        self.assertEqual(code, 0)
+
+    def test_a_drive_path_made_by_an_escape_is_removed(self):
+        quoted = 'see "C:' + '/Users" there'
+        code, report, _ = self.scan([{"type": "user", "uuid": "u1", "message": {"role": "user", "content": quoted}}])
+        self.assertEqual(report["scans"]["checker_pass_b"], 0)
+        self.assertEqual(code, 0)
+
+    def test_an_all_digit_colour_goes_on_a_line_with_a_board_word_and_stays_on_one_without(self):
+        colour = "#" + "123456"
+        code, report, rows = self.scan([
+            {"type": "user", "uuid": "u1", "message": {"role": "user", "content": f"fill {colour}"}},
+            {"type": "attachment", "uuid": "u2", "attachment": {"type": "file", "content": f"fill {colour}"}}])
+        self.assertNotIn(colour, json.dumps(rows[0]))
+        self.assertIn(colour, json.dumps(rows[1]))
+        self.assertEqual(report["scans"]["checker_pass_b"], 0)
+        self.assertEqual(code, 0)
+
+
 class GitleaksTests(ScrubCase):
     def hit_runner(self, argv):
         if argv[0] == "gitleaks":

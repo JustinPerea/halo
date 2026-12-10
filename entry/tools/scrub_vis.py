@@ -8,11 +8,14 @@ Every private list is read at run time from an uncommitted file and never copied
 STAGING/trajectories/ and the counts to STAGING/report.json, which holds no matched text. A record type the pinned
 scrub does not handle keeps only its structural keys, and the account ids those records held are removed wherever
 they appear. A base64 run of OPAQUE_RUN's length (an image, a file copy, a signature) becomes a marker before any name
-rule runs: no scan reads pixels, and the pinned checker's line join is quadratic in a run's length.
+rule runs: no scan reads pixels, and the pinned checker's line join is quadratic in a run's length. The checker reads
+each line as written, so every string is checked again in its escaped form, where an escape's letter or backslash can
+complete an email or path pattern, and a 6 or 8 digit #reference goes when its record's line holds a board word.
 """
 from __future__ import annotations
 
 import argparse
+import bisect
 import collections
 import hashlib
 import importlib.util
@@ -33,6 +36,8 @@ FINDING = re.compile(r"^(?P<path>.+?):(?P<line>\d+): (?P<rule>[\w-]+): (?P<excer
 SUMMARY = re.compile(r"scanned (\d+) files, (\d+) findings, (\d+) suppressed")
 OPAQUE_RUN = re.compile(r"(?<![A-Za-z0-9+/=_-])[A-Za-z0-9+/=_-]{4096,}")
 CONVERSATION = frozenset({"user", "assistant", "attachment", "system", "queue-operation"})
+ESCAPE_UNIT = re.compile(r"\\u[0-9a-fA-F]{4}|\\.|[^\\]", re.DOTALL)
+NEEDS_ESCAPE = re.compile(r'["\\\x00-\x1f]')
 ID_KEYS = frozenset({"accountUuid", "organizationUuid", "ownerAccountUuid", "ownerOrganizationUuid", "account",
                      "bridgeSessionId"})
 
@@ -84,7 +89,7 @@ def alternation(items: list):
 
 class Rules:
     """The replacements of this entry, in order: opaque runs, account ids, names, local details, the owner's name,
-    then the checker's rules."""
+    the checker's rules, then the checker's email and path rules on the string as written in its JSON line."""
 
     def __init__(self, check, names, private_names, local_patterns, seeds, public, owner_name, owner_mode, ids=frozenset()):
         self.check = check
@@ -98,7 +103,13 @@ class Rules:
         self.kept = {owner_name, *[w for w in parts if len(w) >= 3], "".join(parts)} if owner_mode == "keep" else set()
         self.owner = check.Owner(patterns, check.load_public_ids(Path(public), patterns))
 
-    def apply(self, s: str, counts: collections.Counter) -> str:
+    def has_board_word(self, line: str) -> bool:
+        """Whether the checker reads a 6 or 8 digit #reference on this line as a board reference; a board-reference
+        marker the scrub writes brings the word with it."""
+        return bool(self.check.BOARD_WORDS.search(line)) or any(
+            len(m.group(1)) not in (6, 8) for m in self.check.BOARD_REF.finditer(line))
+
+    def apply(self, s: str, counts: collections.Counter, board: bool = True) -> str:
         s, n = OPAQUE_RUN.subn(removed("opaque data"), s)
         counts["opaque data"] += n
         for value in self.ids:
@@ -118,7 +129,8 @@ class Rules:
         for pattern in self.check.PRIVATE_PATTERNS:
             s, n = pattern.subn(removed("private-string"), s)
             counts["private-string"] += n
-        s, n = self.check.BOARD_REF.subn(lambda m: m.group(0) if len(m.group(1)) in (6, 8) else removed("board-reference"), s)
+        s, n = self.check.BOARD_REF.subn(
+            lambda m: m.group(0) if len(m.group(1)) in (6, 8) and not board else removed("board-reference"), s)
         counts["board-reference"] += n
         s, n = self.check.EMAIL.subn(removed("email"), s)
         counts["email"] += n
@@ -130,7 +142,35 @@ class Rules:
             for pattern in patterns:
                 s, n = pattern.subn(removed(kind), s)
                 counts[kind] += n
-        return s
+        return self.escaped_view(s, counts) if NEEDS_ESCAPE.search(s) else s
+
+    def escaped_view(self, s: str, counts: collections.Counter) -> str:
+        """s with every match of the checker's email and path rules in its JSON-escaped form replaced, each widened
+        to whole escapes so the result still decodes."""
+        enc = json.dumps(s, ensure_ascii=False)[1:-1]
+        found = [(m.start(), m.end(), "email") for m in self.check.EMAIL.finditer(enc)]
+        found += [(m.start(), m.end(), "private-string") for p in self.check.PRIVATE_PATTERNS for m in p.finditer(enc)]
+        if not found:
+            return s
+        starts = [m.start() for m in ESCAPE_UNIT.finditer(enc)]
+
+        def unit(i):
+            k = bisect.bisect_right(starts, i) - 1
+            return starts[k], starts[k + 1] if k + 1 < len(starts) else len(enc)
+
+        spans = []
+        for start, end, kind in sorted((unit(a)[0], unit(b - 1)[1], kind) for a, b, kind in found):
+            if spans and start < spans[-1][1]:
+                spans[-1][1] = max(spans[-1][1], end)
+            else:
+                spans.append([start, end, kind])
+        out, at = [], 0
+        for start, end, kind in spans:
+            out += [enc[at:start], removed(kind)]
+            counts[kind] += 1
+            at = end
+        out.append(enc[at:])
+        return json.loads('"' + "".join(out) + '"')
 
     def owner_pass(self, s: str, counts: collections.Counter) -> str:
         public = [m.span() for p in self.owner.public for m in p.finditer(s)]
@@ -160,15 +200,21 @@ def build_scrubber(pinned, rules, home: str, secrets_found=()):
     structural = pinned.STRUCTURAL | {"agentId"}
 
     class VisScrubber(pinned.Scrubber):
+        board = True
+
         def record(self, r):
             t = r.get("type")
             if t not in CONVERSATION and any(k not in structural for k in r):
                 self.counts[f"metadata:{t}"] += 1
                 r = {k: (v if k in structural else removed("metadata")) for k, v in r.items()}
-            return super().record(r)
+            self.board = rules.has_board_word(json.dumps(r, ensure_ascii=False))
+            try:
+                return super().record(r)
+            finally:
+                self.board = True
 
         def text(self, s):
-            return super().text(rules.apply(s, self.counts) if s else s)
+            return super().text(rules.apply(s, self.counts, self.board) if s else s)
     return VisScrubber(home, [], {}, secrets_found)
 
 
