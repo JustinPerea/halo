@@ -19,6 +19,8 @@ let shotDir = path.join(home, '.cache/halo-vis/viz/shots');
 export function setShotDir(dir) { shotDir = dir; }
 export const HELD = "This training row's text is held until the dataset is public.";
 export const SHOWN_STEP = 15;
+const WRITEUP_LINK = '#about a[href="./writeup.html"]';
+const WRITEUP_TAB_LIMIT = 80; // focus stops before the panel's last link; the page has far fewer
 
 const FLAGS = new Set(['motion', 'reduced', 'pause', 'channels', 'copy', 'hover', 'keys', 'shots']);
 
@@ -443,6 +445,43 @@ export async function checkPause(page, name, mode) {
   const ok = paused && before === after;
   console.log(`${ok ? 'PAUSE_OK' : 'PAUSE_FAIL'} ${name} ${mode}${ok ? '' : ` paused=${paused} unchanged=${before === after}`}`);
   return ok;
+}
+
+/* The panel's writeup link: present once, reached from the top of the page by the engine's link-focus key (Safari
+   moves focus to links with Option-Tab), and followed with Enter to a page served with status 200 whose first
+   heading is the stage README's title. */
+export async function checkWriteup(browser, base, query, stage, launcher, name, mode) {
+  const title = (fs.readFileSync(path.join(stage, 'README.md'), 'utf8').match(/^# (.+)$/m) || [])[1] || null;
+  const key = launcher === 'webkit' ? 'Alt+Tab' : 'Tab';
+  const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1 });
+  try {
+    const page = await context.newPage();
+    await page.goto(`${base}/index.html${query}`);
+    await waitReady(page);
+    const links = await page.locator(WRITEUP_LINK).count();
+    let tabs = 0;
+    let reached = false;
+    while (links === 1 && !reached && tabs < WRITEUP_TAB_LIMIT) {
+      await page.keyboard.press(key);
+      tabs += 1;
+      reached = await page.evaluate((sel) => document.activeElement !== null && document.activeElement.matches(sel), WRITEUP_LINK);
+    }
+    let status = null;
+    let heading = null;
+    if (reached) {
+      const [response] = await Promise.all([page.waitForNavigation({ timeout: 30000 }), page.keyboard.press('Enter')]);
+      status = response ? response.status() : null;
+      heading = await page.evaluate(() => {
+        const h = document.querySelector('h1, h2, h3');
+        return h ? h.textContent.trim() : null;
+      });
+    }
+    const pass = links === 1 && reached && status === 200 && title !== null && heading === title;
+    console.log(`${pass ? 'WRITEUP_OK' : 'WRITEUP_FAIL'} ${name} ${mode} links=${links} key=${key} tabs=${tabs} status=${status} heading=${JSON.stringify(heading)}`);
+    return { pass, links, key, tabs, status, heading };
+  } finally {
+    await context.close();
+  }
 }
 
 export async function checkReduced(browser, base, query, name, mode) {

@@ -2,7 +2,7 @@
 //   node run.mjs --builds default,notrain --engines all[,chromium-default] --modes auto,webgl \
 //     --stage-root DIR --export-root DIR --out FILE --shots DIR [--inline-engines chrome,firefox]
 // Per cell: ready, backend, motion, pause, channels, copy, keys, hover (filtered), tap, pickNearest (unfiltered),
-// frame rate, noLowPower (the fallback did not fire), reduced motion, ring on every set (decoration off and on), drawnAtPick, bloom, advectExact, drawnExact, dataColour (off, on and dim), trailExact, opening, dim, and for inline cells no request outside the page.
+// frame rate, noLowPower (the fallback did not fire), reduced motion, ring on every set (decoration off and on), drawnAtPick, bloom, advectExact, drawnExact, dataColour (off, on and dim), trailExact, opening, writeup (the panel's link reached by keyboard and opening the writeup), dim, and for inline cells no request outside the page.
 // The chromium-default cell (a software renderer) is not judged; it records lowPower: plain view at ready, the notice and its control, no decoration work, a hovered point read, the control turning decoration on.
 // Prints CHECKS_OK <cells> only if every judged cell passes with at least 30 frames per second.
 import { spawn } from 'node:child_process';
@@ -12,7 +12,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
   allowedPath, checkAdvectExact, checkBloom, checkChannels, checkCopy, checkDataColour, checkDim, checkDrawnAtPick, checkDrawnExact, checkHover, checkKeys, checkMotion, checkOpening, checkPause, checkPickNearest,
-  checkLowPower, checkNoLowPower, checkReduced, checkRing, checkTap, checkTrailExact, expectedTextReader, freePort, launchOptions, measureFrames, readBackend, setShotDir,
+  checkLowPower, checkNoLowPower, checkReduced, checkRing, checkTap, checkTrailExact, checkWriteup, expectedTextReader, freePort, launchOptions, measureFrames, readBackend, setShotDir,
   waitForServer, waitReady,
 } from './probe.mjs';
 
@@ -105,6 +105,8 @@ async function runCell({ pw, engineName, spec, mode, build, base, args, schema, 
     record(cell, 'reduced', await checkReduced(browser, base, query, engineName, mode));
     const openingResult = await checkOpening(browser, base, query, engineName, mode);
     record(cell, 'opening', openingResult.pass, openingResult);
+    const writeupResult = await checkWriteup(browser, base, query, stage, spec.launcher, engineName, mode);
+    record(cell, 'writeup', writeupResult.pass, writeupResult);
     record(cell, 'nofetch', stray.length === 0, { stray });
     if (stray.length) console.log(`STRAY_REQUESTS ${tag} ${stray.join(' ')}`);
     await context.close();
