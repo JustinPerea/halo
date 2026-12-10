@@ -31,7 +31,7 @@
   "partner_video": null,
   "trajectories": null,
   "builds_on": "third_party",
-  "writeup": null,
+  "writeup": "https://huggingface.co/spaces/JustinGoodMachines/feeling-lines-field",
   "artifacts": [
     "competition/runs/eval-1/eval-base-seed0/score.json",
     "competition/runs/eval-1/eval-base-seed1/score.json",

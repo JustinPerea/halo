@@ -150,7 +150,7 @@ final_review: false
 #      for example trajectories.tar.gz.
 trajectories: []
 builds_on: ["mistralai/Ministral-3-8B-Instruct-2512-BF16 (base model), revision fb3313d27dd7, apache-2.0", "google/gemma-4-12B-it (judge of the eval), revision 43c9d014b231, apache-2.0", "BAAI/bge-base-en-v1.5 (embedder of the lines' positions in the Space), revision a5beb1e3e68b, mit", "reflection/Beam-1.0 (data generator: scene banks), revision c44fcf32af10, apache-2.0", "zai-org/GLM-5.3 (data generator: candidate lines), revision ba32f8c19c87, other (GLM-5.3 License)", "deepseek-ai/DeepSeek-V4.1-Flash-1017 (data filter), revision 08c8657f0229, mit", "google/IFEval (general check), revision 966cd89545d6, apache-2.0", "openai/gsm8k (general check), revision 740312add88f, mit", "TIGER-Lab/MMLU-Pro (general check), revision b189ec765aa7, mit", "gorilla-llm/Berkeley-Function-Calling-Leaderboard (general check), revision 61fc0608cfd8, apache-2.0"]  # anyone else's published work you reused. You only get credit for what you add on top.
-writeup: ""         # address of your writeup on your HuggingFace Space or on Lovable, open to anyone
+writeup: "https://huggingface.co/spaces/JustinGoodMachines/feeling-lines-field"  # address of your writeup on your HuggingFace Space or on Lovable, open to anyone
                     # without signing in. Required with final_review: true. Keep it online until results
                     # are out. Cover: what you did and why, method, results, how to
                     # reproduce, third-party materials, your team lead (Team lead: @your-github-handle), and
