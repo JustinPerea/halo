@@ -97,8 +97,25 @@ class Excerpts(unittest.TestCase):
         if artifacts is None:
             self.skipTest("no artifacts listed yet")
         self.assertEqual(len(artifacts), len(set(artifacts)))
-        self.assertTrue(all(a.startswith(excerpts.PREFIX) for a in artifacts))
+        kept = [a for a in artifacts if not a.startswith(excerpts.PREFIX)]
+        self.assertTrue(all(a.startswith(excerpts.FOLDER) for a in kept))
+        repo = os.path.dirname(ENTRY)
+        self.assertEqual([a for a in kept if not os.path.isfile(os.path.join(repo, a))], [])
         self.assertIn(excerpts.PREFIX + excerpts.SUMMARY, artifacts)
+
+    def test_a_file_written_in_place_is_kept_and_a_missing_one_refused(self):
+        results = self.write("res.json", json.dumps({"head": "h", "rows": []}).encode())
+        log = self.write("competition/decision-log.md", b"# log\n")
+        out = os.path.join(self.d, "competition", "runs")
+        settings = self.write("settings.json", json.dumps({"artifacts": [
+            "competition/decision-log.md", "competition/runs/rehearsal-summary.json"]}).encode())
+        rc = excerpts.main(["--out", out, "--cache", self.d, "--rehearsal", results, "--settings", settings])
+        self.assertEqual(rc, 0)
+        self.assertEqual(self.read(log), b"# log\n")
+        self.assertEqual(os.listdir(out), ["rehearsal-summary.json"])
+        missing = self.write("missing.json", json.dumps({"artifacts": ["competition/spend-ledger.md"]}).encode())
+        with self.assertRaises(excerpts.ExcerptError):
+            excerpts.main(["--out", out, "--cache", self.d, "--rehearsal", results, "--settings", missing])
 
 
 if __name__ == "__main__":

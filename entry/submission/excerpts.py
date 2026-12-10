@@ -6,7 +6,9 @@
 settings.json `artifacts` names each file as competition/runs/<path>: a path under `reports/` comes from CACHE/reports,
 `rehearsal-summary.json` is written from the rehearsal's results, and any other from CACHE/runs. A file is copied byte
 for byte; a path value under a run root (a folder a run's files were written to, on this machine or on a volume) becomes
-`runs/<path below the root>` and nothing else in the file changes. A file over 10 MB is refused.
+`runs/<path below the root>` and nothing else in the file changes. A file over 10 MB is refused. An artifact elsewhere
+in competition/ (the decision log, the spend ledger) is written in place by its own step: it must exist and is left as
+it is. Any other artifact is refused.
 """
 from __future__ import annotations
 
@@ -22,7 +24,8 @@ sys.path.insert(0, ENTRY)
 from submission import fill  # noqa: E402
 
 LIMIT = 10_000_000  # AGENTS.md: a submission file stays under 10 MB
-PREFIX = "competition/runs/"
+FOLDER = "competition/"
+PREFIX = FOLDER + "runs/"
 SUMMARY = "rehearsal-summary.json"
 REPORTS = "reports/"
 
@@ -78,9 +81,16 @@ def main(argv=None) -> int:
     ap.add_argument("--settings", default=fill.SETTINGS_PATH)
     args = ap.parse_args(argv)
     artifacts = fill.read_json(args.settings)["artifacts"]
+    competition = os.path.dirname(os.path.abspath(args.out))
     for dest in artifacts:
         if not dest.startswith(PREFIX):
-            raise ExcerptError(f"{dest}: an artifact is listed as {PREFIX}<path>")
+            if not dest.startswith(FOLDER):
+                raise ExcerptError(f"{dest}: an artifact is a run file listed as {PREFIX}<path> or a file of {FOLDER}")
+            if not os.path.isfile(os.path.join(competition, dest[len(FOLDER):])):
+                raise ExcerptError(f"{dest}: listed in artifacts but absent from {competition}; write it with its "
+                                   "own step first")
+            print(f"kept {dest} (written in place)")
+            continue
         target = os.path.join(args.out, dest[len(PREFIX):])
         if dest[len(PREFIX):] == SUMMARY:
             os.makedirs(os.path.dirname(os.path.abspath(target)), exist_ok=True)
