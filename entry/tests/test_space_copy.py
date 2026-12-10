@@ -68,7 +68,8 @@ class CopyTests(unittest.TestCase):
         self.assertIn('id="judge-note"', read("index.html"))
         self.assertNotIn("judge.status", reading)
         self.assertNotIn("judge_clause", reading)
-        self.assertRegex(reading, r"JUDGE_TAG = 'judge not validated'")
+        self.assertIn("data.numbers.judge.tag", reading)
+        self.assertNotIn("judge not validated", reading)
 
     def test_the_static_page_text_holds_no_digit(self):
         text = visible_html()
@@ -117,7 +118,7 @@ class CopyTests(unittest.TestCase):
     def test_the_backend_is_a_hidden_element_filled_only_under_check(self):
         self.assertRegex(read("index.html"), r'<p id="backend" hidden>')
         app = read("app.js")
-        self.assertRegex(app, r"if \(checking\) backendEl\.textContent = state\.backend;")
+        self.assertRegex(app, r"if \(checking\) backendEl\.textContent = backend;")
         self.assertEqual(len(re.findall(r"backendEl\.textContent", app)), 1)
 
     def test_the_copy_of_the_encoding_legend_names_no_stack_word(self):

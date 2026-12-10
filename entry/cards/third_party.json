@@ -94,7 +94,7 @@
   },
   "libraries": {
     "three.js": {
-      "role": "renders the Space's field, vendored unmodified",
+      "role": "renders the Space's sparks, vendored unmodified",
       "version": "0.187.0",
       "licence": "mit",
       "licence_source": "https://registry.npmjs.org/three/0.187.0 (package LICENSE, sha256 in entry/space/VENDOR.json)",

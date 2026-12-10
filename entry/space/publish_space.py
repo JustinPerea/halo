@@ -2,7 +2,7 @@
 
   publish_space.py stage --out DIR [--no-train-text] [--inline-data] [--export DIR | --export-root DIR]
                          [--runs DIR --pin FILE --hub FILE --choice FILE --projection-meta FILE --judge-check FILE]
-                         [--overlap FILE --scan-reviewed FILE] [--manifest FILE --description FILE ...]
+                         [--overlap FILE --scan-reviewed FILE --loss FILE] [--manifest FILE --description FILE ...]
   publish_space.py publish --stage DIR --record PATH
   publish_space.py readback --stage DIR --record PATH
 
@@ -34,7 +34,6 @@ from huggingface_hub.errors import RepositoryNotFoundError
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
-import build_field  # noqa: E402
 import build_numbers  # noqa: E402
 import writeup  # noqa: E402
 from local_paths import find_local_path  # noqa: E402
@@ -191,7 +190,7 @@ def numbers_bytes(args, export_dir: str) -> bytes:
         target = os.path.join(tmp, "numbers.json")
         try:
             build_numbers.build(export_dir, args.runs, args.pin, args.hub, args.choice, args.projection_meta, target,
-                                args.judge_check, args.root, args.overlap, args.scan_reviewed)
+                                args.judge_check, args.root, args.overlap, args.scan_reviewed, args.loss)
         except build_numbers.NumbersError as e:
             raise PublishError(f"numbers.json was not built: {e}") from e
         with open(target, "rb") as f:
@@ -222,10 +221,6 @@ def stage(args) -> dict:
             raise PublishError(f"{args.source} has no {name}")
         with open(path, "rb") as f:
             export[name] = f.read()
-    try:
-        export.update(build_field.build_from(json.loads(export["schema.json"]), export["positions.f32"], export["attr_set.u8"]))
-    except build_field.FieldError as e:
-        raise PublishError(f"the flow field was not built: {e}") from e
     export["numbers.json"] = numbers_bytes(args, export_folder(args))
     texts = writeup_files(args, export["numbers.json"])
     prepare_out(out)
@@ -446,6 +441,7 @@ def main(argv=None, api=None, client=None) -> int:
     s.add_argument("--root", default=CACHE, help="the run root; numbers.json sources are written relative to it")
     s.add_argument("--overlap", default=os.path.join(CACHE, "reports", "phase-2-overlap.json"))
     s.add_argument("--scan-reviewed", default=os.path.join(CACHE, "viz", "scan-reviewed.json"))
+    s.add_argument("--loss", default=os.path.join(CACHE, "runs", "train-1", "loss_per_step.json"))
     for name, path in writeup.default_paths().items():
         if name in WRITEUP_OPTIONS:
             s.add_argument(f"--{name.replace('_', '-')}", default=path, help="a source of the writeup")

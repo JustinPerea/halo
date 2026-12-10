@@ -35,7 +35,7 @@ colorTo: gray
 sdk: static
 app_file: index.html
 license: apache-2.0
-short_description: Training rows and model lines as a field of points
+short_description: Base and tuned model lines as sparks in a frame
 header: mini
 ---
 """
@@ -134,10 +134,11 @@ def task_section(inp: dict) -> tuple:
         ("p", inp["manifest"]["description"]),
         ("p", "Given a note that names a listener, an event and how strongly each feeling is felt, the model speaks "
               "one line. The line should sound stronger as the feeling does, without naming it."),
-        ("p", f"The field page of this Space shows the lines: {show(n, 'counts', 'train')} training rows, "
-              f"{show(n, 'counts', 'base')} base model lines, {show(n, 'counts', 'tuned')} tuned model lines and "
-              f"{show(n, 'counts', 'checkpoint')} checkpoint lines make {show(n, 'total')} points, each placed by what "
-              "its line says."),
+        ("p", f"The page of this Space shows the lines as sparks in a frame. The {show(n, 'counts', 'base')} base model "
+              f"lines and {show(n, 'counts', 'tuned')} tuned model lines pair up by item and sample, and each pair throws "
+              f"sparks from its base line toward its tuned line. The {show(n, 'counts', 'checkpoint')} checkpoint lines "
+              f"set the pace of that move. The {show(n, 'counts', 'train')} training rows are part of the map's fit and "
+              "are not drawn."),
     ]
 
 
@@ -146,7 +147,7 @@ def credit_section(inp: dict) -> tuple:
     return "What this entry adds", [
         ("p", f"The dataset, its generation code and the eval are the work of our first entry ({FIRST_ENTRY}), and "
               f"are credited to it. This entry adds another base model, {code(show(n, 'models', 'base'))}, with its own "
-              "training and measurements, and the field page, which shows how the lines moved."),
+              "training and measurements, and the spark page, which shows how the lines moved."),
         ("p", "What ran on which platform is in this entry's own Platforms used section below."),
     ]
 
@@ -154,10 +155,11 @@ def credit_section(inp: dict) -> tuple:
 def low_power_sentence(encoding: dict) -> str:
     """The plain view the page falls back to, with the thresholds encoding.json's low_power gives the page."""
     low = encoding["low_power"]
-    return ("The page has a plain view with no trails, glows or light, and every point and its text kept. It opens on "
-            "that view where the browser draws in software, and switches to it when the page draws fewer than "
-            f"{low['fps_floor']} frames a second, by the median gap between frames, for {low['windows']} windows of "
-            f"{low['window_seconds']} seconds in a row. A button in that view turns the decoration back on.")
+    return ("The page has a plain view with one spark per pair and no tails or glow; every pair can still be read. It "
+            "opens on that view where the browser draws in software or the reader asks for reduced motion, and switches "
+            f"to it when the page draws fewer than {low['fps_floor']} frames a second, by the median gap between frames, "
+            f"for {low['windows']} windows of {low['window_seconds']} seconds in a row. With reduced motion the view holds "
+            "still at the end of the run. A button in the plain view turns every spark, the tails and the glow back on.")
 
 
 def method_section(inp: dict) -> tuple:
@@ -177,14 +179,19 @@ def method_section(inp: dict) -> tuple:
               f"stronger, a tie counting half. {clause}"),
         ("p", f"General check: subsets of {checks} run on the base and the tuned model, to see what the training "
               "costs elsewhere."),
-        ("p", f"The field: each line is embedded with {code(show(n, 'positions', 'embedder'))} at revision "
+        ("p", f"The map: each line is embedded with {code(show(n, 'positions', 'embedder'))} at revision "
               f"{show(n, 'positions', 'embedder_revision')} and projected to three dimensions with UMAP. Projection "
               f"{show(n, 'positions', 'version')} uses {show(n, 'positions', 'neighbours')} neighbours, minimum distance "
               f"{show(n, 'positions', 'min_dist')}, the {show(n, 'positions', 'metric')} metric and random state "
               f"{show(n, 'positions', 'random_state')}. The projection was fitted once on the "
               f"{show(n, 'positions', 'fit')} training, base and tuned lines, and the {show(n, 'positions', 'transform')} "
-              f"checkpoint lines were placed with the same fit. The page draws the saved coordinates "
-              f"(checksum {show(n, 'positions', 'coords_sha256')})."),
+              f"checkpoint lines were placed with the same fit. The page places each line at the x and y of its saved "
+              f"coordinates (checksum {show(n, 'positions', 'coords_sha256')}); the z axis is not drawn."),
+        ("h3", "The page"),
+        ("p", "Each pair of a base model line and a tuned model line for the same item and sample throws sparks inside "
+              "the frame. Hovering or tapping a spark, or moving between pairs with the arrow keys, shows the pair's two "
+              "lines. What drives each property:"),
+        ("ul", [f"{m['label']}: {m['driven_by']}" for m in inp["encoding"]["mappings"]]),
         ("h3", "Decoration"),
         ("p", inp["encoding"]["legend"]["decoration"]),
         ("ul", [f"{item['label']}: {item['shows']}" for item in decoration]),
@@ -251,7 +258,7 @@ def findings_section(inp: dict) -> tuple:
         ("table", ["Step", "Dev order score", "Held-apart IFEval"], curve_rows),
         ("h3", "Memorised lines"),
         ("p", f"{show(n, 'collisions', 'total')} lines that a model wrote on held-apart items equal a line already in "
-              f"the field after normalising. {show(n, 'collisions', 'training')} reproduce a training row and "
+              f"the data after normalising. {show(n, 'collisions', 'training')} reproduce a training row and "
               f"{show(n, 'collisions', 'shared')} are short lines two models both wrote. Each was read next to its source; "
               "none carries a held-apart item or its score."),
         ("p", f"No eval or fresh item is a copy of a training row: exact copies number {show(n, 'overlap', 'eval_exact')} and {show(n, 'overlap', 'fresh_exact')}, and the nearest "
@@ -262,8 +269,9 @@ def findings_section(inp: dict) -> tuple:
         ("p", f"The mean position of the checkpoint lines moves {show(n, 'jump', 'move')} from step "
               f"{show(n, 'jump', 'from_step')} to step {show(n, 'jump', 'to_step')}, more than the "
               f"{show(n, 'jump', 'radius')} RMS radius of the fitted cloud. For every later step it stays between "
-              f"{show(n, 'jump', 'later_min')} and {show(n, 'jump', 'later_max')} from its first position, so the "
-              "page's Training step slider shows one large move and then slow drift."),
+              f"{show(n, 'jump', 'later_min')} and {show(n, 'jump', 'later_max')} from its first position, so on the "
+              f"page each pair's sparks are pulled almost all the way to the tuned line by step {show(n, 'jump', 'to_step')}, "
+              "and the pull changes little after."),
     ]
 
 
@@ -421,12 +429,12 @@ def slug(title: str) -> str:
 
 
 def render_html(inp: dict) -> str:
-    """writeup.html: the same sections, the field page's stylesheet and policy minus scripts, a link back to the field."""
+    """writeup.html: the same sections, the spark page's stylesheet and policy minus scripts, a link back to the page."""
     out = ["<!doctype html>", '<html lang="en">', "<head>", '<meta charset="utf-8">',
            '<meta name="viewport" content="width=device-width, initial-scale=1">',
            f'<meta http-equiv="Content-Security-Policy" content="{CSP}">', f"<title>{TITLE}: writeup</title>",
            '<link rel="icon" href="data:,">', '<link rel="stylesheet" href="./style.css">', "</head>", "<body>",
-           '<main class="writeup">', '<p><a href="./index.html">Back to the field</a></p>', f"<h1>{TITLE}</h1>"]
+           '<main class="writeup">', '<p><a href="./index.html">Back to the sparks</a></p>', f"<h1>{TITLE}</h1>"]
     for title, blocks in sections(inp):
         out.append(f'<h2 id="{slug(title)}">{html.escape(title)}</h2>')
         out.extend(block_html(b) for b in blocks)
@@ -440,7 +448,8 @@ def allowed_text(inp: dict) -> str:
     parts = [json.dumps(inp["numbers"]), json.dumps(inp["third_party"]), inp["platforms"], inp["settings"]["runtime"],
              json.dumps(manifest["run"]), json.dumps(manifest["finetune"]), json.dumps(manifest["agents"]),
              json.dumps(inp["vendor"]["version"]), json.dumps(inp["encoding"]["decoration"]),
-             json.dumps(inp["encoding"]["legend"]), json.dumps(inp["encoding"]["low_power"]), FIRST_ENTRY]
+             json.dumps(inp["encoding"]["legend"]), json.dumps(inp["encoding"]["low_power"]),
+             json.dumps(inp["encoding"]["mappings"]), FIRST_ENTRY]
     return "\n".join(parts)
 
 

@@ -38,7 +38,7 @@ DEFAULT_TRAIN_LOSSES = os.path.join(CACHE, "runs", "train-1", "loss_per_step.jso
 DEFAULT_DEV_LINE_CHECKS = os.path.join(CACHE, "reports", "dev-line-checks.json")
 EXPORTS = {"default": "export", "notrain": "export-notrain"}
 STAGE_OPTIONS = ("pin", "hub", "choice", "projection-meta", "overlap", "third-party", "vendor-pin", "vendor-cache",
-                 "names", "source", "root")
+                 "names", "source", "root", "loss")
 
 
 class RefreshError(Exception):

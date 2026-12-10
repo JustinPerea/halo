@@ -11,6 +11,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(os.path.dirname(HERE), "space"))
 sys.path.insert(0, HERE)
 import build_numbers as bn  # noqa: E402
+from eval import judge_check  # noqa: E402
 import local_paths  # noqa: E402
 import fixture_numbers as fx  # noqa: E402
 
@@ -38,10 +39,14 @@ def reread(source):
     for f in files:
         with open(os.path.join(ROOT, f)) as fh:
             obj = json.load(fh)
-        vals.append(reduce(lambda d, k: d[int(k)] if isinstance(d, list) else d[k], source["field"].split("."), obj))
+        vals.append(obj if source["field"] == "" else reduce(lambda d, k: d[int(k)] if isinstance(d, list) else d[k], source["field"].split("."), obj))
     op = source.get("op")
     if op is None:
         return vals[0]
+    if op == "pluck":
+        return [row[source["key"]] for row in vals[0]]
+    if op in ("max_of", "min_of"):
+        return (max if op == "max_of" else min)(row[source["key"]] for row in vals[0])
     if op == "mean":
         return round(sum(vals) / len(vals), 4)
     if op == "any":
@@ -68,10 +73,31 @@ class NumbersCase(unittest.TestCase):
 
     def build(self, **over):
         o = {**self.opts, **over}
-        return bn.build(self.export, o["runs"], o["pin"], o["hub"], o["choice"], o["projection_meta"], self.out, o["judge_check"], self.t)
+        return bn.build(self.export, o["runs"], o["pin"], o["hub"], o["choice"], o["projection_meta"], self.out, o["judge_check"], self.t,
+                        loss=o["loss"])
 
 
 class BuildTests(NumbersCase):
+    def test_the_loss_block_holds_every_logged_step_and_its_extremes(self):
+        loss = self.build()["loss"]
+        self.assertEqual(loss["steps"]["value"], [row["step"] for row in fx.LOSS])
+        self.assertEqual(loss["values"]["value"], [row["loss"] for row in fx.LOSS])
+        self.assertEqual(loss["steps"]["display"], f"{len(fx.LOSS)} logged steps")
+        self.assertEqual((loss["highest"]["value"], loss["highest"]["display"]), (3.25, "3.25"))
+        self.assertEqual((loss["lowest"]["value"], loss["lowest"]["display"]), (1.5, "1.50"))
+
+    def test_logged_steps_that_do_not_rise_are_refused(self):
+        for rows in ([fx.LOSS[1], fx.LOSS[0], fx.LOSS[2]], [fx.LOSS[0], fx.LOSS[0], fx.LOSS[2]]):
+            bad = fx.put(os.path.join(self.t, "bad_loss.json"), rows)
+            with self.assertRaisesRegex(bn.NumbersError, "strictly rising"):
+                self.build(loss=bad)
+
+    def test_the_judge_block_is_the_judge_checks_tag_and_note(self):
+        judge = self.build()["judge"]
+        self.assertEqual(judge, {"tag": judge_check.judge_tag(fx.JUDGE_CHECK), "note": judge_check.judge_limitation(fx.JUDGE_CHECK)})
+        self.assertEqual(judge["tag"], "judge not validated")
+        self.assertEqual(judge_check.judge_tag(dict(fx.JUDGE_CHECK, verdict="PASS")), "judge validated")
+
     def test_means_per_seed_scores_and_general_rows_with_the_drop(self):
         n = self.build()
         tuned = n["scores"]["tuned"]["eval"]

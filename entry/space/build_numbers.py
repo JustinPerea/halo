@@ -170,6 +170,12 @@ def resolve(source: dict):
         return sum(1 for x in values[0] if str(x).startswith(source["prefix"]))
     if op == "count_having":
         return sum(1 for x in values[0] if source["has"] in x[source["key"]])
+    if op == "pluck":
+        return [x[source["key"]] for x in values[0]]
+    if op == "max_of":
+        return max(x[source["key"]] for x in values[0])
+    if op == "min_of":
+        return min(x[source["key"]] for x in values[0])
     raise NumbersError(f"unknown op {op}")
 
 
@@ -258,6 +264,25 @@ def collisions_block(scan_reviewed: str) -> dict:
             "shared": shown({"file": sc, "field": "", "op": "count_having", "key": "sources", "has": "text_eval"}, count)}
 
 
+def loss_block(loss_path: str) -> dict:
+    """The training loss at every logged step, and its highest and lowest value."""
+    lp = short_path(loss_path)
+    steps = figure({"file": lp, "field": "", "op": "pluck", "key": "step"})
+    values = figure({"file": lp, "field": "", "op": "pluck", "key": "loss"})
+    if len(steps["value"]) != len(values["value"]) or steps["value"] != sorted(set(steps["value"])):
+        raise NumbersError(f"{loss_path}: the logged steps are not one strictly rising series")
+    for node in (steps, values):
+        node["display"] = f"{count(len(node['value']))} logged steps"
+    return {"steps": steps, "values": values,
+            "highest": shown({"file": lp, "field": "", "op": "max_of", "key": "loss"}, two_places),
+            "lowest": shown({"file": lp, "field": "", "op": "min_of", "key": "loss"}, two_places)}
+
+
+def judge_block(check: dict) -> dict:
+    """The judge's status as the page tags it, and the sentence that states its check against the team lead's labels."""
+    return {"tag": judge_check.judge_tag(check), "note": judge_check.judge_limitation(check)}
+
+
 def run_dirs(runs_root: str) -> dict:
     """{role: {seed: folder}} from eval-ROLE-seedN folders, the same seeds for both roles."""
     found = {role: {} for role in ROLES}
@@ -317,7 +342,7 @@ def general_block(dirs: dict) -> list:
 
 def build(export_dir: str, runs_root: str, pin: str, hub: str, choice: str, projection_meta: str, out: str,
           judge_check_path: str = judge_check.JUDGE_CHECK_PATH, root: str = DEFAULT_ROOT,
-          overlap: str | None = None, scan_reviewed: str | None = None) -> dict:
+          overlap: str | None = None, scan_reviewed: str | None = None, loss: str | None = None) -> dict:
     export_dir = os.path.abspath(export_dir)
     schema_path = os.path.join(export_dir, "schema.json")
     ids_path = os.path.join(export_dir, "ids.json")
@@ -325,7 +350,8 @@ def build(export_dir: str, runs_root: str, pin: str, hub: str, choice: str, proj
     dirs = run_dirs(runs_root)
     runs = report_scores.load_runs([d for role in ROLES for _, d in sorted(dirs[role].items())])
     judge = report_scores.check_runs(runs)
-    clause = report_scores.judge_clause(judge, judge_check.read_judge_check(judge_check_path), False)
+    check = judge_check.read_judge_check(judge_check_path)
+    clause = report_scores.judge_clause(judge, check, False)
     if clause != schema["judge"]["status"]:
         raise NumbersError("the run-time judge clause differs from schema.json judge.status")
     models = {(r["score"]["model"], r["score"]["revision"]) for r in runs}
@@ -336,6 +362,7 @@ def build(export_dir: str, runs_root: str, pin: str, hub: str, choice: str, proj
     sch = short_path(schema_path)
     nums = {
         "judge_clause": clause,
+        "judge": judge_block(check),
         "counts": {s: figure({"file": sch, "field": f"counts.{s}"}, count(schema["counts"][s])) for s in schema["counts"]},
         "total": figure({"file": sch, "field": "N"}, count(schema["N"])),
         "steps": {"count": figure({"file": sch, "field": "codes.steps", "op": "len"}, count(len(schema["codes"]["steps"]))),
@@ -370,6 +397,8 @@ def build(export_dir: str, runs_root: str, pin: str, hub: str, choice: str, proj
         nums["overlap"] = overlap_block(overlap)
     if scan_reviewed:
         nums["collisions"] = collisions_block(scan_reviewed)
+    if loss:
+        nums["loss"] = loss_block(loss)
     for node in nums["counts"].values():
         node["display"] = count(node["value"])
     for node in nums["items"].values():
@@ -402,10 +431,11 @@ def main(argv=None) -> int:
     ap.add_argument("--root", default=DEFAULT_ROOT)
     ap.add_argument("--overlap", help="phase-2-overlap.json; adds the overlap figures")
     ap.add_argument("--scan-reviewed", help="scan-reviewed.json; adds the collision counts")
+    ap.add_argument("--loss", help="the training run's loss_per_step.json; adds the loss series")
     args = ap.parse_args(argv)
     try:
         nums = build(args.export, args.runs, args.pin, args.hub, args.choice, args.projection_meta, args.out, args.judge_check, args.root,
-                     args.overlap, args.scan_reviewed)
+                     args.overlap, args.scan_reviewed, args.loss)
     except (NumbersError, OSError, KeyError, ValueError) as e:
         print(f"build_numbers: {e}", file=sys.stderr)
         return 2

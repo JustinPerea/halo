@@ -1,11 +1,20 @@
 /* The stated data beside the image. Every figure is a display string from numbers.json; nothing is computed or formatted here. */
-import { plainClause } from './reading.js';
 
 function el(tag, text, className) {
   const node = document.createElement(tag);
   if (text !== undefined) node.textContent = text;
   if (className) node.className = className;
   return node;
+}
+
+/* The judge clause without its brackets. */
+/* The base model's short name from its hub id: the repo name up to its variant, words spaced. */
+export function modelName(id) {
+  return id.split('/').pop().split('-Instruct')[0].replaceAll('-', ' ');
+}
+
+export function plainClause(clause) {
+  return clause.replace(/^\[/, '').replace(/\]$/, '');
 }
 
 function text(figure) {
@@ -62,9 +71,9 @@ export function renderJudgeNote(root, n) {
   root.appendChild(el('p', plainClause(n.judge_clause)));
 }
 
-export function renderAbout(root, n) {
-  root.appendChild(el('h2', 'What is in the field'));
-  root.appendChild(el('p', `${text(n.counts.train)} training rows, ${text(n.counts.base)} base model lines, ${text(n.counts.tuned)} tuned model lines and ${text(n.counts.checkpoint)} checkpoint lines make ${text(n.total)} points.`, 'note'));
+export function renderAbout(root, n, perPair) {
+  root.appendChild(el('h2', 'What is in the frame'));
+  root.appendChild(el('p', `${text(n.counts.base)} base model lines and ${text(n.counts.tuned)} tuned model lines pair up by item and sample, and each pair throws ${perPair} sparks. The ${text(n.counts.checkpoint)} checkpoint lines set the pace of the move. The ${text(n.counts.train)} training rows shaped the map and its frame but are not drawn.`, 'note'));
   root.appendChild(el('p', `Model lines answer ${text(n.items.eval)} eval items and ${text(n.items.fresh)} fresh items, from seed ${text(n.lines_seed)}. Checkpoint lines cover ${text(n.items.subset)} of those items at ${text(n.steps.count)} training steps.`, 'note'));
 
   root.appendChild(el('h2', 'Where it comes from'));

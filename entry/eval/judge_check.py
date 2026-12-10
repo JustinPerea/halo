@@ -10,6 +10,7 @@ import os
 
 JUDGE_CHECK_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "judge_check.json")
 NOT_VALIDATED = "judge not validated"
+VALIDATED = "judge validated"
 KEYS = ("verdict", "agreed", "decided", "pass_mark", "per_writer", "source")
 
 
@@ -55,9 +56,14 @@ def judge_note(check: dict) -> str:
     return out
 
 
+def judge_tag(check: dict) -> str:
+    """The short status a figure or a legend row is tagged with."""
+    return VALIDATED if check["verdict"] == "PASS" else NOT_VALIDATED
+
+
 def judge_status(check: dict) -> str:
     """The clause written beside an order figure: judge_note when the judge failed, else the validated clause."""
-    return judge_note(check) or (f"judge validated: against the team lead's labels it agreed on {check['agreed']:g} of "
+    return judge_note(check) or (f"{VALIDATED}: against the team lead's labels it agreed on {check['agreed']:g} of "
                                  f"{check['decided']:g} decided pairs, pass mark {check['pass_mark']:g}")
 
 

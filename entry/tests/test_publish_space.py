@@ -24,7 +24,7 @@ import publish_space as ps  # noqa: E402
 from test_space_vendor import MEMBERS, synthetic_tarball  # noqa: E402
 import fixture_numbers as fx  # noqa: E402
 
-FIELD_FILES = ("field.f32", "field_weight.f32", "field.json", "palette.json", "encoding.json", "numbers.json")
+PAGE_DATA = ("palette.json", "encoding.json", "numbers.json")
 PAGE_SCRIPT = b'<script type="module" src="./app.js"></script>'
 FIXTURE_PAGE = {
     "index.html": b"<!doctype html><meta charset=utf-8><link rel=stylesheet href=./style.css>" + PAGE_SCRIPT,
@@ -117,14 +117,15 @@ class StageTests(StageCase):
         self.assertEqual(code, 0, err)
         want = ["README.md", "app.js", "index.html", "loader.js", "space-build.json", "style.css",
                 "vendor/three/BloomNode.js", "vendor/three/LICENSE", "vendor/three/three.core.js", "vendor/three/three.tsl.js",
-                "vendor/three/three.webgpu.js", "writeup.html", "data/schema.json"] + [f"data/{n}" for n in (*self.export_files, *FIELD_FILES)]
+                "vendor/three/three.webgpu.js", "writeup.html", "data/schema.json"] + [f"data/{n}" for n in (*self.export_files, *PAGE_DATA)]
         self.assertEqual(self.listing(), sorted(want))
         for n, b in self.export_files.items():
             self.assertEqual(self.read(f"data/{n}"), b)
         manifest = json.loads(self.read("space-build.json"))
         self.assertEqual((manifest["repo"], manifest["build"]), (ps.REPO, "default"))
-        self.assertEqual(len(self.read("data/field.f32")), 32 ** 3 * 12)
-        self.assertEqual(json.loads(self.read("data/field.json"))["n_vectors"], 2)
+        numbers = json.loads(self.read("data/numbers.json"))
+        self.assertEqual(numbers["loss"]["steps"]["value"], [row["step"] for row in fx.LOSS])
+        self.assertEqual(set(numbers["judge"]), {"tag", "note"})
         self.assertEqual(manifest["files"]["index.html"]["sha256"], hashlib.sha256(self.read("index.html")).hexdigest())
         self.assertNotIn("space-build.json", manifest["files"])
 
@@ -207,7 +208,7 @@ class StageTests(StageCase):
             got = item["data"].encode() if item["enc"] == "text" else base64.b64decode(item["data"])
             self.assertEqual(got, b)
         self.assertIn("schema.json", payload)
-        for n in FIELD_FILES:
+        for n in PAGE_DATA:
             self.assertIn(n, payload)
         index = self.read("index.html").decode()
         self.assertLess(index.index("./data.js"), index.index("./app.js"))

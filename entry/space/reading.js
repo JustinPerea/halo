@@ -1,139 +1,110 @@
-/* What the page says about a point. The export gives the text; the schema gives the codes. Text goes in with
-   textContent only. */
+/* The pair reading: the base and tuned lines of one prompt and sample, their judge values, and which pair a pointer or an
+   arrow key reaches. No three import. */
 
-import { jumpPlayhead, settled, stepSpring } from './playhead.js';
+export const PROMPT = 'Hover a spark, or focus the frame and use the arrow keys, to read its pair.';
+export const PICK_REACH = 12; // CSS px from a spark's centre that still picks it
+const PICK_VISIBLE = 0.2; // a spark fainter than this share of its full light is not picked
+const ARROW_CONE = Math.cos(Math.PI / 3); // an arrow reaches pairs within 60 degrees of its direction
 
-const NONE_ITEM = 65535;
+export const ARROWS = { ArrowRight: [1, 0], ArrowLeft: [-1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
 
-/* The run-time clause is bracketed; on the page the brackets are dropped and nothing else changes. */
-export function plainClause(clause) {
-  return clause.replace(/^\[/, '').replace(/\]$/, '');
-}
-
-/* Beside each judge value; the full paragraph is shown once, under its own heading. */
-export const JUDGE_TAG = 'judge not validated';
-
-export function offsetsOf(schema) {
-  const starts = [];
-  let at = 0;
-  for (const set of schema.codes.set) {
-    starts.push(at);
-    at += schema.counts[set];
+/* Each base line's sample number within its item and the item's sample count; the base set is ordered by (item, sample). */
+export function sampleNumbers(data, firstBase, n) {
+  const sample = new Uint16Array(n);
+  const total = new Map();
+  for (let p = 0; p < n; p += 1) {
+    const item = data.attrs.item[firstBase + p];
+    sample[p] = total.get(item) || 0;
+    total.set(item, sample[p] + 1);
   }
-  return starts;
+  return { sample, of: (p) => total.get(data.attrs.item[firstBase + p]) };
 }
 
-export function setOf(offsets, i) {
-  let s = 0;
-  while (s + 1 < offsets.length && i >= offsets[s + 1]) s += 1;
-  return s;
+function judgeValue(data, byte) {
+  const { judge_byte_max: top, judge_max: max, judge_byte_none: none } = data.encoding.scale;
+  return byte === none ? null : (byte / top) * max;
 }
 
-/* The line's own text; null for a training row when the build holds that text back. */
-export function textOf(data, offsets, i) {
-  const s = setOf(offsets, i);
-  const local = i - offsets[s];
-  if (s === 0) return data.texts.train ? data.texts.train[local] : null;
-  if (s === 3) return data.texts.checkpoints[local];
-  return data.texts.eval[i - offsets[1]];
-}
-
-function sourceOf(data, offsets, i) {
+/* The pair's reading: where it comes from, the asked feeling and strength, both lines with their judge values, and the change. */
+export function describePair(data, offsets, samples, p) {
   const { codes } = data.schema;
-  const s = setOf(offsets, i);
-  const seed = data.numbers.lines_seed.display;
-  const item = data.attrs.item[i];
-  const label = item === NONE_ITEM ? '' : `, item ${data.ids.items[item]}`;
-  if (s === 0) return `training row ${i - offsets[0]}`;
-  if (s === 3) return `checkpoint step ${codes.steps[data.attrs.step[i]]}${label}`;
-  return `${codes.set[s]} seed ${seed}${label}`;
+  const b = offsets[1] + p;
+  const t = offsets[2] + p;
+  const eval0 = offsets[1];
+  const max = data.encoding.scale.judge_max;
+  const item = data.ids.items[data.attrs.item[b]];
+  const source = `Item ${item}, sample ${samples.sample[p] + 1} of ${samples.of(p)}, seed ${data.numbers.lines_seed.display}`;
+  const detail = `Feeling ${codes.feeling[data.attrs.feeling[b]]}. Asked strength ${codes.strength[data.attrs.strength[b]]}.`;
+  const line = (i, who) => {
+    const value = judgeValue(data, data.attrs.judge[i]);
+    return { who, text: data.texts.eval[i - eval0], judge: value === null ? 'No judge value.' : `Judge value ${value.toFixed(2)} of ${max}.`, value };
+  };
+  const base = line(b, 'Base model');
+  const tuned = line(t, 'Tuned model');
+  const change = base.value === null || tuned.value === null ? 'No judge change: a line has no judge value.' : `Judge change ${tuned.value - base.value >= 0 ? '+' : '−'}${Math.abs(tuned.value - base.value).toFixed(2)}, tuned minus base.`;
+  const tag = base.value === null && tuned.value === null ? null : data.numbers.judge.tag;
+  const sentence = `${source}. ${detail} Base model line: ${base.text} ${base.judge} Tuned model line: ${tuned.text} ${tuned.judge} ${change}`;
+  return { source, detail, base, tuned, change, tag, sentence };
 }
 
-export function describe(data, offsets, i) {
-  const { codes } = data.schema;
-  const { judge_byte_max: top, judge_max: max } = data.encoding.scale;
-  const s = setOf(offsets, i);
-  const source = sourceOf(data, offsets, i);
-  const feeling = codes.feeling[data.attrs.feeling[i]];
-  const strength = codes.strength[data.attrs.strength[i]];
-  const byte = data.attrs.judge[i];
-  const text = textOf(data, offsets, i);
-  const held = text === null;
-  const judge = byte === codes.none_u8 || byte === undefined
-    ? (s === 0 ? 'This training row has no judge value.' : 'This line has no judge value.')
-    : `Judge value ${((byte / top) * max).toFixed(2)} of ${max}.`;
-  const clause = byte === codes.none_u8 ? null : JUDGE_TAG;
-  const shownText = held ? "This training row's text is held until the dataset is public." : text;
-  const detail = `Feeling ${feeling}. Asked strength ${strength}.`;
-  const sentence = `${source}. ${detail} ${judge} ${shownText}`;
-  return { source, text: shownText, held, detail, judge, clause, sentence };
-}
-
-export const PROMPT = 'Hover a point, or use the arrow keys, to read its line.';
-
-/* els: the five reading elements. A null reading restores the prompt. */
-export function showReading(els, reading) {
-  els.meta.textContent = reading ? reading.source : PROMPT;
-  els.text.textContent = reading ? reading.text : '';
-  els.detail.textContent = reading ? reading.detail : '';
-  els.judge.textContent = reading ? reading.judge : '';
-  els.clause.textContent = reading && reading.clause ? reading.clause : '';
+/* els: the reading elements. A null reading restores the prompt. */
+export function showReading(els, r) {
+  els.meta.textContent = r ? r.source : PROMPT;
+  els.detail.textContent = r ? r.detail : '';
+  for (const key of ['base', 'tuned']) {
+    els[key].hidden = !r;
+    els[`${key}Text`].textContent = r ? r[key].text : '';
+    els[`${key}Judge`].textContent = r ? r[key].judge : '';
+  }
+  els.change.textContent = r ? r.change : '';
+  els.tag.textContent = r && r.tag ? r.tag : '';
 }
 
 export function readingText(els) {
-  return [els.meta, els.text, els.detail, els.judge, els.clause].map((e) => e.textContent).filter(Boolean).join('\n');
+  return [els.meta, els.detail, els.baseText, els.baseJudge, els.tunedText, els.tunedJudge, els.change, els.tag].map((e) => e.textContent).filter(Boolean).join('\n');
 }
 
-/* A fresh reading-intent state for the rule in encoding.json `reading_intent`. */
-export function newIntent({ dwell_ms: dwellMs, release_reach: releaseReach }) {
-  return { engaged: false, candidate: -1, restMs: 0, dwellMs, releaseReach };
+/* A spark's light as a share of its full light: faded in over fadeIn after birth and out over fade before its life ends. */
+export function sparkLight(age, life, fadeIn, fade) {
+  return Math.min(1, age / fadeIn) * Math.min(1, Math.max(0, (life - age) / fade));
 }
 
-/*
- * Whether the decoration should dim because a line is being read. A kept selection engages at once. A hover engages only
- * after the pointer rests within pick reach of one point for dwellMs. Nothing kept: it lets go only once the pointer is
- * off the canvas or `gap` px from the point read, more than releaseReach times that point's pick reach (`reach`),
- * so a pointer sweeping across points never switches it. input: {kept, onCanvas, over (slot within pick reach or -1), gap, reach}.
- */
-export function readingIntent(state, input, dt) {
-  if (input.kept) {
-    state.engaged = true;
-    state.candidate = -1;
-    state.restMs = 0;
-    return true;
-  }
-  if (!input.onCanvas) {
-    state.engaged = false;
-    state.candidate = -1;
-    state.restMs = 0;
-    return false;
-  }
-  if (input.over >= 0) {
-    if (input.over === state.candidate) state.restMs += dt * 1000;
-    else {
-      state.candidate = input.over;
-      state.restMs = 0;
+/* The spark nearest the pointer within PICK_REACH, among sparks lit enough to see; -1 when none. toScreen maps frame units to CSS px. */
+export function nearestSpark(state, lifeOf, fadeIn, fade, toScreen, px, py) {
+  let best = -1;
+  let bestGap = PICK_REACH;
+  for (let s = 0; s < state.count; s += 1) {
+    const age = state.life[4 * s];
+    if (sparkLight(age, lifeOf(Math.floor(s / state.perPair)), fadeIn, fade) < PICK_VISIBLE) continue;
+    const at = toScreen(state.motion[4 * s], state.motion[4 * s + 1]);
+    const gap = Math.hypot(at.x - px, at.y - py);
+    if (gap <= bestGap) {
+      best = s;
+      bestGap = gap;
     }
-    if (state.restMs >= state.dwellMs) state.engaged = true;
-  } else {
-    state.candidate = -1;
-    state.restMs = 0;
-    if (state.engaged && input.gap > state.releaseReach * input.reach) state.engaged = false;
   }
-  return state.engaged;
+  return best;
 }
 
-/* One spring per decoration layer, {x, v}, resting at 1. */
-export function newLevels(keys) {
-  return Object.fromEntries(keys.map((key) => [key, { x: 1, v: 0 }]));
-}
-
-/* Spring every level to its reading level while a line is read and back to 1 after, on the playhead's settle spring; `snap` jumps (reduced motion). */
-export function stepLevels(levels, engaged, readingLevels, dt, snap) {
-  for (const [key, level] of Object.entries(levels)) {
-    const target = engaged ? readingLevels[key] : 1;
-    if (snap) jumpPlayhead(level, target);
-    else if (settled(level, target)) jumpPlayhead(level, target);
-    else stepSpring(level, target, dt);
+/* The pair an arrow key reaches from pair `from`, by the screen positions of the pairs' tuned ends: within the arrow's cone,
+   nearest after weighting by how far off the arrow it lies. With nothing selected, the pair nearest the centre. */
+export function neighbourPair(ends, from, direction, centre) {
+  let best = -1;
+  let bestScore = Infinity;
+  for (let q = 0; q < ends.length; q += 1) {
+    if (q === from) continue;
+    const dx = ends[q].x - (from < 0 ? centre.x : ends[from].x);
+    const dy = ends[q].y - (from < 0 ? centre.y : ends[from].y);
+    const gap = Math.hypot(dx, dy);
+    if (from < 0) {
+      if (gap < bestScore) { best = q; bestScore = gap; }
+      continue;
+    }
+    if (gap === 0) continue;
+    const cos = (dx * direction[0] + dy * direction[1]) / gap;
+    if (cos < ARROW_CONE) continue;
+    const score = gap * (1 + 2 * (1 - cos));
+    if (score < bestScore) { best = q; bestScore = score; }
   }
+  return best;
 }

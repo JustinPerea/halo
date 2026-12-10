@@ -1,9 +1,13 @@
 // The full check matrix for the staged Space builds.
 //   node run.mjs --builds default,notrain --engines all[,chromium-default] --modes auto,webgl \
 //     --stage-root DIR --export-root DIR --out FILE --shots DIR [--inline-engines chrome,firefox]
-// Per cell: ready, backend, motion, pause, channels, copy, keys, hover (filtered), tap, pickNearest (unfiltered),
-// frame rate, noLowPower (the fallback did not fire), reduced motion, ring on every set (decoration off and on), drawnAtPick, bloom, advectExact, drawnExact, dataColour (off, on and dim), trailExact, opening, writeup (the panel's link reached by keyboard and opening the writeup), dim, and for inline cells no request outside the page.
-// The chromium-default cell (a software renderer) is not judged; it records lowPower: plain view at ready, the notice and its control, no decoration work, a hovered point read, the control turning decoration on.
+// Per cell: ready, backend, channels, pairValues (the pair inputs and ranges against the export), stepExact (one GPU step against
+// sim.js), inFrame, decay (fade and tail against the logged loss), legend (rows and the judge tag), copy, motion, pause,
+// readingHover, readingKeep, readingKeys (the pair reading by pointer, click and arrow keys), frame rate, noLowPower, reduced motion,
+// drawnExact (a lone spark lights its simulated position), bloom, writeup (the panel's link reached by keyboard and followed),
+// for inline cells no request outside the page, and console (no console error or invalid-call warning).
+// The chromium-default cell (a software renderer) is not judged on frame rate; it must pass ready, backend, lowPower (the plain
+// view at ready with its notice and control, a hovered spark read, the control turning every spark on), stepExact and console.
 // Prints CHECKS_OK <cells> only if every judged cell passes with at least 30 frames per second.
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
@@ -11,9 +15,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
-  allowedPath, checkAdvectExact, checkBloom, checkChannels, checkCopy, checkDataColour, checkDim, checkDrawnAtPick, checkDrawnExact, checkHover, checkKeys, checkMotion, checkOpening, checkPause, checkPickNearest,
-  checkLowPower, checkNoLowPower, checkReduced, checkRing, checkTap, checkTrailExact, checkWriteup, expectedTextReader, freePort, launchOptions, measureFrames, readBackend, setShotDir,
-  waitForServer, waitReady,
+  allowedPath, watchConsole, checkBloom, checkChannels, checkCopy, checkDecay, checkDrawnExact, checkInFrame, checkLegend, checkLowPower, checkMotion, checkNoLowPower,
+  checkPairValues, checkPause, checkReadingHover, checkReadingKeep, checkReadingKeys, checkReduced, checkStepExact, checkWriteup, expectedPairs, freePort,
+  launchOptions, loadExport, measureFrames, readBackend, setShotDir, stagedJson, waitForServer, waitReady,
 } from './probe.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -35,6 +39,8 @@ function parseArgs(argv) {
 
 const exportFolder = (root, build) => path.join(root, build === 'notrain' ? 'export-notrain' : 'export');
 
+const SOFTWARE_CHECKS = ['ready', 'backend', 'lowPower', 'stepExact', 'console'];
+
 function record(cell, name, pass, detail = {}) {
   const now = Date.now();
   cell.checks[name] = { pass: Boolean(pass), seconds: Math.round((now - (cell.last || cell.began)) / 100) / 10, ...detail };
@@ -42,11 +48,12 @@ function record(cell, name, pass, detail = {}) {
   return pass;
 }
 
-async function runCell({ pw, engineName, spec, mode, build, base, args, schema, expectedText, stage, exp }) {
+async function runCell({ pw, engineName, spec, mode, build, base, args, ex, expected, stage, exp }) {
   const cell = {
     build, engine: engineName, mode, judged: engineName !== 'chromium-default', expectedAutoBackend: spec.expectedAutoBackend, checks: {}, began: Date.now(),
   };
-  const checkArgs = { stage, export: exp };
+  const encoding = ex.encoding;
+  const numbers = stagedJson(stage, 'numbers.json');
   const browser = await pw[spec.launcher].launch(launchOptions(spec));
   cell.version = browser.version();
   const tag = `${build}-${engineName}-${mode}`;
@@ -60,6 +67,12 @@ async function runCell({ pw, engineName, spec, mode, build, base, args, schema, 
       if (url.origin !== base || !allowedPath(url.pathname, true)) stray.push(req.url());
     });
     page.on('pageerror', (e) => console.log(`PAGEERROR ${tag} ${e.message}`));
+    const notes = watchConsole(page);
+    const recordConsole = () => {
+      const { errors, other } = notes;
+      record(cell, 'console', errors.length === 0, { errors: errors.length, first: errors.slice(0, 5), other: other.length, otherFirst: other.slice(0, 3) });
+      console.log(`${errors.length ? 'CONSOLE_FAIL' : 'CONSOLE_OK'} ${tag} errors=${errors.length} other=${other.length}${errors.length ? ` ${errors[0]}` : ''}`);
+    };
     const query = `?check=1${mode === 'webgl' ? '&renderer=webgl' : ''}`;
     await page.goto(`${base}/index.html${query}`);
     const failed = await waitReady(page);
@@ -79,72 +92,53 @@ async function runCell({ pw, engineName, spec, mode, build, base, args, schema, 
       cell.fps = await measureFrames(page);
       await page.screenshot({ path: path.join(args.shots, `${tag}.png`), timeout: SOFTWARE_SHOT_MS });
       console.log(`CELL ${tag} version=${cell.version} backend=${cell.backend} fps=${cell.fps} load=${cell.load.toFixed(2)} (not judged)`);
-      const lowPower = await checkLowPower(page, checkArgs, schema, expectedText);
+      const lowPower = await checkLowPower(page, ex, numbers, encoding);
       record(cell, 'lowPower', lowPower.pass, lowPower);
+      const softStep = await checkStepExact(page, engineName, mode);
+      record(cell, 'stepExact', softStep.pass, softStep);
+      recordConsole();
       return cell;
     }
-    const channels = JSON.parse(fs.readFileSync(path.join(here, '..', 'encoding.json'), 'utf8'));
-    const palette = JSON.parse(fs.readFileSync(path.join(here, '..', 'palette.json'), 'utf8'));
-    record(cell, 'motion', await checkMotion(page, engineName, mode));
-    record(cell, 'channels', await checkChannels(page, checkArgs, schema, channels, engineName, mode));
-    record(cell, 'copy', await checkCopy(page, checkArgs, engineName, mode));
-    record(cell, 'keys', await checkKeys(page, checkArgs, schema, engineName, mode));
-    const stats = {};
-    record(cell, 'hover', await checkHover(page, checkArgs, schema, expectedText, engineName, mode, stats));
-    record(cell, 'tap', await checkTap(page, checkArgs, schema, engineName, mode));
-    record(cell, 'pickNearest', await checkPickNearest(page, checkArgs, schema, expectedText, engineName, mode, stats), { filtered: stats.filtered, unfiltered: stats.unfiltered });
-    cell.hover = { filtered: stats.filtered, unfiltered: stats.unfiltered };
+    record(cell, 'channels', await checkChannels(page, encoding, engineName, mode));
+    const pairs = await checkPairValues(page, ex, expected, engineName, mode);
+    record(cell, 'pairValues', pairs.pass, pairs);
+    const step = await checkStepExact(page, engineName, mode);
+    record(cell, 'stepExact', step.pass, step);
+    const inFrame = await checkInFrame(page, encoding, engineName, mode);
+    record(cell, 'inFrame', inFrame.pass, inFrame);
+    const decay = await checkDecay(page, stage, encoding, engineName, mode);
+    record(cell, 'decay', decay.pass, decay);
+    const legend = await checkLegend(page, stage, encoding, engineName, mode);
+    record(cell, 'legend', legend.pass, legend);
+    record(cell, 'copy', await checkCopy(page, stage, exp, encoding, engineName, mode));
+    const motion = await checkMotion(page, engineName, mode);
+    record(cell, 'motion', motion.pass, motion);
     record(cell, 'pause', await checkPause(page, engineName, mode));
-    await page.mouse.move(2, 2);
+    const hover = await checkReadingHover(page, ex, numbers, engineName, mode);
+    record(cell, 'readingHover', hover.pass, hover);
+    const keep = await checkReadingKeep(page, ex, numbers, engineName, mode);
+    record(cell, 'readingKeep', keep.pass, keep);
+    const keys = await checkReadingKeys(page, ex, expected, numbers, engineName, mode);
+    record(cell, 'readingKeys', keys.pass, keys);
+    await page.hover('#panel h1');
     cell.load = os.loadavg()[0];
     cell.fps = await measureFrames(page);
     record(cell, 'fps', cell.fps >= MIN_FPS, { fps: cell.fps, load: cell.load });
     await page.screenshot({ path: path.join(args.shots, `${tag}.png`) });
-    const noLowPower = await checkNoLowPower(page, engineName, mode);
+    const noLowPower = await checkNoLowPower(page, encoding, ex.n, engineName, mode);
     record(cell, 'noLowPower', noLowPower.pass, { state: noLowPower.state });
-    record(cell, 'reduced', await checkReduced(browser, base, query, engineName, mode));
-    const openingResult = await checkOpening(browser, base, query, engineName, mode);
-    record(cell, 'opening', openingResult.pass, openingResult);
+    const drawn = await checkDrawnExact(page, engineName, mode);
+    record(cell, 'drawnExact', drawn.pass, drawn);
+    const bloomResult = await checkBloom(page, engineName, mode);
+    record(cell, 'bloom', bloomResult.pass, bloomResult);
+    record(cell, 'reduced', await checkReduced(browser, base, query, ex, numbers, encoding, engineName, mode));
     const writeupResult = await checkWriteup(browser, base, query, stage, spec.launcher, engineName, mode);
     record(cell, 'writeup', writeupResult.pass, writeupResult);
     record(cell, 'nofetch', stray.length === 0, { stray });
+    recordConsole();
     if (stray.length) console.log(`STRAY_REQUESTS ${tag} ${stray.join(' ')}`);
     await context.close();
-
-    const second = await browser.newContext({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1 });
-    try {
-      const still = await second.newPage();
-      await still.goto(`${base}/index.html${query}&decoration=off`);
-      await waitReady(still);
-      const drawnStats = {};
-      const ringOff = await checkRing(still, checkArgs, schema, engineName, mode, drawnStats);
-      const ringDiffs = { off: drawnStats.ring };
-      record(cell, 'drawnAtPick', await checkDrawnAtPick(still, checkArgs, schema, engineName, mode, drawnStats), { ...drawnStats.drawn });
-      const colourStats = {};
-      const colourOff = await checkDataColour(still, checkArgs, schema, channels, palette, engineName, mode, 'off', colourStats);
-      await still.goto(`${base}/index.html${query}`);
-      await waitReady(still);
-      const advectResult = await checkAdvectExact(still, engineName, mode);
-      record(cell, 'advectExact', advectResult.pass, advectResult);
-      const bloomResult = await checkBloom(still, engineName, mode);
-      record(cell, 'bloom', bloomResult.pass, bloomResult);
-      await still.click('#pause');
-      const ringOn = await checkRing(still, checkArgs, schema, engineName, mode, drawnStats);
-      ringDiffs.on = drawnStats.ring;
-      record(cell, 'ring', ringOff && ringOn, { runs: ['off', 'on'], diffs: ringDiffs });
-      const colourOn = await checkDataColour(still, checkArgs, schema, channels, palette, engineName, mode, 'on', colourStats);
-      const exactResult = await checkDrawnExact(still, checkArgs, schema, engineName, mode);
-      record(cell, 'drawnExact', exactResult.pass, exactResult);
-      const trailResult = await checkTrailExact(still, engineName, mode);
-      record(cell, 'trailExact', trailResult.pass, trailResult);
-      const dimResult = await checkDim(still, checkArgs, schema, channels, engineName, mode);
-      record(cell, 'dim', dimResult.pass, dimResult);
-      const colourDim = await checkDataColour(still, checkArgs, schema, channels, palette, engineName, mode, 'dim', colourStats);
-      record(cell, 'dataColour', colourOff && colourOn && colourDim, { runs: ['off', 'on', 'dim'], samples: colourStats.colour });
-    } finally {
-      await second.close();
-    }
-    console.log(`CELL ${tag} version=${cell.version} backend=${cell.backend} fps=${cell.fps} load=${cell.load.toFixed(2)} filtered=${stats.filtered.hits}/${stats.filtered.samples} unfiltered=${stats.unfiltered.hits}/${stats.unfiltered.samples} exact=${stats.unfiltered.exact}`);
+    console.log(`CELL ${tag} version=${cell.version} backend=${cell.backend} fps=${cell.fps} load=${cell.load.toFixed(2)}`);
   } finally {
     await browser.close();
   }
@@ -170,6 +164,8 @@ async function main() {
   const results = { created: new Date().toISOString(), minFps: MIN_FPS, host: { load_at_start: os.loadavg(), cpus: os.cpus().length }, cells: [] };
   let allOk = true;
   const byBuild = new Map();
+  const exports = new Map();
+  const encoding = JSON.parse(fs.readFileSync(path.join(here, '..', 'encoding.json'), 'utf8'));
   try {
     for (const { build, engineName, mode } of plan) {
       const stage = path.join(args['stage-root'], build);
@@ -180,11 +176,14 @@ async function main() {
         await waitForServer(port);
         byBuild.set(build, { server, base: `http://127.0.0.1:${port}` });
       }
-      const schema = JSON.parse(fs.readFileSync(path.join(exp, 'schema.json'), 'utf8'));
-      const expectedText = expectedTextReader(exp, schema);
+      if (!exports.has(exp)) {
+        const ex = loadExport(exp, encoding);
+        exports.set(exp, { ex, expected: expectedPairs(ex) });
+      }
+      const { ex, expected } = exports.get(exp);
       let cell;
       try {
-        cell = await runCell({ pw, engineName, spec: engines[engineName], mode, build, base: byBuild.get(build).base, args, schema, expectedText, stage, exp });
+        cell = await runCell({ pw, engineName, spec: engines[engineName], mode, build, base: byBuild.get(build).base, args, ex, expected, stage, exp });
       } catch (e) {
         console.log(`CELL_ERROR ${build}-${engineName}-${mode} ${String(e.message).split('\n')[0]}`);
         cell = { build, engine: engineName, mode, judged: engineName !== 'chromium-default', checks: { error: { pass: false, message: String(e.message).split('\n')[0] } } };
@@ -193,7 +192,7 @@ async function main() {
       fs.writeFileSync(args.out, `${JSON.stringify(results, null, 1)}\n`);
       if (cell.mismatch) { allOk = false; break; }
       const judgedFail = cell.judged && !Object.values(cell.checks).every((c) => c.pass === true);
-      const sw = !cell.judged && !(cell.checks.ready?.pass && cell.checks.backend?.pass);
+      const sw = !cell.judged && !SOFTWARE_CHECKS.every((k) => cell.checks[k]?.pass === true);
       if (judgedFail || sw) allOk = false;
     }
   } finally {

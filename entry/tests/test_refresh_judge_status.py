@@ -186,6 +186,7 @@ class RefreshCase(unittest.TestCase):
         opts = fx.write_third_party(sources, fx.write_findings(sources, fx.write_runs(sources)), pin)
         self.pin, self.hub, self.choice = opts["pin"], opts["hub"], opts["choice"]
         self.overlap, self.reviewed, self.third_party = opts["overlap"], opts["scan_reviewed"], opts["third_party"]
+        self.loss = opts["loss"]
         self.stage_root = os.path.join(self.t, "space-build")
 
     def argv(self, *extra):
@@ -198,7 +199,7 @@ class RefreshCase(unittest.TestCase):
                 "--choice", self.choice, "--projection-meta", self.projection_meta, "--overlap", self.overlap,
                 "--reviewed-allow", self.reviewed, "--third-party", self.third_party, "--vendor-pin", self.vendor[1],
                 "--vendor-cache", self.vendor[0], "--names", self.names, "--source", self.source,
-                "--root", self.t, *extra]
+                "--loss", self.loss, "--root", self.t, *extra]
 
     def run_refresh(self, *extra):
         out, err = io.StringIO(), io.StringIO()

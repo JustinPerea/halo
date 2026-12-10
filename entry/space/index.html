@@ -10,37 +10,32 @@
 </head>
 <body>
 <main id="stage">
-  <canvas id="field" tabindex="0" role="group" aria-label="Field of points, one per line of text. Arrow keys move to the nearest point in that direction, Enter keeps the point, Escape clears it, the bracket keys step the training step, Space pauses or resumes the drift."></canvas>
-  <div id="ring"></div>
-  <section id="controls" aria-label="Training step">
-    <div id="low-power" class="row" hidden>
+  <canvas id="frame" tabindex="0" role="group" aria-label="Sparks in a frame. Each pair of a base model line and a tuned model line throws sparks that fly from the base line toward the tuned line while the training step runs. Hover or tap a spark to read its pair; the arrow keys move to the nearest pair in that direction, Escape clears it, Space pauses or resumes."></canvas>
+  <svg id="pair-mark" aria-hidden="true" hidden><line></line><circle class="base" r="5"></circle><circle class="tuned" r="5"></circle></svg>
+  <div id="controls" aria-label="Playback">
+    <p id="step-label"></p>
+    <div id="low-power" hidden>
       <p id="low-power-line"></p>
-      <button id="decoration-toggle" type="button" aria-pressed="false"></button>
+      <button id="decoration-toggle" type="button"></button>
     </div>
-    <div class="row">
-      <button id="play" type="button">Play steps</button>
-      <button id="pause" type="button" aria-pressed="false">Pause</button>
-      <label for="step">Training step <output id="step-label" for="step"></output></label>
-    </div>
-    <input id="step" type="range" min="0" max="15" step="1" value="15">
-    <div id="step-ends"><span id="step-first"></span><span id="step-last"></span></div>
-    <div id="bars" aria-hidden="true"></div>
-    <p id="bars-caption">Bars: how far the checkpoint lines moved, on average, between neighbouring steps. Only the labelled steps were measured; between them the points glide.</p>
-    <ul id="bars-text" class="visually-hidden"></ul>
-  </section>
+    <button id="pause" type="button" aria-pressed="false">Pause</button>
+  </div>
 </main>
 <aside id="panel">
-  <h1>Feeling lines</h1>
-  <section id="reading" aria-label="The selected line">
-    <p id="meta">Hover a point, or use the arrow keys, to read its line.</p>
-    <p id="reading-text"></p>
+  <h1 id="title">Base model against tuned model</h1>
+  <p class="lede">Each spark belongs to one item and sample: born at the base model's line, pulled toward the tuned model's line, inside a frame drawn from the map of every line.</p>
+  <section id="reading" aria-label="The selected pair">
+    <p id="meta"></p>
     <p id="reading-detail"></p>
-    <p id="reading-judge"><span id="reading-judge-value"></span><span id="reading-clause"></span></p>
+    <div id="reading-base" class="line" hidden><h2>Base model</h2><p id="reading-base-text"></p><p id="reading-base-judge" class="judge-value"></p></div>
+    <div id="reading-tuned" class="line" hidden><h2>Tuned model</h2><p id="reading-tuned-text"></p><p id="reading-tuned-judge" class="judge-value"></p></div>
+    <p id="reading-change"><span id="reading-change-value"></span><span id="reading-clause" class="tag"></span></p>
   </section>
-  <section id="judge-note" aria-label="How sure the judge is"></section>
   <p id="live" class="visually-hidden" role="status" aria-live="polite" aria-atomic="true"></p>
-  <section id="legend" aria-label="How to read the field"></section>
-  <section id="about" aria-label="The data behind the field"></section>
+  <table id="mapping"><thead><tr><th>Property</th><th>Driven by</th><th>Range</th></tr></thead><tbody></tbody></table>
+  <p class="small" id="decoration"></p>
+  <section id="judge-note" aria-label="How sure the judge is"></section>
+  <section id="about" aria-label="The data behind the frame"></section>
   <p id="backend" hidden></p>
 </aside>
 <script type="importmap">{"imports":{"three/webgpu":"./vendor/three/three.webgpu.js","three/tsl":"./vendor/three/three.tsl.js"}}</script>

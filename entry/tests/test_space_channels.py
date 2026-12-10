@@ -1,4 +1,4 @@
-"""space/palette.json and space/encoding.json: contrast, colour-vision simulation, and the channel-to-data map."""
+"""space/palette.json and space/encoding.json: contrast, colour-vision simulation, and the mapping from data to the sparks."""
 import itertools
 import json
 import math
@@ -12,12 +12,14 @@ EXPORT_SCHEMA = os.path.expanduser("~/.cache/halo-vis/viz/export/schema.json")
 FEELINGS = ["happiness", "sadness", "stress", "irritation", "guilt", "shame", "pride", "none"]
 EXPORT_FILES = {"positions.f32", "attr_feeling.u8", "attr_judge.u8", "attr_set.u8", "attr_step.u8",
                 "attr_strength.u8", "attr_model.u8", "attr_item.u16"}
-FIELD_KEYS = {"field.f32", "field_weight.f32", "field.json"}
+OTHER_SOURCES = {"schema.json codes.steps", "numbers.json loss"}
+MAPPINGS = ["particle", "frame", "clock", "motion", "velocity", "colour", "turbulence", "spin", "twist", "life", "decay"]
 MIN_DELTA_E = 12.0
 MIN_CONTRAST = 3.0
 RENDERER_WORDS = re.compile(r"webgpu|webgl|three", re.I)
 FORBIDDEN_NAMES = os.path.expanduser("~/.cache/halo-vis/forbidden-names.txt")
-DECORATION_KEYS = {"trail", "glow", "wave", "bloom", "opening"}
+DECORATION_KEYS = {"count", "jitter", "swirl", "glow", "star"}
+SPARKS_PER_PAIR = 8  # the approved count; decoration, not data
 
 # Machado, Oliveira and Fernandes 2009, "A Physiologically-based Model for Simulation of Color Vision Deficiency",
 # IEEE TVCG 15(6), severity 1.0. Applied to linear sRGB.
@@ -115,75 +117,68 @@ class PaletteTests(unittest.TestCase):
 class EncodingTests(unittest.TestCase):
     def setUp(self):
         self.enc = load("encoding.json")
+        self.rules = {m["key"]: m["rule"] for m in self.enc["mappings"]}
 
-    def test_every_channel_names_a_source_variable_and_legend_text(self):
-        allowed = EXPORT_FILES | FIELD_KEYS
-        for ch in self.enc["channels"]:
-            for key in ("attribute", "channel", "field", "legend_key", "rule"):
-                self.assertIn(key, ch, ch)
-            self.assertIn(ch["field"], allowed, ch["attribute"])
-            self.assertIn(ch["legend_key"], self.enc["legend"], ch["attribute"])
-
-    def test_attribute_names_are_unique(self):
-        names = [c["attribute"] for c in self.enc["channels"]]
-        self.assertEqual(len(names), len(set(names)))
+    def test_the_mappings_are_the_approved_list_in_order_each_with_its_source_and_rule(self):
+        self.assertEqual([m["key"] for m in self.enc["mappings"]], MAPPINGS)
+        for m in self.enc["mappings"]:
+            for key in ("key", "label", "from", "driven_by", "rule"):
+                self.assertTrue(m.get(key), (m["key"], key))
+            for source in m["from"]:
+                self.assertIn(source, EXPORT_FILES | OTHER_SOURCES, m["key"])
 
     @unittest.skipUnless(os.path.exists(EXPORT_SCHEMA), "no export schema on this machine")
-    def test_sources_exist_in_the_export_schema_or_are_field_files(self):
+    def test_every_export_source_is_a_file_of_the_export(self):
         with open(EXPORT_SCHEMA) as f:
             files = json.load(f)["files"]
-        for ch in self.enc["channels"]:
-            self.assertTrue(ch["field"] in files or ch["field"] in FIELD_KEYS, ch["field"])
+        for m in self.enc["mappings"]:
+            for source in m["from"]:
+                self.assertTrue(source in files or source in OTHER_SOURCES, source)
+
+    def test_channel_names_are_unique_and_each_says_where_it_comes_from(self):
+        names = [c["attribute"] for c in self.enc["channels"]]
+        self.assertEqual(len(names), len(set(names)))
+        for c in self.enc["channels"]:
+            self.assertTrue(c.get("channel") and c.get("from"), c["attribute"])
 
     def test_rules_are_data(self):
-        by = {c["attribute"]: c["rule"] for c in self.enc["channels"]}
-        size = by["size"]
-        self.assertGreater(size["px_at_judge_4"], size["px_at_judge_0"])
-        self.assertGreaterEqual(size["px_at_judge_0"], 4)
-        self.assertGreaterEqual(size["px_when_no_value"], 4)
-        self.assertEqual(set(by["shape"]["values"]), set(self.enc["sets"]))
-        self.assertEqual(set(by["alpha"]["values"]), set(self.enc["sets"]))
-        self.assertTrue(set(by["shape"]["values"].values()) <= set(self.enc["ids"]["shape"]))
-        self.assertLess(by["alpha"]["values"]["train"], by["alpha"]["values"]["tuned"])
-        self.assertGreaterEqual(by["alpha"]["values"]["train"], 0.25)
-        self.assertEqual(by["presence"]["distance_0"], 0)
-        self.assertGreater(by["presence"]["distance_1"], 0)
+        r = self.rules
+        self.assertTrue(0 < r["velocity"]["to"][0] < r["velocity"]["to"][1])
+        self.assertTrue(0 < r["turbulence"]["to"][0] < r["turbulence"]["to"][1])
+        self.assertEqual(r["spin"]["input"], [-self.enc["scale"]["judge_max"], self.enc["scale"]["judge_max"]])
+        self.assertGreater(r["spin"]["turns_per_second_at_4"], 0)
+        self.assertTrue(all(s > 0 for s in r["life"]["seconds"]))
+        if os.path.exists(EXPORT_SCHEMA):
+            with open(EXPORT_SCHEMA) as f:
+                self.assertEqual(len(r["life"]["seconds"]), len(json.load(f)["codes"]["strength"]))
+        self.assertEqual(r["life"]["seconds"], sorted(r["life"]["seconds"]), "a stronger asked feeling lives longer")
+        self.assertTrue(0 < r["decay"]["fade"][0] < r["decay"]["fade"][1])
+        self.assertTrue(0 < r["decay"]["tail"][0] < r["decay"]["tail"][1])
+        self.assertGreater(r["twist"]["to"], 0)
+        self.assertTrue(0 < self.enc["frame"]["restitution"] <= 1)
+        self.assertEqual([self.enc["frame"]["width"], self.enc["frame"]["height"]], [16, 9])
 
-    def test_size_is_monotone_in_the_judge_value(self):
-        rule = {c["attribute"]: c["rule"] for c in self.enc["channels"]}["size"]
-        sizes = [rule["px_at_judge_0"] + (rule["px_at_judge_4"] - rule["px_at_judge_0"]) * b / 254 for b in range(255)]
-        self.assertEqual(sizes, sorted(sizes))
-        self.assertGreaterEqual(min(sizes), 4)
-
-    def test_tracer_channels_name_their_rules_and_sources(self):
-        by = {c["attribute"]: c for c in self.enc["channels"]}
-        self.assertEqual(by["tracerPosition"]["rule"]["kind"], "advect")
-        self.assertIn("no other term", by["tracerPosition"]["rule"]["note"])
-        self.assertEqual(by["tracerAlpha"]["rule"]["kind"], "field_magnitude")
-        self.assertEqual(by["tracerSpawn"]["rule"]["kind"], "copy")
-        self.assertEqual(by["tracerSpawn"]["field"], "positions.f32")
-        for name in ("tracerPosition", "tracerAlpha", "tracerSpawn"):
-            self.assertEqual(by[name]["legend_key"], "drift")
+    def test_the_spark_count_is_the_approved_one_and_named_as_decoration(self):
+        self.assertEqual(self.enc["sparks"]["per_pair"], SPARKS_PER_PAIR)
+        self.assertIn("count", {d["key"] for d in self.enc["decoration"]})
+        self.assertIn("how many sparks", self.enc["legend"]["decoration"])
 
     def test_visible_copy_names_no_renderer_or_library(self):
         for key, text in self.enc["legend"].items():
             self.assertIsNone(RENDERER_WORDS.search(text), key)
+        for m in self.enc["mappings"]:
+            self.assertIsNone(RENDERER_WORDS.search(m["driven_by"] + " " + m["label"]), m["key"])
+        for key in ("line_off", "line_on", "turn_on", "turn_off"):
+            self.assertTrue(self.enc["low_power"][key])
+            self.assertIsNone(RENDERER_WORDS.search(self.enc["low_power"][key]), key)
 
-    def test_decoration_is_named_with_what_it_shows_and_where_it_comes_from(self):
+    def test_decoration_is_named_with_what_it_shows(self):
         by = {d["key"]: d for d in self.enc["decoration"]}
         self.assertEqual(set(by), DECORATION_KEYS)
         self.assertEqual(len(by), len(self.enc["decoration"]))
         for key, entry in by.items():
-            for field in ("label", "shows", "from"):
+            for field in ("label", "shows"):
                 self.assertTrue(entry.get(field), (key, field))
-            if key == "opening":
-                self.assertTrue(entry.get("ends_on"))
-                self.assertNotIn("reading_level", entry)
-                self.assertGreater(entry["light_level"], 0)
-                self.assertLess(entry["light_level"], 1)
-            else:
-                self.assertGreaterEqual(entry["reading_level"], 0)
-                self.assertLess(entry["reading_level"], 1)
 
     def test_decoration_text_has_no_digit_renderer_word_or_stack_term(self):
         texts = [self.enc["legend"]["decoration"]] + [d["shows"] + " " + d["label"] for d in self.enc["decoration"]]
@@ -191,23 +186,6 @@ class EncodingTests(unittest.TestCase):
             self.assertIsNone(re.search(r"[0-9]", text), text)
             self.assertIsNone(RENDERER_WORDS.search(text), text)
         self.assertIsInstance(self.enc["legend"]["decoration"], str)
-
-    def test_reading_intent_names_its_two_values(self):
-        intent = self.enc["reading_intent"]
-        self.assertEqual(set(intent), {"dwell_ms", "release_reach"})
-        self.assertGreater(intent["dwell_ms"], 0)
-        self.assertGreater(intent["release_reach"], 1, "release reach must exceed pick reach, or the dim would pulse")
-
-    def test_decoration_channels_name_their_rules_and_tunable_constants(self):
-        by = {c["attribute"]: c for c in self.enc["channels"]}
-        self.assertEqual(by["trailVertex"]["rule"]["kind"], "streamline")
-        self.assertGreater(by["trailVertex"]["rule"]["trail_seconds"], 0)
-        self.assertGreater(by["glowPosition"]["rule"]["glow_radius_fraction"], 0)
-        self.assertGreater(by["waveLightPosition"]["rule"]["wave_gain"], 0)
-        self.assertEqual(by["glowPosition"]["field"], "positions.f32")
-        self.assertEqual(by["glowColour"]["field"], "attr_feeling.u8")
-        for name in ("trailVertex", "glowPosition", "glowColour", "waveLightPosition", "waveLightColour"):
-            self.assertEqual(by[name]["legend_key"], "decoration")
 
     @unittest.skipUnless(os.path.exists(FORBIDDEN_NAMES), "no forbidden-names file on this machine")
     def test_the_encoding_holds_no_forbidden_name(self):

@@ -74,7 +74,7 @@ class TextOf(HTMLParser):
 
 def html_words(page):
     body = re.sub(r"<head>.*?</head>", "", page, flags=re.S)
-    body = body.replace('<p><a href="./index.html">Back to the field</a></p>', "")
+    body = body.replace('<p><a href="./index.html">Back to the sparks</a></p>', "")
     parser = TextOf()
     parser.feed(body)
     return parser.words
@@ -338,7 +338,7 @@ class PageTests(Case):
         self.assertIn("script-src 'none'", self.page)
         self.assertIn("connect-src 'self'", self.page)
         self.assertIn('<link rel="stylesheet" href="./style.css">', self.page)
-        self.assertIn('<a href="./index.html">Back to the field</a>', self.page)
+        self.assertIn('<a href="./index.html">Back to the sparks</a>', self.page)
         self.assertEqual(self.page.count("<h1>"), 1)
         self.assertEqual(self.page.count("<h2 "), 10)
 

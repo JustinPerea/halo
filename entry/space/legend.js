@@ -1,6 +1,8 @@
-/* The side-panel legend, rendered from encoding.json and palette.json. Text goes in with textContent only. */
+/* The mapping table beside the frame: one row per mapping in encoding.json, its measured range from the box, and the
+   judge's status under Spin from numbers.json. Text goes in with textContent only. */
 
-const SVG = 'http://www.w3.org/2000/svg';
+const fmt = (v, d = 2) => v.toFixed(d);
+const count = (v) => v.toLocaleString('en-US');
 
 function el(tag, text, className) {
   const node = document.createElement(tag);
@@ -9,80 +11,56 @@ function el(tag, text, className) {
   return node;
 }
 
-function swatch(shape, radius, color, alpha) {
-  const size = 24;
-  const svg = document.createElementNS(SVG, 'svg');
-  svg.setAttribute('width', String(size));
-  svg.setAttribute('height', String(size));
-  svg.setAttribute('viewBox', `0 0 ${size} ${size}`);
-  svg.setAttribute('aria-hidden', 'true');
-  const c = size / 2;
-  let mark;
-  if (shape === 'diamond') {
-    mark = document.createElementNS(SVG, 'polygon');
-    mark.setAttribute('points', `${c},${c - radius} ${c + radius},${c} ${c},${c + radius} ${c - radius},${c}`);
-    mark.setAttribute('fill', color);
-  } else {
-    mark = document.createElementNS(SVG, 'circle');
-    mark.setAttribute('cx', String(c));
-    mark.setAttribute('cy', String(c));
-    mark.setAttribute('r', String(shape === 'ring' ? radius - 0.75 : radius));
-    mark.setAttribute('fill', shape === 'ring' ? 'none' : color);
-    if (shape === 'ring') {
-      mark.setAttribute('stroke', color);
-      mark.setAttribute('stroke-width', '1.5');
-    }
+function swatches(palette) {
+  const root = el('div', undefined, 'swatches');
+  for (const f of palette.feelings.filter((x) => x.code !== 'none')) {
+    const item = el('span');
+    const dot = el('i');
+    dot.style.background = f.hex;
+    item.append(dot, f.code);
+    root.append(item);
   }
-  if (alpha !== undefined) mark.setAttribute('opacity', String(alpha));
-  svg.appendChild(mark);
-  return svg;
+  return root;
 }
 
-function row(icon, label) {
-  const item = el('li');
-  item.appendChild(icon);
-  item.appendChild(el('span', label));
-  return item;
+/* The measured range each mapping states, from the box and the rule's targets. */
+function rangeOf(key, box, encoding, schema, palette) {
+  const r = box.ranges;
+  const rule = box.rules[key];
+  const { frame, clock, sparks } = encoding;
+  const steps = schema.codes.steps;
+  switch (key) {
+    case 'particle': return `${count(box.n)} pairs; each throws ${sparks.per_pair} sparks, ${count(box.n * sparks.per_pair)} in all (the ${sparks.per_pair} is decoration)`;
+    case 'frame': return `${fmt(100 * r.kept, 1)}% of the map's spread, widened ${fmt(100 * frame.pad, 0)}% each side, to ${frame.width} × ${frame.height} units; walls bounce (restitution ${frame.restitution}, a constant)`;
+    case 'clock': return `${clock.hold} s at step ${steps[0]}, then ${steps[0]} → ${steps[steps.length - 1]} in ${clock.run} s`;
+    case 'motion': return `pace 0 at step ${steps[0]}, ${fmt(r.pace1)} by step ${r.step1}`;
+    case 'velocity': return `${fmt(r.distance[0])}–${fmt(r.distance[1])} (p5–p95) → ${rule.to[0]}–${rule.to[1]} ${rule.unit}`;
+    case 'colour': return swatches(palette);
+    case 'turbulence': return `${fmt(r.spread[0], 3)}–${fmt(r.spread[1])} (p5–p95, log) → ${rule.to[0]}–${rule.to[1]} ${rule.unit}`;
+    case 'spin': return `−${Math.abs(rule.input[0])} → +${rule.input[1]} = −${rule.turns_per_second_at_4} → +${rule.turns_per_second_at_4} turns/s; anticlockwise = stronger`;
+    case 'twist': return `|curl| 0–${fmt(r.curl)} (p95, log) → 0–${rule.to} ${rule.unit}`;
+    case 'life': return schema.codes.strength.slice(1).map((name, k) => `${name} ${rule.seconds[k + 1]} s`).join(', ');
+    case 'decay': return `${fmt(r.loss[0])} → ${fmt(r.loss[1])} = fade ${rule.fade[0]} → ${rule.fade[1]} ${rule.unit}, tail ${rule.tail[0]} → ${rule.tail[1]} ${rule.unit}`;
+    default: throw new Error(`no range for mapping ${key}`);
+  }
 }
 
-export function renderLegend(root, encoding, palette, schema) {
-  const rules = Object.fromEntries(encoding.channels.map((c) => [c.attribute, c.rule]));
-  const { judge_max: max, judge_byte_max: top } = encoding.scale;
-  const judgeOf = (byte) => ((byte / top) * max).toFixed(0);
-
-  root.appendChild(el('h2', 'Feeling'));
-  const feelings = el('ul', undefined, 'swatches');
-  for (const f of palette.feelings) feelings.appendChild(row(swatch('disc', 6, f.hex), f.code === 'none' ? 'no feeling' : f.code));
-  root.appendChild(feelings);
-  root.appendChild(el('p', encoding.legend.hue, 'note'));
-
-  root.appendChild(el('h2', 'Set'));
-  const sets = el('ul', undefined, 'sets');
-  const labels = { train: 'training row', base: 'base model line', tuned: 'tuned model line', checkpoint: 'checkpoint line' };
-  for (const set of encoding.sets) {
-    const radius = set === 'train' ? 3 : 6;
-    sets.appendChild(row(swatch(rules.shape.values[set], radius, palette.text, rules.alpha.values[set]), labels[set]));
+function row(body, cells, className) {
+  const tr = el('tr', undefined, className);
+  for (const value of cells) {
+    const td = el('td');
+    if (value instanceof Node) td.append(value);
+    else td.textContent = value;
+    tr.append(td);
   }
-  root.appendChild(sets);
-  root.appendChild(el('p', encoding.legend.shape, 'note'));
+  body.append(tr);
+}
 
-  root.appendChild(el('h2', 'Size'));
-  const sizes = el('ul', undefined, 'sizes');
-  const low = rules.size.px_at_judge_0;
-  const high = rules.size.px_at_judge_4;
-  sizes.appendChild(row(swatch('disc', low / 2, palette.text), `judge ${judgeOf(0)}`));
-  sizes.appendChild(row(swatch('disc', high / 2, palette.text), `judge ${judgeOf(top)}`));
-  root.appendChild(sizes);
-  root.appendChild(el('p', encoding.legend.size, 'note'));
-
-  root.appendChild(el('h2', 'Drift'));
-  root.appendChild(el('p', encoding.legend.drift, 'note'));
-  root.appendChild(el('h2', 'Position'));
-  root.appendChild(el('p', encoding.legend.position, 'note'));
-
-  root.appendChild(el('h2', 'Decoration'));
-  root.appendChild(el('p', encoding.legend.decoration, 'note'));
-  const decoration = el('ul', undefined, 'decoration');
-  for (const entry of encoding.decoration) decoration.appendChild(el('li', `${entry.label}. ${entry.shows}`));
-  root.appendChild(decoration);
+export function renderLegend(body, decorationEl, box, data) {
+  const { encoding, schema, palette, numbers } = data;
+  for (const mapping of encoding.mappings) {
+    row(body, [mapping.label, mapping.driven_by, rangeOf(mapping.key, box, encoding, schema, palette)]);
+    if (mapping.key === 'spin') row(body, ['', el('span', numbers.judge.tag, 'tag'), numbers.judge.note], 'judge');
+  }
+  decorationEl.textContent = `${encoding.legend.decoration} On a screen that draws slowly, or with reduced motion, the page draws one spark per pair, with no tails or glow.`;
 }

@@ -63,6 +63,9 @@ def put(path, obj):
     return path
 
 
+LOSS = [{"step": 1, "loss": 3.0, "epoch": 0.02}, {"step": 2, "loss": 3.25, "epoch": 0.04}, {"step": 3, "loss": 1.5, "epoch": 0.06}]
+
+
 def score_json(role, seed):
     summary = {ns: {"pairs": 10, "comparisons": 30, "score": s, "interval_95": i} for ns, (s, i) in SCORES[(role, seed)].items()}
     return {"role": role, "model": BASE_MODEL[0], "revision": BASE_MODEL[1], "lora": role == "tuned", "pairs_sha256": "p" * 64,
@@ -87,6 +90,7 @@ def write_runs(tmp):
             "counts": {"fit": 11, "transform": 4}, "sha256": {"coords": "4" * 64}, "version": "v1",
             "umap": {"metric": "cosine", "min_dist": 0.1, "n_components": 3, "n_neighbors": 30, "random_state": 42}}),
         "judge_check": put(os.path.join(tmp, "judge_check.json"), JUDGE_CHECK),
+        "loss": put(os.path.join(tmp, "loss_per_step.json"), LOSS),
     }
 
 
@@ -116,7 +120,7 @@ def write_third_party(tmp, opts, vendor_pin):
 
 def stage_argv(opts):
     argv = ["--runs", opts["runs"], "--pin", opts["pin"], "--hub", opts["hub"], "--choice", opts["choice"],
-            "--projection-meta", opts["projection_meta"], "--judge-check", opts["judge_check"]]
+            "--projection-meta", opts["projection_meta"], "--judge-check", opts["judge_check"], "--loss", opts["loss"]]
     for key in ("overlap", "scan_reviewed", "manifest", "description", "third_party"):
         if key in opts:
             argv += [f"--{key.replace('_', '-')}", opts[key]]

@@ -3,7 +3,7 @@
   "panel": "#101319",
   "text": "#D7DCE5",
   "text_secondary": "#9AA3B2",
-  "tracer": "#D7DCE5",
+  "frame": "#8A93A6",
   "feelings": [
     {"code": "happiness", "hex": "#F0E442", "okabe_ito": "yellow"},
     {"code": "sadness", "hex": "#0072B2", "okabe_ito": "blue"},
