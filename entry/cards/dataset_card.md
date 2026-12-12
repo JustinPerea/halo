@@ -15,6 +15,8 @@ pretty_name: {{dataset_repo}}
 For the White Circle Halo Competition. Synthetic. Model-written text comes from the models in the generator
 table; strength words come from rules applied to seeded events.
 
+{{second_entry_line}}
+
 ## Generators
 
 {{generator_table}}

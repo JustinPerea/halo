@@ -82,6 +82,8 @@ class CardsTest(unittest.TestCase):
         sha = fill_cards.sha256(os.path.join(self.run_dir, "dataset", "halo_train.jsonl"))
         self.assertIn(sha, d)
         self.assertIn(sha, m)
+        self.assertIn(f"trained on the same {len(rows):,} rows: `JustinGoodMachines/ministral-3-8b-feeling-lines-lora`.", d)
+        self.assertNotIn("A second entry", m)
 
     def test_pending_without_runs(self):
         rc, c = self.fill()
@@ -173,6 +175,35 @@ class CardsTest(unittest.TestCase):
             prose = [ln for ln in text.splitlines()
                      if ln and not ln.startswith(("|", "#", "-", "{{", "`", "---")) and ":" not in ln[:20]]
             self.assertLessEqual(sum(len(re.findall(r"\w+", ln)) for ln in prose), 90, prose)
+
+
+class SecondEntryLine(unittest.TestCase):
+    """The dataset card's line on a second entry trained on the same rows (card_settings.json, second_entry)."""
+    SE = {"model_repo": "acct/second-lora", "base_model": "org/Base-8B", "track": "ft-x"}
+    TEMPLATE = "# t\n\nFor the White Circle Halo Competition.\n\n{{second_entry_line}}\n\n## Next\n"
+
+    def test_line_names_repo_base_track_and_rows(self):
+        text, pending = fill_cards.fill(fill_cards.with_second_entry(self.TEMPLATE, self.SE, 3885), {})
+        self.assertEqual(pending, [])
+        self.assertIn("A second entry, on track ft-x, is a LoRA of `org/Base-8B` trained on the same 3,885 rows: "
+                      "`acct/second-lora`.", text)
+
+    def test_no_second_entry_leaves_no_slot(self):
+        for se in (None, {}):
+            self.assertEqual(fill_cards.with_second_entry(self.TEMPLATE, se, 3885),
+                             "# t\n\nFor the White Circle Halo Competition.\n\n## Next\n")
+
+    def test_without_rows_the_line_is_pending(self):
+        _, pending = fill_cards.fill(fill_cards.with_second_entry(self.TEMPLATE, self.SE, None), {})
+        self.assertEqual(pending, ["second_entry_line"])
+
+    def test_settings_name_the_ministral_entry(self):
+        se = fill_cards.read_json(os.path.join(ENTRY, "cards", "card_settings.json"))["second_entry"]
+        self.assertEqual(se, {"model_repo": "JustinGoodMachines/ministral-3-8b-feeling-lines-lora",
+                              "base_model": "mistralai/Ministral-3-8B-Instruct-2512-BF16", "track": "ft-mistral"})
+        template = open(os.path.join(ENTRY, "cards", "dataset_card.md")).read()
+        self.assertEqual(template.count("{{second_entry_line}}"), 1)
+        self.assertNotIn("{{second_entry_line}}", open(os.path.join(ENTRY, "cards", "model_card.md")).read())
 
 
 class NewSectionTests(unittest.TestCase):

@@ -91,6 +91,21 @@ def fill(template: str, values: dict) -> tuple:
     return re.sub(r"\{\{(\w+)\}\}", one, template), pending
 
 
+SECOND_ENTRY_SLOT = "{{second_entry_line}}"
+
+
+def with_second_entry(template: str, se: dict | None, rows) -> str:
+    """The template with its second-entry slot filled from card_settings.json's second_entry. With no second
+    entry the slot's paragraph goes; with no row count the slot stays, and fill() reports it PENDING."""
+    if not se:
+        return template.replace(SECOND_ENTRY_SLOT + "\n\n", "", 1).replace(SECOND_ENTRY_SLOT, "", 1)
+    if rows is None:
+        return template
+    return template.replace(SECOND_ENTRY_SLOT, (
+        f"A second entry, on track {se['track']}, is a LoRA of `{se['base_model']}` trained on the same {rows:,} "
+        f"rows: `{se['model_repo']}`."), 1)
+
+
 # ---- third-party models and datasets
 
 def third_party_table(tp: dict) -> str:
@@ -417,7 +432,7 @@ def main(argv=None) -> int:
     for name, tmpl, values in (("model", "model_card.md", {**common, **mv, "licence": cs["model_licence"]}),
                                ("dataset", "dataset_card.md", {**common, **dv, "licence": cs["dataset_licence"]})):
         with open(os.path.join(HERE, tmpl), encoding="utf-8") as f:
-            text, pending = fill(f.read(), values)
+            text, pending = fill(with_second_entry(f.read(), cs.get("second_entry"), dv.get("rows")), values)
         if dv.get("mock_note"):
             text = text.replace("For the White Circle Halo Competition.",
                                 dv["mock_note"] + "\n\nFor the White Circle Halo Competition.", 1)

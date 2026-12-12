@@ -7,6 +7,9 @@ pass there does not show that the plain Docker path works; a fresh Brev instance
 Files: `rehearse.sh` runs on the instance; `brev_rehearsal.sh` drives it from this machine and deletes the
 instance at the end. Paths here are relative to the entry folder (`entry/` in the competition fork).
 
+Brev's credit was not claimed (decided 11 December), so the rehearsal runs on Modal: see "On Modal instead of
+Brev" below. The Brev steps stay for anyone rehearsing on a plain machine.
+
 ## Before
 
 - [ ] Gates: the coordinator has named Brev for this session (no GPU run otherwise).

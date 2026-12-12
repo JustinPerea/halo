@@ -1,7 +1,12 @@
 {
-  "about": "Values of the cards that no run records. The licences of our adapter and dataset are apache-2.0, the base model's licence and the one datagen/build.py's card already states; the team lead confirmed them on 8 December, and each Hub repository holds the Apache 2.0 LICENSE. The repository names are the ones he approved; the repositories exist and stay private until he confirms making them public.",
+  "about": "Values of the cards that no run records. The licences of our adapter and dataset are apache-2.0, the base model's licence and the one datagen/build.py's card already states; the team lead confirmed them on 8 December, and each Hub repository holds the Apache 2.0 LICENSE. The repository names are the ones he approved; the repositories exist and stay private until he confirms making them public. second_entry is the entry on track ft-mistral that trained on the same rows, which the team lead chose to submit on 12 December; the dataset card names it in one line, and null leaves the line out.",
   "model_licence": "apache-2.0",
   "dataset_licence": "apache-2.0",
   "model_repo": "JustinGoodMachines/qwen3-4b-feeling-lines-lora",
-  "dataset_repo": "JustinGoodMachines/feeling-lines-sft"
+  "dataset_repo": "JustinGoodMachines/feeling-lines-sft",
+  "second_entry": {
+    "model_repo": "JustinGoodMachines/ministral-3-8b-feeling-lines-lora",
+    "base_model": "mistralai/Ministral-3-8B-Instruct-2512-BF16",
+    "track": "ft-mistral"
+  }
 }
