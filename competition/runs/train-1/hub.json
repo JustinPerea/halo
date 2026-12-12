@@ -10,5 +10,5 @@
   "adapter_model.safetensors"
  ],
  "checkpoint": "runs/train-1/train/checkpoints/checkpoint-116",
- "card_commit": "a34f2b320361d7b5d243b2ec55915182b0ec1997"
+ "card_commit": "6aeaa1872d7d729544eb11dac1a5ff3d0327514e"
 }
