@@ -243,6 +243,38 @@ class StepsTests(unittest.TestCase):
             self.assertRegex(text, r"eval_command_1\s+\d+\s+0\s+7200\s+ok")
             self.assertIn("before eval_command_1\t1\t81000\t81559", text)
 
+    def test_checkout_at_takes_the_place_of_the_images_own_copy(self):
+        """The Modal target checks the fork out at /workspace, where PYTHONPATH points, so the fork's own Halo runs and
+        not the image's (13 December: the fork's sft.py against the image's Halo failed on an argument)."""
+        sys.path.insert(0, os.path.join(ENTRY, "rehearsal"))
+        import steps
+        with tempfile.TemporaryDirectory() as d:
+            fork = os.path.join(d, "src")
+            os.makedirs(os.path.join(fork, "competition"))
+            git = ["git", "-C", fork, "-c", "user.name=t", "-c", "user.email=t@t"]
+            subprocess.run(["git", "init", "-q", "-b", "work", fork], check=True)
+            with open(os.path.join(fork, "competition", "submission.yaml"), "w") as f:
+                f.write('track: "ft-hf"\nbase_commit: "x"\nrun:\n  command: "pwd && cat which.txt && echo $PYTHONPATH"\n'
+                        'finetune:\n  command: "pwd && cat which.txt && echo $PYTHONPATH"\n  eval_command: "pwd"\n')
+            with open(os.path.join(fork, "which.txt"), "w") as f:
+                f.write("the fork\n")
+            subprocess.run(git + ["add", "."], check=True)
+            subprocess.run(git + ["commit", "-q", "-m", "c"], check=True)
+            bundle = os.path.join(d, "fork.bundle")
+            subprocess.run(git + ["bundle", "create", bundle, "work"], check=True, capture_output=True)
+            ws = os.path.join(d, "workspace")
+            os.makedirs(ws)
+            with open(os.path.join(ws, "which.txt"), "w") as f:
+                f.write("the image\n")
+            env = dict(os.environ, PYTHONPATH=ws)
+            train = steps.run_phase("train", bundle, "work", os.path.join(d, "w1"), env, {}, checkout_at=ws)
+            self.assertEqual([r[2] for r in train["rows"]], [0, 0])
+            log = train["logs"]["train_command"].splitlines()
+            self.assertEqual(os.path.realpath(log[0]), os.path.realpath(ws))
+            self.assertEqual(log[1:], ["the fork", ws])
+            with open(os.path.join(ws + ".image", "which.txt")) as f:
+                self.assertEqual(f.read(), "the image\n")
+
 
 if __name__ == "__main__":
     unittest.main()

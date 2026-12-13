@@ -129,3 +129,7 @@ What it rehearses less faithfully than a plain docker machine:
   from the Hub, so the steps are the same; a manifest whose eval read a local checkpoint would not be rehearsed.
 - What stays the same: the image tags, the manifest's commands as written (read from the checkout), the fresh
   checkout with no token, `VLLM_SERVER_URL` unset, the step order and limits, the GPU type, and the summary format.
+  The checkout is cloned to `/workspace`, where docker's `-v checkout:/workspace` and the judges' `whitehalo
+  launch` put it, with the image's own Halo moved aside, so `PYTHONPATH=/workspace` loads the fork's Halo. Until
+  13 December the clone went to `/work/fork`, and `run.command` ran the fork's `sft.py` against the image's Halo
+  1.3.0, which has no `checkpoint_probe` argument (the first Modal run failed there in 40 s).

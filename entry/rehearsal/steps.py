@@ -84,20 +84,27 @@ class Phase:
                 "gpu_memory": self.gpu_memory, "eval_memory": self.eval_memory}
 
 
-def checkout(ph: Phase, bundle: str, branch: str) -> str | None:
-    fork = os.path.join(ph.work, "fork")
+def checkout(ph: Phase, bundle: str, branch: str, at: str | None = None) -> str | None:
+    """Clone the bundle to WORK/fork, or to `at` when given. A folder already at `at` (the image's own Halo at
+    /workspace) is moved aside to `at`.image first, so the checkout is what that path holds, as rehearse.sh's
+    `-v checkout:/workspace` and the judges' whitehalo launch make it."""
+    fork = at or os.path.join(ph.work, "fork")
+    if at and os.path.lexists(at):
+        os.rename(at, at + ".image")
     if ph.timed("clone", 0, f"git clone --branch {shlex.quote(branch)} {shlex.quote(bundle)} {shlex.quote(fork)}",
                 ph.work) != 0:
         return None
     return fork
 
 
-def run_phase(phase: str, bundle: str, branch: str, work: str, env: dict, settings: dict) -> dict:
+def run_phase(phase: str, bundle: str, branch: str, work: str, env: dict, settings: dict,
+              checkout_at: str | None = None) -> dict:
     """One phase in the current container. env is the environment every command gets (rehearse.sh's docker -e
-    list); VLLM_SERVER_URL and the other server variables are never in it."""
+    list); VLLM_SERVER_URL and the other server variables are never in it. checkout_at puts the checkout at that
+    path (the Modal target passes /workspace, where PYTHONPATH points), with every command run from there."""
     env = {k: v for k, v in env.items() if k not in ("VLLM_SERVER_URL", "JUDGE_SERVER_URL", "HALO_VLLM_API_KEY")}
     ph = Phase(work, env)
-    fork = checkout(ph, bundle, branch)
+    fork = checkout(ph, bundle, branch, checkout_at)
     if fork is None:
         return ph.result({})
     c = read_manifest(fork)

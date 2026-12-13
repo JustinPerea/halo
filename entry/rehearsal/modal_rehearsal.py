@@ -35,6 +35,7 @@ ENV = {"HF_HOME": f"{SCRATCH}/hf", "HF_DATASETS_CACHE": f"{SCRATCH}/hf/datasets"
        "HF_HUB_DISABLE_TELEMETRY": "1"}
 REMOTE_BUNDLE = "/rehearsal/fork.bundle"
 REMOTE_STEPS = "/rehearsal/steps.py"
+CHECKOUT = "/workspace"  # where the fork is checked out in each phase, as rehearse.sh mounts it
 
 
 def _image(ref: str, needs_modal_client: bool) -> modal.Image:
@@ -60,7 +61,9 @@ def _phase(phase: str, branch: str, settings: dict) -> dict:
     for sub in ("hf/datasets", "tmp"):
         os.makedirs(f"{SCRATCH}/{sub}", exist_ok=True)
     env = {k: v for k, v in os.environ.items() if not k.startswith("MODAL_") and "TOKEN" not in k} | ENV
-    return steps.run_phase(phase, REMOTE_BUNDLE, branch, "/work", env, settings)
+    # The checkout goes where the judges' whitehalo launch and rehearse.sh mount it, /workspace (PYTHONPATH and the
+    # working folder), so its own Halo runs; the image's copy is moved aside to /workspace.image.
+    return steps.run_phase(phase, REMOTE_BUNDLE, branch, "/work", env, settings, checkout_at=CHECKOUT)
 
 
 @app.function(image=train_image, gpu=GPU, timeout=TRAIN_TIMEOUT)
