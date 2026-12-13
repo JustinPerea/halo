@@ -29,7 +29,9 @@
   "partner_used": "Modal: every GPU job of this entry, which is Halo's SFT training of the adapter, the eval's line generation and Gemma judge for the base model and the tuned model (three seeds each), the general check, the checkpoint curve and the embedding pass. The training rows are the team lead's published dataset JustinGoodMachines/feeling-lines-sft; this entry generated no new rows, and the models that wrote and filtered them are credited in finetune.generated_with. Figures and code links: the writeup's Platforms used section.",
   "partner_url": null,
   "partner_video": null,
-  "trajectories": null,
+  "trajectories": [
+    "https://huggingface.co/datasets/JustinGoodMachines/feeling-lines-ministral-trajectories"
+  ],
   "builds_on": "third_party",
   "writeup": "https://huggingface.co/spaces/JustinGoodMachines/feeling-lines-field",
   "artifacts": [
