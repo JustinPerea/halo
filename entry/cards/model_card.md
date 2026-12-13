@@ -14,7 +14,7 @@ tags:
 
 # {{model_repo}}
 
-For the White Circle Halo Competition. Trained with Halo.
+For the White Circle Halo Competition. Trained with [Halo](https://github.com/whitecircle/halo).
 
 ## Model
 

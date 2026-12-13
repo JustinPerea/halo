@@ -1,7 +1,7 @@
 {
  "repo": "JustinGoodMachines/ministral-3-8b-feeling-lines-lora",
  "commit": "29b7876eecfe77e43155b76c667c34c7a928f992",
- "private": true,
+ "private": false,
  "files": [
   ".gitattributes",
   "LICENSE",
@@ -10,5 +10,5 @@
   "adapter_model.safetensors"
  ],
  "checkpoint": "runs/train-1/train/checkpoints/checkpoint-116",
- "card_commit": "6aeaa1872d7d729544eb11dac1a5ff3d0327514e"
+ "card_commit": "64f2e6e8d8c1a906172daf3b9dfe85ec93188b85"
 }
