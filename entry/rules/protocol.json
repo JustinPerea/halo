@@ -1,0 +1,42 @@
+{
+  "about": "Pass marks for the judge pilot, written on 2026-12-01 before any line was generated, labelled or judged. All figures are our own choices. The first two come from docs/TEST_S1.md section 6 (within one word on 24 of 30, off by three or more at most once in 30); the rest were added so that a judge which never says none or strong cannot pass.",
+  "labels_planned": 60,
+  "min_labels_per_band": 6,
+  "min_within_one": 0.8,
+  "max_off_by_three": 2,
+  "min_exact_over_best_floor": 0.15,
+  "min_kappa": 0.6,
+  "min_recall_none": 0.7,
+  "min_recall_strong": 0.5,
+  "notes": [
+    "The person's labels are the truth for this check. Each label is for one line and one named feeling.",
+    "Before any judge is scored, the spread of the person's labels is checked. If a band has fewer than min_labels_per_band labels, more pairs are labelled first.",
+    "max_off_by_three is a count over the planned 60 labels.",
+    "min_exact_over_best_floor: exact agreement must beat the best constant answer by this many points of share.",
+    "min_kappa is quadratic-weighted kappa between the judge and the person.",
+    "A judge passes only if it meets every mark. If none passes, the fallback in PLAN.md applies: score order within a scene instead of the five words."
+  ],
+  "amendments": [
+    {
+      "id": 1,
+      "date": "2026-12-01",
+      "written": "After the first 60 pairs were built and a reference model (Claude Opus, which is not a candidate judge) had answered them. Before any answer of a local judge was read, and before any label by a person existed. No pass mark is changed.",
+      "why": "The first 60 pairs are spread evenly over the strength the note stated, 12 per word. The mark min_labels_per_band counts the person's labels instead. The reference model called none of the 60 lines strong and 6 moderate. Lines written for a note that states four or five feelings rarely read above mild on any one of them, and every note with a strong feeling states four or five. If the person reads the lines the way the reference model did, the strong band stays short and no judge can be decided.",
+      "change": [
+        "A second set of 40 pairs is labelled as well, on a second page. This is the remedy the notes above already name (more pairs). The first 60 pairs stay as they are and are scored together with the second set.",
+        "The second set's lines come from notes that state one feeling only: the scene generator runs with max_in_note set to 1, on pilot seeds the first set did not look at. Scenes asked for: two for each feeling at strong and two at moderate (happiness cannot reach either under the rules), one each at mild for happiness, sadness, irritation and shame, one each at slight for happiness, stress, guilt and pride, and two with nothing noted. That is 34 scenes. The reference writer writes one line for each and is asked for at most 25 words, close to the base model's line length.",
+        "The pairs are chosen by what the writer was asked for, never by a judge's answer: every line that has a noted feeling, asked about that feeling (32 pairs); six of the moderate and strong lines, drawn by seed, each also asked about one feeling its note left out, drawn by seed (6 pairs); and each nothing-noted line asked about one feeling drawn by seed (2 pairs). Pair ids p061 to p100.",
+        "Supply check before the person's time is spent: the reference model answers the second set. If it calls fewer than 8 of the 24 moderate and strong lines strong on their own feeling, one-feeling notes are not enough either, and the lines for those scenes are written again from a bare target (the feeling and the strength word, no note). Its answers decide only whether the supply is enough; they never choose a pair.",
+        "labels_planned stays 60 as the base of the off-by-three rate. The count allowed is floor(max_off_by_three x labels / 60) for any number of labels: 2 at 60, 3 at 100. Every other mark is a share and applies to all labels together.",
+        "The marks apply to the pooled labels. The report also gives each judge's agreement per writer, because the second set's lines are shorter and state one feeling, and a judge may find them easier.",
+        "The second set is a calibration set for the judge. The entry's test notes are not limited to one feeling, so nothing measured on these lines is a result about the model."
+      ],
+      "applied": [
+        "2026-12-01, supply check on the one-feeling lines: the reference model called 0 of the 24 moderate and strong lines strong on their own feeling, and 5 moderate. Under 8, so the fallback applied.",
+        "The 24 moderate and strong scenes got a new line from a bare target (bare_writer.py: speaker, listener, feeling, strength word with the judge's definition, at most 25 words, no note). The 10 slight, mild and nothing-noted scenes keep their one-feeling lines. The pairs were drawn again by the same rule and seed.",
+        "Supply check on the rebuilt set: the reference model called 11 of the 24 strong and 12 moderate on their own feeling. Over both sets its answers are none 25, slight 26, mild 18, moderate 19, strong 11, and one reply it did not keep to one word. Enough, so the set went to the labelling page as it is.",
+        "No answer of a local judge had been read when the set was fixed."
+      ]
+    }
+  ]
+}

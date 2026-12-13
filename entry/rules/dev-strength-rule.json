@@ -1,0 +1,28 @@
+{
+ "about": "Choice between data3-sft-det-1 and data4-sft-det-1, written and committed before any judged dev result exists (task_29b16525f475, coordinator's addendum msg_78d5a7a1e1f0). pilot/score_step.py reads this file, applies it to the dev scores, and records this file's commit beside the result.",
+ "candidates": {
+  "incumbent": "data4-sft-det-1",
+  "challenger": "data3-sft-det-1"
+ },
+ "reported_only": [
+  "base"
+ ],
+ "dev_lines": {
+  "data4-sft-det-1": "halo-runs:/runs/data4-sft-det-1-dev/dev-tuned (local copy ~/.cache/halo-entry/runs/data4-dev)",
+  "data3-sft-det-1": "halo-runs:/runs/data3-sft-det-1-dev/dev-tuned (local copy ~/.cache/halo-entry/runs/det1-dev)",
+  "base": "~/.cache/halo-entry/runs/base-dev",
+  "items": "the same 600 dev items (300 pairs, eval/dev_items.py, training bank), 3 samples per item"
+ },
+ "judge": "the eval's judge and order rule (eval/eval_settings.json judge and order.tie_width; eval/run_eval.py --steps judge,score), the judge the team lead's label-pairs-4 answers validate",
+ "score": "S_m = run_eval's all.score for model m: the mean over pairs of the pair score, where a pair's score is the mean over samples of 1 (high read stronger by at least the tie width), 0.5 (tie) or 0 (reversal).",
+ "per_sample": "S_m,s = the same mean over pairs using sample s only (s = 0, 1, 2). Each sample has its own request seed (run_eval.request_seed), so the three per-sample scores stand in for seeds.",
+ "spread": "spread = the larger of the two models' ranges max_s S_m,s - min_s S_m,s.",
+ "rule": "data4-sft-det-1 stays the candidate unless S_det1 - S_data4 > spread, in which case data3-sft-det-1 becomes the candidate. Equality keeps data4-sft-det-1.",
+ "report_only": [
+  "the paired bootstrap 95% interval of S_data4 - S_det1 over pairs (run_eval --compare)",
+  "base's S and per-sample scores",
+  "eval/fresh do not apply: dev items are one namespace"
+ ],
+ "if_judge_not_validated": "The rule is applied the same way and every figure is marked 'judge not validated' (the team lead's 4 December decision: the entry is still submitted and reports the order score as not validated).",
+ "dry_run": "A dry run (fake answers, small scale) computes the same figures and labels them 'dry run, not a decision'; it never changes the candidate."
+}

@@ -1,0 +1,54 @@
+{
+  "about": "The fallback that protocol.json names for the case where no judge passes: \"score order within a scene instead of the five words\". No judge passed on 2 December (implementation-notes.md, \"2026-12-02: judge check scored\"). Written on 2026-12-03, before any pair for this test was drawn, any line was written for it or any label existed. protocol.json, its pass marks and the 2 December verdict stay as they are. Every figure here is our own choice.",
+
+  "unit": {
+    "what": "A reactivity pair: feeling_notes.scenes.pair_from_seed. One seed gives one scene twice, identical (speaker, listener, place, topic, events, memories, likes, homes, half-lives) except the speaker's reactivity, set to the low end of its spread (0.6) for every feeling in one copy and to the high end (1.4) in the other. The strengths come from the feeling rules; nothing in the pair is set by hand.",
+    "checked": "Over 5,000 explore seeds (500000 to 504999) with the pilot bank: 3,748 pairs; no feeling has a lower word in the high copy; of the feelings whose word differs, 11,762 differ by one word, 2,052 by two, 33 by three.",
+    "feeling": "Each pair is asked about one feeling: the one whose word rises most from the low copy to the high copy. Ties go to the feeling with the higher word in the high copy, then to a feeling drawn with Draws(seed) on the path (\"order\", \"feeling\"). A pair where no word differs is skipped."
+  },
+
+  "judge": {
+    "model": "google/gemma-4-12B-it",
+    "revision": "43c9d014b231474fa7212dbb48a762566c2b255d",
+    "why_this_one": "Named before the round. Chosen on the 100 labels of 1 and 2 December, which can choose a judge but cannot validate this test: it has the highest Spearman (0.811) and kappa (0.791) of the three local judges and missed the fewest marks. Only this judge is scored for a verdict; Phi-4 and Granite are not.",
+    "reading": "judge_grid.py and the judge reader as frozen (reader ff3be58, prompt sha256 62c3f96e1ca3...), bfloat16, eager attention, on this Mac. Each line is scored alone for the pair's feeling. The judge's strength for a line is the expected word, 0 to 4, weighted by the probabilities band_scores.py takes from the judge's first word.",
+    "order": "With E_low and E_high the judge's strengths of the two lines: the high line is stronger if E_high - E_low >= 0.10, the low line if it is <= -0.10, and the judge calls a tie otherwise."
+  },
+
+  "label_round": {
+    "writer": "The base model, Qwen/Qwen3-4B-Instruct-2507 at cdbee75f17c01a7cc42f958dc650907174af0554, through gen_lines.py with the pilot's settings (temperature 0.7, at most 60 new tokens, sampling seed 0), from the full note of each copy (max_in_note 5, the pilot bank). One line per copy. These are the lines the entry's eval scores, from the model the eval starts from.",
+    "seeds": "Pilot namespace, from 9010000 upward in order. Seeds 9000000 to 9003378, used by the first two label sets, are not used.",
+    "pairs": 80,
+    "page": "For each pair: the speaker, the listener, the feeling as a person reads it, and the two lines, in an order drawn by seed. The question: which line shows more of the feeling? Answers: the first, the second, about the same. No note, strength word or judge answer is shown.",
+    "truth": "Justin's answer. Not the rules' order: on 2 December his labels followed the note's word only weakly on lines written from a note, and a judge scored against the rules' order would pass for reading what the writer was asked for.",
+    "min_decided": 40,
+    "top_up": "If fewer than 40 of his answers pick a line, 40 more pairs are drawn by the same rule from the next seeds and labelled, once. If fewer than 40 are still decided, there is no verdict and the test is reported as not testable on these lines."
+  },
+
+  "pass": {
+    "score": "Over the decided pairs: 1 when the judge's order matches his, 0.5 when the judge calls a tie, 0 when it is reversed.",
+    "mark": "The judge passes if its score is at least 0.80 of the number of decided pairs.",
+    "why": "With at least 40 decided pairs, 0.80 keeps the lower end of a 95% Wilson interval at 0.65 or more (0.652 at 40), and we chose 0.65 as the floor a pass must clear, well above the 0.5 of guessing."
+  },
+
+  "report_only": [
+    "The score per gap size (one word, two or more) and per word of the high copy.",
+    "The judge's mean |E_high - E_low| on pairs he called about the same, beside the decided pairs.",
+    "How often his order follows the rules' order (the high copy stronger). This is about the base model's lines, not the judge, and is not piece 7's result."
+  ],
+
+  "eval_measure": {
+    "what": "The entry's score if this judge passes: over eval pairs built by the unit above, the share where the judge puts the high copy's line above the low copy's on the pair's feeling (E_high - E_low >= 0.10 counts 1, a tie 0.5, a reversal 0). Base model and fine-tuned model are scored on the same pairs.",
+    "frozen_later": "Item counts, sampling settings, seeds per model and the bars are fixed at piece 8, before any fine-tuned output exists."
+  },
+
+  "later_check": "Before the headline is published (piece 11), Justin labels pairs of the fine-tuned model's lines the same way, on dev seeds, until 40 are decided or 80 are labelled. The judge must meet the same mark on them. If it does not, the writeup says the judge was not validated on the fine-tuned model's lines.",
+
+  "limits": [
+    "One labeller.",
+    "The round says whether the judge agrees with his order on base-model lines. Fine-tuned lines may read stronger; the later check covers them.",
+    "A pair compares two lines from one scene. It does not say whether a line reaches the stated word, which was the test that failed."
+  ],
+
+  "data": "Pilot only. The lines are written by an open model on this Mac and are never training rows or part of a dataset."
+}

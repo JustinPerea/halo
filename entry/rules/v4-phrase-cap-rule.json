@@ -1,0 +1,24 @@
+{
+  "about": "Variant V4 tests one fix for the repeated feeling formula in the fine-tuned lines (\"I keep thinking about it\", \"I can't stop thinking about it\"). Written before any V4 data is built or any V4 run trains (Halo coordinator, task_5ee418deac1a, 8 December). Status: proposed; nothing is built, trained or spent until the coordinator says go.",
+  "cause": {
+    "teacher": "The teacher (Baseten zai-org/GLM-5.3) writes the formula in 5.5% of its 14,992 candidates, up to 21% for strong guilt, 19% for moderate guilt and strong sadness. The base model never writes it (0 of 1,200 eval lines).",
+    "selection": "The build keeps it more often than the teacher writes it: 7.3% of the 3,885 training rows (guilt rows 20.5%, strong 13.4%). Five of 474 scene events hold 122 of the 283 rows with it.",
+    "training": "Fine-tuning amplifies it about 2.2 to 2.5 times, in every recipe: dev lines data3 11.3%, data4 14.7%, V1 16.1%, V2 14.9%, V3 15.0%; held-out seed 0 data4 17.7%, V1 18.3% (guilt 55%, shame 46% of V1's lines). Distinct-2 falls from 0.49 in the training rows (1,200-line samples) to about 0.30 in the tuned eval lines, against 0.457 for the base model. Rank, learning rate and the human-written rows (V1, V2, V3) do not change it, so the data is the lever.",
+    "measures": "notes/training/repetition/measure.py; formula = regex RUM in that file; distinct-2 on 1,200-line samples (eval) or per 600-line sample (dev)."
+  },
+  "fix": {
+    "rule": "Phrase cap in the build's selection (datagen/filter.py select): a 4-word phrase of a kept line that the item's note does not contain may appear in at most 10 kept lines. Items are taken in the build's own order; each takes its first passing candidate (pairs: first passing combination) that keeps every such phrase within the cap, and an item with none is left out. One general rule for every phrase, feeling and word; no list of banned phrases.",
+    "data": "data-5 = data-4's banks, items, lines and filter decisions rebuilt with the cap: no teacher or filter calls. Replayed from the stored decisions (notes/training/repetition/simulate.py; the replay without the cap gives data-4's 3,885 rows exactly): 3,613 rows (276 left out: 156 pair rows, 120 single rows; of the single rows guilt 51, shame 36, sadness 15, stress 8, happiness 4, irritation 3, pride 3; by word strong 58, moderate 27, mild 22, slight 13), formula share 7.3% to 2.8%, the commonest such phrase 102 lines to 11, phrases in more than 10 lines 144 to 2, distinct-2 0.490 to 0.512.",
+    "not_chosen": "Falling back to the first passing candidate when none fits the cap (85 to 460 items) only reaches 4.6%. Redrawing the left-out items from the teacher with the same prompts is a later step if V4 is kept but the strong cells lose dev score; it would use Baseten GLM-5.3 on contest credit only."
+  },
+  "variant": "V4-capped: V1's recipe (entry/train/sft_feeling_lines_lora.yaml, lora_r 16, alpha 32, learning rate 1e-4, 2 epochs, full_determinism, seed 42) on data-5; warmup_steps 5% of its own steps. Trained once.",
+  "keep": {
+    "dev_score": "S_V4 >= S_V1 - spread, with S on the same 300 dev pairs x 3 samples, judge J0, and spread = the larger of V1's and V4's per-sample range (V1: S 0.7022, range 0.0383), as in variants-rule.json.",
+    "general_check": "No task in any of the three runs shows a clear drop (95% interval of model minus base wholly below zero), and G_V4 <= G_V1 + 0.014 (G_V1 = -0.010; 0.014 is the range of V1's own per-seed G, -0.019 to -0.005).",
+    "repetition": "Both, on V4's 1,800 dev lines against V1's: (a) mean per-sample formula share at most 0.080 (half of V1's 0.161); (b) mean per-sample distinct-2 at least 0.423 (V1's 0.403 + 0.020; V1's per-sample range is 0.009).",
+    "otherwise": "V1 stays the submitted model."
+  },
+  "selection": "Dev pairs, the general check and the dev-line repetition measures only. The held-out eval is not read for the choice. If V4 is kept, its held-out eval runs once and the writeup reports both V1's and V4's held-out results.",
+  "budget": "Modal, about $4 to $6 to decide (training about $0.23, dev lines about $0.32, dev judging about $0.52, general check over three seeds about $2.5 to $5), and about $2.2 more for the held-out eval if kept. No Baseten, Nebius or White Circle calls.",
+  "report": "Every figure is reported with the judge's validation status from label sets 4 and 5 (amendment 8)."
+}

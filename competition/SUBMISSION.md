@@ -32,7 +32,7 @@ A dataset and a training recipe, in `entry/`; Halo's own code is unchanged. A ga
 python entry/train/with_dataset.py entry/train/sft_feeling_lines_lora.yaml JustinGoodMachines/feeling-lines-sft::halo_train.jsonl /tmp/sft_feeling_lines.yaml && PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True python scripts/training/sft.py /tmp/sft_feeling_lines.yaml --output_dir=/tmp/feeling-lines-lora
 ```
 
-1 × H100.
+1 × H100, about 4 minutes.
 
 Run it in `public.ecr.aws/whitecircle/halo:hopper-1.3.0` with `whitehalo==1.3.0`: base_commit is on Halo 1.3.0, so this is the image the rerun uses, and the adapter was trained in it.
 

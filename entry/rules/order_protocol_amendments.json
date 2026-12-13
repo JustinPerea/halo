@@ -1,0 +1,463 @@
+{
+  "about": "Amendments to order_protocol.json, which stays as committed (1bc1e85). Each amendment is dated and written before the data it governs exists. Every figure here is our own choice.",
+  "amendments": [
+    {
+      "id": 1,
+      "date": "2026-12-04",
+      "written_before": "Any of Justin's answers for the pair round (#8141 unanswered when this was committed), and any judge output on a GPU.",
+      "why": "order_protocol.json fixes the judge's reading as bfloat16 with eager attention on this Mac. The entry's eval command runs on the judges' GPU node (a CUDA machine, B200 or B300 unless declared), possibly through a vLLM server. A different runtime can move the judge's first-word probabilities, and so its strengths E, by enough to change an order call near the 0.10 tie width. A judge validated on one runtime is not thereby validated on another.",
+      "rule": {
+        "runtime_grid": "Before piece 8 is frozen, the 160 base-model lines of the pair round (run2: 80 pairs, two lines each) are scored again for each pair's feeling through the eval command's own judge path, on a CUDA GPU, with the same model and revision (google/gemma-4-12B-it at 43c9d014b231474fa7212dbb48a762566c2b255d) and the same prompt (sha256 62c3f96e1ca3...).",
+        "comparison_reported": "For every pair, the order call (high stronger, low stronger, tie, by the protocol's 0.10 width) on the Mac grid and on the runtime grid; the number of calls that differ, split into reversals (high to low or low to high) and moves to or from a tie; and the largest and median |E_runtime - E_mac| over the 160 lines.",
+        "verdict_runtime": "The verdict of order_protocol.json (pass mark 0.80, at least 40 decided pairs, top-up once) is computed from Justin's answers on both grids, and both scores are reported. The verdict that counts is the one on the runtime grid, because that is the runtime the eval and the judges' rerun use.",
+        "choice_of_path": "If the eval command can use either a vLLM server or transformers on CUDA for the judge, the path whose grid has fewer differing calls against the Mac grid is used, decided on this comparison before Justin's answers are scored, and recorded with the comparison."
+      },
+      "does_not_change": "The unit, the pairs, the judge model and revision, the prompt, the tie width, the pass mark, min_decided, the top-up rule, the report_only figures, eval_measure and later_check."
+    },
+    {
+      "id": 2,
+      "date": "2026-12-04",
+      "written_before": "Any GPU judge output and any of Justin's answers for the pair round (#8141 unanswered when this was committed).",
+      "why": "Amendment 1 picks the judge path with fewer differing order calls against the Mac grid but names no tie-break. The build lane's comparison tool reports an equal count back instead of choosing.",
+      "rule": "On an equal count of differing calls, the path with fewer reversals is used; if those are equal too, the transformers path is used, because it reads the full first-token distribution as the Mac grid did, while the vLLM path sees only the top 20 first-token log-probs and counts any band token outside them as zero.",
+      "does_not_change": "Everything amendment 1 does not leave open."
+    },
+    {
+      "id": 3,
+      "date": "2026-12-06",
+      "written_before": "Any pair of label set 2 was drawn, any of its lines was written, any label existed for it, or the judge had read any of its lines. The held-out bank it names existed; nothing had been drawn from it.",
+      "why": "Justin, on 6 December, after working through the label-pairs page of the first set (run2, 80 pairs of base-model lines, seeds 9010000 to 9010109): \"I don't think they are accurate. And more worse is that these don't sound like real people talking.\" The Halo coordinator retired that set the same day, and Justin stopped labelling it. The page held no saved answers, so nothing from it is scored or reused. The judge also has to be checked on the kind of line the tuned model will write. The tuned model learns from the teacher's lines, so most pairs of the new set carry the teacher's lines. The eval scores the base model on the same pairs, and a judge that misreads base lines would pull the base score toward a tie and make the improvement look larger, so the set keeps base-model pairs too.",
+      "rule": {
+        "pairs": "100 pairs, drawn by the protocol's unit (make_pair_items.py) from pilot seeds 9010110 upward, the seeds after the first set's, on the held-out bank named below (`bank`), the bank the eval reads.",
+        "writers": "A seeded draw gives each pair its writer: the pair ids, sorted, are shuffled with Draws(s) on the path (\"label2\", \"source\"), where s is the lowest seed of the set; the first 60 take the teacher, the other 40 the base model (pilot/label2.py split). Both lines of a pair come from the same writer.",
+        "teacher_lines": "The teacher (Reflection Beam 1.0 on Baseten, reflection/Beam-1.0, Justin's pick on 6 December) writes each item through entry/datagen/lines.py, as the training lines are written: the same prompt, settings.json's k (3), temperature and items_per_request (5), with the two sides of a pair never in one request. The pair shows each item's first candidate. The filter does not run on these lines: for a pair it keeps only a combination its own model reads in order, so filtered pairs would test the judge on pairs another model had already put in order, while the eval scores the tuned model's unfiltered output. An item whose reply cannot be read is asked again once, alone; if it still has no line, the set stops (a pair is not dropped or redrawn).",
+        "base_lines": "The base model, Qwen/Qwen3-4B-Instruct-2507 at cdbee75f17c01a7cc42f958dc650907174af0554, through pilot/gen_lines.py with the protocol's settings (temperature 0.7, at most 60 new tokens, sampling seed 0), from the full note of each copy, on this Mac. These are eval_settings.json's generation settings (temperature 0.7, top_p 0.8, top_k 20, 60 tokens).",
+        "page": "The page asks the protocol's question with its three answers, \"first\", \"second\" and \"about the same\", and adds one line: \"Answer from your own reading of the two lines: which shows more of the feeling. Don't guess at what the writer was asked for.\" It shows no note, strength word, judge answer or writer, and it shows the pairs in seed order, the two writers mixed.",
+        "judge_grid": "The verdict is read from the runtime grid, as amendment 1 settled: the eval's judge path, transformers on CUDA, on one H100 (pilot/modal_amendment1.py grids --folder), with the judge, revision and prompt the protocol fixes. The lines and key are recorded by sha256 before the judge reads them.",
+        "verdict": "Unchanged: over all decided pairs of the set, pooled, 1 for agreement, 0.5 for a judge tie, 0 for a reversal; the judge passes at 0.80 of the decided pairs with at least 40 decided.",
+        "top_up": "Unchanged rule: if fewer than 40 answers pick a line, 40 more pairs are drawn once from the next seeds, 24 with the teacher's lines and 16 with the base model's, by the same seeded draw.",
+        "per_writer": "Reported beside the verdict: each writer's score over its own decided pairs, with its 95% Wilson interval. If either writer's own score is under 0.80, the writeup and the manifest say so next to the order score (the Halo coordinator's addition, 6 December).",
+        "bank": "The held-out bank of the training data run data-1 (banks/heldout.json, drafted by Beam on 6 December, sharing no string with the training bank), sha256 cfa4ed166f1c4fa1a2653a0c4b2b7837da3891f036e39e98a001f94421f9a81f."
+      },
+      "does_not_change": "The unit, the judge model, revision and prompt, the 0.10 tie width, the scoring, the 0.80 pass mark, min_decided (40, pooled), the top-up rule apart from its split, the report-only figures of the protocol, eval_measure and later_check. Amendments 1 and 2 stand."
+    },
+    {
+      "id": 4,
+      "date": "2026-12-06",
+      "written_before": "Any pair of the redrawn label set 2 was drawn, any of its lines was written, any label existed for it, or the judge had read any of its lines. The held-out bank it names existed; nothing had been drawn from it. The set first drawn under amendment 3 had no label: its page was withdrawn before Justin was sent the link.",
+      "why": "Label set 2 as first drawn under amendment 3 (pilot seeds 9010110 to 9010258 looked at, 100 pairs, on data-1's held-out bank cfa4ed166f1c4fa1a2653a0c4b2b7837da3891f036e39e98a001f94421f9a81f) had no pair asked about guilt or shame. data-1's banks were drafted with every event kind rating harm to others low, so the rules gave almost no guilt or shame: the training bank noted guilt in 0.2% of scenes and gave no training item for any guilt cell in 300,000 seeds; the held-out bank noted guilt in 1.3%. The spread check counts only the strongest word over all feelings, so it passed. The Halo coordinator chose on 6 December to rebuild both banks with a lasting coverage check in the bank step (entry/datagen/settings.json \"coverage\") and to withdraw and redraw the set. The same day the item's ask was reworded: in the withdrawn set the base model opened 61% of its lines and the teacher 20% of its first candidates with the listener's full name, the way the ask named them (\"Address one line to {listener}.\").",
+      "rule": {
+        "pairs": "100 pairs, drawn by the protocol's unit (make_pair_items.py --heldout-bank) from pilot seeds 9010259 upward, on the held-out bank named below (`bank`). The withdrawn set's seeds, 9010110 to 9010258, are used and are not drawn again.",
+        "writers": "As amendment 3: Draws(s) on the path (\"label2\", \"source\"), s the lowest seed of the set, the first 60 pairs the teacher, the other 40 the base model (pilot/label2.py split).",
+        "teacher_lines": "As amendment 3, with the bank below: Reflection Beam 1.0 on Baseten through entry/datagen/lines.py, each item's first candidate, unfiltered; an unreadable item asked again once, alone, and if it still has no line the set stops.",
+        "base_lines": "As amendment 3: Qwen/Qwen3-4B-Instruct-2507 at cdbee75f17c01a7cc42f958dc650907174af0554 through pilot/gen_lines.py, temperature 0.7, at most 60 new tokens, sampling seed 0, on this Mac.",
+        "page": "As amendment 3, including the own-reading line.",
+        "judge_grid": "As amendment 3: transformers on CUDA on one H100 (pilot/modal_amendment1.py grids --folder), the lines and key recorded by sha256 before the judge reads them.",
+        "verdict": "Unchanged: pooled over all decided pairs, 1 for agreement, 0.5 for a judge tie, 0 for a reversal; the judge passes at 0.80 of the decided pairs with at least 40 decided.",
+        "top_up": "As amendment 3: if fewer than 40 answers pick a line, 40 more pairs are drawn once from the next seeds, 24 teacher and 16 base, by the same seeded draw.",
+        "per_writer": "As amendment 3: each writer's score over its own decided pairs with its 95% Wilson interval; under 0.80 for either writer is said next to the order score in the writeup and the manifest.",
+        "ask": "The bank's ask is \"Reply with exactly one spoken line to {listener}.\", drafted by the teacher under the template rule that asks for exactly one line said to the listener, says the answer is one line, and does not tell the speaker to say or use the name (entry/datagen/prompts.json). It replaces \"Address one line to {listener}.\" for this set, the training data and the eval alike, since all three build items from the bank. It was taken as the wording with the fewest full-name openers in a trial on 20 items of the withdrawn set (pilot/wording_trial.py, notes/wording-trial/): lines opening with the listener's full name, teacher first candidates / all teacher candidates / base model: old ask 10/20, 30/60, 14/20; this ask 0/20, 0/60, 0/20; the trial's other drafts 0/20, 0/60 and 2, 3 or 0 of 20 for the base model. Reported beside it, not a criterion: with this ask the teacher opened 18 of 20 first candidates with the listener's first name (old ask 10 of 20 full name and the rest first name).",
+        "full_name_openers": "Report only: the share of lines that open with the listener's full name (entry/eval/line_names.py), per writer, written to the set's line_checks.json and stated beside the verdict.",
+        "bank": "data-2 held-out bank, ~/.cache/halo-entry/runs/data-2/banks/heldout.json, sha256 de8faa4b52ca7eeb1e27acdd62584ce6562771627a5cd29016a082a5f8f2b87c, drafted by Reflection Beam 1.0 on Baseten with the coverage check: over 20,000 eval seeds every feeling is noted in at least 5% of scenes (guilt 36.2%, shame 36.2%, lowest pride 17.2%). The training bank of the same run is sha256 5644bde715b92e5f2014c510a5479f04db327d7d47a898d4db687fcbf75b6148; the two share no exact or near string."
+      },
+      "does_not_change": "Everything amendment 3 does not change, and amendment 3 itself apart from its seeds, its bank and the ask its items carry. Amendments 1, 2 and 3 stand."
+    },
+    {
+      "id": 5,
+      "date": "2026-12-07",
+      "written_before": "Any of label set 2's lines under this amendment was written, any label existed for it, or the judge had read any of its lines. The held-out bank it names existed. Pairs per high word were counted on it over pilot seeds 9010399 to 9099999 and the eval and fresh ranges (7 December) to choose the rules; once the coordinator had set them (msg_cd5e59c8a3ed), the pairs they give were computed in memory to report the feeling mix below, and no file of the set was written. Label set 2b (amendment 4, seeds 9010260 to 9010398) had no label: its page was withheld before Justin was sent the link. The writer's prompt was chosen on training items only (notes/strength-guide/): no item, line, label or judge reading of label set 2, the top-up, the eval or the fresh set existed when this was appended.",
+      "why": "Three findings on 6 and 7 December. (1) data-2's banks gave names that share a word with the town's cast (check_entry: 1,669 findings over the two banks and the dataset), and label set 2b was drawn from that held-out bank. The Halo coordinator chose (msg_59480c514025) a lasting gate and a redraft of both banks. (2) The teacher's lines were flat: on data-2 the filter read none for 77 of 150 lines of 50 items, and the eval judge read the same word as the filter for 34 of 60 lines and lower for 19. Rewording the teacher's prompt alone cut the naming of feelings but left 112 to 116 of 150 at none (notes/prompt-trial/). (3) The note gave the feeling nothing to stand on: up to five feelings, five newest memories unrelated to them, and a request in every note. The coordinator chose (msg_cea5519571ca) a new note in which each shown feeling has the memory that caused it (halo/notes/note-spec-v2.md).",
+      "rule": {
+        "note": "Note v2 (entry/feeling_notes/values.json \"note\"): the main feeling plus at most one weaker one, each with the memory the rules name as its cause, newest first; the sections feel, mind, talk, care and want, one line each for talk and care; the request in half the notes by a seeded draw, at most 8 words; belief and stance not shown. A reactivity pair is kept only when both copies show the same feelings with the same causes. Training items, label set 2 and the eval all build their items with it.",
+        "bank": "data-3 held-out bank, ~/.cache/halo-entry/runs/data-3/banks/heldout.json, sha256 38f1e45d2515d1dcd509becc18a06e88e2ee9560fcbae9927959654029499d73, drafted by Reflection Beam 1.0 on Baseten under the coverage check and the cast gate (below), its feel phrases then repaired by the same model under the feel phrase rule (below; before the repair the bank was sha256 615beab09754d9f58fa2343b0dc663dd17fe429fc58fc7bc3e646870bb08a29c). Spread over 5,000 eval seeds: none 38.7%, slight 30.8%, mild 24.6%, moderate 5.7%, strong 0.3%; every feeling noted in at least 12.4% of 20,000 seeds. Training bank of the same run: sha256 02a5ab4e2928ba627f0f794449a4b01d72e48a2b9ba6e9826832280c2730671f (before the repair 0612ef1cc151c7eab01115703bff97d52d998895f01d83634d5d1ec707c47659); its 5,000 training items: sha256 81cb4d34704bce7fc0099d1fad341c1fe010d1da13f120391fdd73d1bf755579. check_entry on both: 0 findings.",
+        "feel_phrases": "A lasting bank rule from 7 December (values.json scene_spread.feel_phrase_rule, checked in bank.validate and stated in the drafting prompt): a feeling phrase opens with no article and holds no word that states or colours strength, nor any of the bank's band words, since the band word alone says how strong the feeling is. data-3's banks were drafted before it with phrases such as 'a heavy guilt' and 'a burning shame', so a feel line read 'slight a burning shame toward ...', and the word stayed the same in both copies of a pair. The bank step repaired only the shared template's feel_phrases (Drafter.repair_template_part, one request): guilt, sense of joy, annoyance, pride, sorrow, shame, pressure. No rule value changed and the spread and coverage are the same. The label set 2 pairs, the top-up, and the eval and fresh pairs were drawn again on the repaired bank (7 December): the same seeds and the same feeling mix per word as below.",
+        "cast_gate": "An avoid file made outside the entry from check_entry's patterns (halo/tools/avoid_names.py; not committed). bank.validate refuses any bank string that matches one, ids and keys included; the filter drops a line that does; the build refuses rows or banks that do; --check-cmd runs check_entry on the run's banks and dataset and moves a failing dataset aside.",
+        "ask": "The data-3 banks' ask, drafted by the teacher under the same template rule as amendment 4: \"Say exactly one line out loud to {listener}, and keep your answer to that single line.\"",
+        "pairs": "100 pairs, drawn by make_pair_items.py --heldout-bank --note v2 --per-word --shown-only --feeling-cap 0.5 from pilot seeds 9010399 upward on the bank above. Per word of the asked feeling in the high copy: strong 34, moderate 33, mild 33 (eval.pairs.word_quotas: an even split, the remainder to the strongest). A pair is skipped when its word's quota is full, when its feeling already has half of that word's pairs (rounded down: 17, 16, 16), or when either note leaves its feeling out. Seeds 9010110 to 9010398 (the withdrawn set and set 2b) are used and are not drawn again. The rule gives seeds 9010503 to 9023548. Feelings per word: strong pride 17, sadness 7, shame 5, guilt 3, stress 2; moderate sadness 14, pride 9, irritation 4, guilt 2, shame 2, stress 2; mild sadness 13, irritation 6, stress 6, happiness 4, pride 2, guilt 1, shame 1.",
+        "known_limit": "Strong pairs lean toward pride: on this bank about 70% of strong pairs are about pride (pilot range from 9010399: 292 of 417 shown strong pairs; eval range 295 of 420), so the cap binds and pride takes half of every strong draw. Strong stress and irritation are thin (pilot range 6 and 12 shown pairs). The judge's agreement on strong pairs speaks mostly for pride, sadness and shame. No held-out redraft was made for it (msg_cd5e59c8a3ed). The writer reads strong for about a third of strong-note lines at best: guide 2 read 35 and 29 of 90 (current prompt 16 in both runs); most of the rest read moderate. Slight notes read as mild often: guide 2 had 19 of 30 in run 2 (current 11) and 12 of 30 in run 3 (current 16), so a drift above the current prompt was seen in one run of two. A slight line read as mild is within the filter's one word and can reach the training rows.",
+        "writers": "Within each word (pilot/label2.py split --by-word): s the lowest seed of the set, each word's pair ids, sorted, are shuffled with Draws(s) on the path (\"label2\", \"source\", word), and the first of each word take the teacher. The teacher's 60 are shared over the words in proportion to their sizes by largest remainder, ties to the stronger word: 20 strong, 20 moderate, 20 mild. Both lines of a pair come from the same writer.",
+        "teacher_lines": "GLM-5.3 on Baseten (zai-org/GLM-5.3; settings.json teacher.lines_use, Justin's choice on 7 December) through entry/datagen/lines.py with the write_system prompt (entry/datagen/prompts.json at commit 330743a; sha256 of the string 8b7eef35eb914d40d8f565a46e8066e3e88f46634f4af32afeb4ee0e670d008c), each item's first candidate, unfiltered; an unreadable item asked again once, alone, and if it still has no line the set stops.",
+        "base_lines": "As amendment 3: Qwen/Qwen3-4B-Instruct-2507 at cdbee75f17c01a7cc42f958dc650907174af0554 through pilot/gen_lines.py, temperature 0.7, at most 60 new tokens, sampling seed 0, on this Mac.",
+        "page": "As amendment 3, including the own-reading line.",
+        "judge_grid": "As amendment 3.",
+        "verdict": "Unchanged.",
+        "top_up": "If fewer than 40 answers pick a line, 40 more pairs are drawn once from the seed after the set's last by the same rule: strong 14, moderate 13, mild 13, caps 7, 6, 6; 24 teacher and 16 base, 8 of each word the teacher (label2.py split --by-word --pairs 40). The rule gives seeds 9023561 to 9028603: strong pride 7, shame 3, sadness 2, guilt 2; moderate stress 4, pride 4, sadness 3, irritation 1, shame 1; mild sadness 6, stress 4, irritation 1, pride 1, guilt 1.",
+        "per_writer": "As amendment 3.",
+        "full_name_openers": "As amendment 4.",
+        "teacher_prompt": "write_system changed on 7 December: build the line on what the note says the speaker remembers and feels, the first feeling leading; the request, when the note has one, may be made, come second or wait; show the feeling, do not name it. 70 feeling words were added to the filter's naming list (entry/datagen/filter_settings.json feeling_nouns_change). On the same day a strength guide was added after the judge's five definitions (msg_d7afbb291639): how each strength word sounds in speech, with no feeling names and no sample lines; tests/test_writer.py checks that the prompt holds none of the filter's feeling nouns. Two wordings were tried, then two variants beside them (msg_fa35d204c39b): a third wording, and a guide that shows each note only the sentences for its own words. The bar was 30 strong reads of 90 strong-note lines with slight read as mild at most 5 above the current prompt in the same run; neither variant reached it (28 and 29), so guide 2 was adopted as it stands, as the coordinator's rule sets. The per-note guide stays in entry/datagen/lines.py, off unless prompts.json strength_guide.per_note.",
+        "trial": "Before the feel phrase repair: v2 trial on 50 data-3 items, the same notes for every writer, Nebius filter (notes/prompt-trial-v2/). Lines the filter read as none, of the 120 lines of the 40 items that carry a feeling: Beam 53, DeepSeek V4 Pro 43, GLM-5.3 24. Items kept of 50: 37, 41, 44. Strong-note items kept of 10: 5, 8, 8. Strong reads: 2, 5, 12. Lines naming the stated feeling, of 150: 19, 7, 14. Estimated full run of 5,000 items (k = 3) on Baseten: $1.59, $2.30, $3.03, plus about $3 of Nebius filter each. The trial is run again on the chosen writer alone with the repaired phrases before the full run, and the full run goes ahead only if its filter numbers hold (msg_70ce097c3386). After the repair, the trial again on GLM-5.3 alone (notes/prompt-trial-v2-feelfix/): 20 of 120 read as none, 47 of 50 items kept, 10 of 10 strong-note items kept, 2 of 30 strong-note lines read strong, 10 of 150 name the stated feeling. Strength guide runs, every prompt fresh in each run, at the training temperature (notes/strength-guide/): strong-note lines read strong, of 90: current prompt 7, 16, 16 over runs 1 to 3; guide 1 18, 15; guide 2 35, 29; variant 1 28; variant 2 29.",
+        "eval": "The eval's items are built with note v2 on this bank, and its pairs are drawn by the same rule (eval_settings.json pairs: per_word, shown_only, feeling_cap 0.5; the file is not frozen): 300 per namespace, 100 per word, at most 50 per feeling in a word. Eval seeds 3000023 to 3046090: strong pride 50, shame 16, sadness 12, guilt 11, stress 8, irritation 3; moderate sadness 39, pride 23, stress 23, irritation 11, shame 3, guilt 1; mild sadness 44, happiness 18, stress 15, irritation 10, pride 6, guilt 5, shame 2. Fresh seeds 4000027 to 4042255: strong pride 50, sadness 18, guilt 17, irritation 9, shame 6; moderate sadness 41, pride 20, stress 19, irritation 12, guilt 4, shame 4; mild sadness 44, happiness 19, stress 16, pride 9, irritation 7, shame 3, guilt 2.",
+        "band_tables": {
+          "about": "The filter's read against the note's word, for the adopted prompt (guide2) and the current prompt beside it, runs 2 and 3 (the 50 trial items and 20 more strong training items). Counts of candidate lines that pass the plain checks; each list is the filter's none, slight, mild, moderate, strong. Every run and prompt: halo/notes/strength-guide/band-tables.md.",
+          "run2_current": {
+            "none": [
+              24,
+              4,
+              2,
+              0,
+              0
+            ],
+            "slight": [
+              9,
+              3,
+              11,
+              5,
+              2
+            ],
+            "mild": [
+              14,
+              2,
+              5,
+              4,
+              1
+            ],
+            "moderate": [
+              4,
+              1,
+              7,
+              10,
+              6
+            ],
+            "strong": [
+              14,
+              8,
+              23,
+              25,
+              16
+            ]
+          },
+          "run2_guide2": {
+            "none": [
+              25,
+              2,
+              3,
+              0,
+              0
+            ],
+            "slight": [
+              5,
+              5,
+              19,
+              1,
+              0
+            ],
+            "mild": [
+              7,
+              4,
+              9,
+              4,
+              0
+            ],
+            "moderate": [
+              6,
+              3,
+              8,
+              5,
+              1
+            ],
+            "strong": [
+              3,
+              4,
+              7,
+              29,
+              35
+            ]
+          },
+          "run3_current": {
+            "none": [
+              24,
+              2,
+              4,
+              0,
+              0
+            ],
+            "slight": [
+              7,
+              1,
+              16,
+              2,
+              1
+            ],
+            "mild": [
+              14,
+              2,
+              9,
+              4,
+              0
+            ],
+            "moderate": [
+              8,
+              1,
+              6,
+              11,
+              2
+            ],
+            "strong": [
+              8,
+              3,
+              23,
+              34,
+              16
+            ]
+          },
+          "run3_guide2": {
+            "none": [
+              25,
+              2,
+              1,
+              0,
+              0
+            ],
+            "slight": [
+              8,
+              4,
+              12,
+              4,
+              0
+            ],
+            "mild": [
+              7,
+              4,
+              12,
+              5,
+              0
+            ],
+            "moderate": [
+              3,
+              1,
+              7,
+              12,
+              2
+            ],
+            "strong": [
+              5,
+              7,
+              7,
+              34,
+              29
+            ]
+          }
+        }
+      },
+      "does_not_change": "The unit's pair rule apart from the word quotas, the feeling cap and the shown-only rule, the feeling rule, the judge model, revision and prompt, the tie width, the pass mark, min_decided, the report_only figures and later_check. Amendments 1 to 4 stand apart from the bank, seeds, note, ask and teacher prompt this one replaces."
+    },
+    {
+      "id": 6,
+      "date": "2026-12-07",
+      "written_before": "Any teacher line of label set 4 was written, any label existed for it, or the judge had read any of its lines. Label set 2 under amendment 5 (page label-pairs-3) was paused on 7 December and never labelled; its lines and its judge grid are retired.",
+      "why": "Justin looked at label-pairs-3 and asked why there were em dashes, said the lines still did not read as people talking, and asked what to answer when neither line shows the feeling (Halo coordinator, msg_aa38a9fa5534). 89 of its 200 lines held an em dash. Counted over first candidates (notes/plain-speech/speech-before.json, sha256 0086d8cf...): em dashes in 58% of label set 2's base lines, 36% of its teacher lines and 47% of 2,211 lines of the stopped full run; lines opening with the listener's name 32%, 36% and 57%; two or more sentences 4%, 38% and 49%.",
+      "rule": {
+        "speech_checks": "entry/datagen/speech.py at 19de672. punctuation_problems: a dash between words (em, en, figure, horizontal bar, minus, two- and three-em, small em, fullwidth hyphen-minus; a hyphen spaced on one or both sides between words; a double hyphen) or a semicolon. addresses_other: a line that calls someone the note names, other than the listener, by name at a sentence's start, after a greeting word or set off by a comma, then a comma or an end mark. The filter's plain checks drop a candidate that fails either (filter_settings.json plain.no_dash_or_semicolon, plain.no_other_addressee); the build refuses a row that fails either; a label line must pass both (speech.line_problems).",
+        "addressee_read": "Halo coordinator, msg_6b0dd5af48f8. The filter model (filter_settings.json at 19de672, sha256 93673bb3..., key addressee) is asked, in a call apart from the strength read, who a line is spoken to: it gets the note without its last block (the ask, which names the listener), the line, and the note's people in alphabetical order, and answers with a name or unclear. A line read as spoken to someone other than the listener is dropped; the listener, unclear and an answer still unreadable after one retry pass. The strength read's wording is unchanged.",
+        "teacher_prompt": "prompts.json write_system at 31264ec (file sha256 3ac91811...; entry/datagen/lines.py writer_prompt_sha over write_system, write_batch and strength_guide: 4858cf101b5c7d0ec9d1d22ac083e366694944354cfff972d4db0adc8dceec36). It is guide 2 (amendment 5) with this paragraph added before the closing rules, and no sample lines: \"Plain speech: the line says one thing, the way a person would say it out loud right then, in words they would use. Write ordinary spoken sentences, with no dashes, no semicolons and no ellipses, and do not join two separate facts from the note into one sentence. Keep to one matter and leave the rest of the note unsaid. People talking face to face seldom say the other person's name: do not open the line with the listener's name, and use it at all only where a person would, such as to plead with them or to call them back. Do not recap the scene: the listener was there or already knows, so the speaker refers to it briefly, the way people do.\"",
+        "teacher_lines": "GLM-5.3 on Baseten as amendment 5, through entry/datagen/lines.py write_lines with the prompt above. Each item's label line is its first candidate that passes the speech checks and is not read as spoken to someone else (pilot/label2.py first_passing; reads in addressee-teacher.jsonl). An item with none is asked again alone once; if it still has none, the set stops and the item is reported. Teacher pairs are not redrawn.",
+        "pairs": "Label set 2's 100 pairs (amendment 5; key.json sha256 122319832c3d0fb0f5d0f52144c8f9f283f6a1f65ef4d76307c566c948851562) and its writers within each word (sources.json sha256 bfcf9b62f65b7a6e89de542aa10023c2cacfa30e3ff0521dd35bb163533b45dc), with the base pairs replaced as below. Built by pilot/label2.py redraw into a new folder.",
+        "base_lines": "The base model's own output, as amendment 3 (label set 2's lines-base.jsonl, sha256 d1f2e397339e746b2b75d6aafbec0cab0de47000c3cdc973b7a8bf7c0fcfd724), because that is what the eval measures; never rewritten. A base pair whose line on either side fails the speech checks or is read as spoken to someone else is dropped and replaced, in seed order, by the next reserve pair with the same high word whose two base lines pass both, skipping a pair whose feeling already holds the set's cap for that word (eval.pairs.feeling_caps at share 0.5 over the set's per-word counts, counted over every kept pair of both writers). How many were dropped, replaced, looked at and skipped is in the set's redraw.json, recorded in its sha256.redraw.txt.",
+        "reserve": "Block 1: ~/.cache/halo-pilot/label4-reserve, make_pair_items.py --n 210 --start-after 9028603 --bank data-3 heldout (sha256 38f1e45d...) --heldout-bank --note v2 --per-word --shown-only --feeling-cap 0.5: 210 pairs, 70 per word, seeds 9028614 to 9055714 (items.jsonl sha256 be06d51ed06d0af9d0f77878a7f19e5ad79fd55632465555962d656cbdf48a37, key.json sha256 f1335dc599b496585b8da7ef888709046aeb11e2b54c433c4ee2381d3cd6d76a). Its base lines by gen_lines.py with amendment 3's settings, on this Mac, and their addressee reads (label2.py addressee). If a word runs out, the next block is drawn by the same command with --start-after the last block's last seed and given as a further --reserve.",
+        "answers": "A fourth answer on the page, \"Neither shows it\" (key 4): neither line shows the feeling asked about. It is recorded as its own value, \"neither\". Wherever the frozen comparison needs three values (decided pairs, min_decided, the top-up trigger, the score, the per-writer scores and report_only) it counts as \"same\". The report gives how many \"about the same\" answers were \"neither\".",
+        "top_up": "As amendment 5 in size and split, but drawn from the seed after sources.json next_draw_after (the last reserve seed), not after the set's own last seed; score_order.py names that seed and refuses a top-up drawn inside the reserve. Its teacher lines and base pairs follow this amendment, with its own reserve block drawn after the top-up. The old top-up (label2-topup, seeds 9023561 to 9028603) is not used: its teacher lines are under the old prompt and all 16 of its base pairs have a dashed base line.",
+        "page": "As amendment 3 with the fourth answer, published as label-pairs-4.",
+        "judge_grid": "As amendment 3, on label set 4's lines (the grid of label set 2 under amendment 5 does not cover them).",
+        "verdict": "Unchanged, with \"neither\" counted as \"same\".",
+        "per_writer": "As amendment 3.",
+        "full_name_openers": "As amendment 4.",
+        "known_limit": "The base pairs shown are those where the base model happened to write no dash and spoke to the listener (it writes an em dash in about 58% of its lines), so they are a selection of its output, not a random draw; the eval's base lines are not filtered. Base replacements come from later seeds and can shift the feeling mix within the cap. The addressee read is a model's reading: on plain3's trial lines it dropped 4 of 188 candidates, all correct, and called 90 unclear. The name check also drops a line where a name set off by commas is the subject (\"Gideon, of all people, repeated ...\").",
+        "trial": "plain-speech-1 (notes/plain-speech/, report.json sha256 f967dd2739e43e10...): the 70 items of strength-guide-3, GLM-5.3, Nebius filter. Guide 2 was read with the speech check off (with it on, 100 of its 210 candidates were dropped unread). Strong reads of 90: guide 2 37, plain1 35, plain2 30, plain3 38, plain4 24, plain5 33, plain6 31. plain3 against guide 2, first candidates: dash or semicolon 0% against 53%, opening with the listener's name 21% against 56%, two or more sentences 11% against 34%, note words repeated 2.5 against 3.3; slight notes read mild 15 against 13; lines naming the stated feeling 12 of 210 against 17. The plain wordings spoke to someone other than the listener in 5 to 9 of 210 candidates (guide 2: 1); plain5 and plain6 did not fix it, so the addressee read and name check handle it.",
+        "band_tables": {
+          "about": "The filter's read against the note's word over candidates that pass the plain checks, columns none, slight, mild, moderate, strong; plain-speech-1.",
+          "guide2_nocheck": {
+            "none": [
+              24,
+              5,
+              1,
+              0,
+              0
+            ],
+            "slight": [
+              7,
+              5,
+              13,
+              5,
+              0
+            ],
+            "mild": [
+              5,
+              7,
+              6,
+              0,
+              1
+            ],
+            "moderate": [
+              3,
+              2,
+              13,
+              9,
+              1
+            ],
+            "strong": [
+              1,
+              3,
+              8,
+              29,
+              37
+            ]
+          },
+          "plain3": {
+            "none": [
+              26,
+              2,
+              2,
+              0,
+              0
+            ],
+            "slight": [
+              8,
+              4,
+              15,
+              3,
+              0
+            ],
+            "mild": [
+              8,
+              2,
+              10,
+              6,
+              1
+            ],
+            "moderate": [
+              3,
+              4,
+              13,
+              6,
+              2
+            ],
+            "strong": [
+              2,
+              3,
+              8,
+              31,
+              38
+            ]
+          },
+          "plain3_with_addressee_read": {
+            "none": [
+              25,
+              3,
+              2,
+              0,
+              0
+            ],
+            "slight": [
+              7,
+              6,
+              11,
+              6,
+              0
+            ],
+            "mild": [
+              9,
+              1,
+              8,
+              6,
+              0
+            ],
+            "moderate": [
+              4,
+              2,
+              13,
+              6,
+              1
+            ],
+            "strong": [
+              2,
+              2,
+              7,
+              28,
+              39
+            ]
+          }
+        },
+        "training_rows": "The full lines for the 5,000 training items are written again with this prompt into a new lines file (the stopped run's lines are set aside), filtered with the speech checks and the addressee read, and built; the build refuses a row with a dash, a semicolon or another person called by name."
+      },
+      "does_not_change": "The unit's pair rule apart from the word quotas, the feeling cap and the shown-only rule, the feeling rule, the judge model, revision and prompt, the tie width, the pass mark, min_decided, the report_only figures and later_check. Amendment 5 stands apart from the teacher prompt, the label line rule, the base pairs, the answers and the top-up this one replaces."
+    },
+    {
+      "id": "6-correction-1",
+      "corrects": 6,
+      "date": "2026-12-07",
+      "written": "After label-pairs-4 went live. Justin may have saved answers on it before this was written.",
+      "why": "Justin asked, through the Halo coordinator (msg_f6ce9e2cd602), for a note box on each pair, for things like \"it sounds more angry than it does sad\". The page gained two optional fields after amendment 6 was written. Amendment 6 stays as written, its written_before included; this correction records what changed after it (msg_f88bd8d801bf).",
+      "rule": {
+        "page_fields": "Two optional fields under the answer buttons of label-pairs-4: a toggle, \"Sounds like a different feeling\", recorded as wrong_feeling true or false, and a short free-text note. Neither is required and neither changes the answer value. The pairs, the storage key and the pair signature are unchanged, so answers saved before the fields existed still load (with wrong_feeling false and an empty note). Both fields go out with each label in Copy and Download answers.",
+        "page_fields_scoring": "Neither field changes what the comparison reads. The judge comparison reads the answer only: decided pairs, min_decided, the top-up trigger, the score, the per-writer scores and report_only are as amendment 6 says. The flag and the notes are read separately, to count lines that show a different feeling from the one asked about. score_order.py reports how many pairs carry the flag (by writer, for label set 2's sources) and how many carry a note, as counts only, naming no pair."
+      },
+      "does_not_change": "Amendment 6's text, its written_before, the pairs, the answers and the comparison."
+    },
+    {
+      "id": 7,
+      "date": "2026-12-08",
+      "written_before": "Any line of label set 5 was drawn or written, any judge other than the frozen one (google/gemma-4-12B-it at 43c9d014 with eval/judge_prompt.json) or any prompt other than the frozen one had read any line, and any gentler training variant existed. The scoring step's eval (8 December) had already run with the frozen judge, and its judge check had failed: 48 of 63 (0.762) on label set 4 against the pass mark of 0.8.",
+      "why": "The team lead chose on 8 December (Halo coordinator) to reopen the judge: try a stronger judge or a better prompt on data that is not the held-out eval, and label 100 fresh pairs that do not reuse label set 4, read like people talking, and whose pairs are checked before they reach him.",
+      "rule": {
+        "candidates": {
+          "J0": "google/gemma-4-12B-it at 43c9d014b231474fa7212dbb48a762566c2b255d, eval/judge_prompt.json (the frozen judge)",
+          "J1": "google/gemma-4-31B-it (the same family, larger; its Hub id is checked and its revision pinned and recorded at the first download), eval/judge_prompt.json",
+          "J2": "google/gemma-4-12B-it at 43c9d014, prompt v2 (below)",
+          "J3": "google/gemma-4-31B-it as in J1, prompt v2"
+        },
+        "prompt_v2": {
+          "system": "You hear one line that a game character says out loud, and the name of one feeling. You answer with exactly one word for how strongly the speaker's voice in this line carries that feeling. The five words are: none, slight, mild, moderate, strong.\nnone: nothing in the line carries this feeling.\nslight: a trace, in one word or in the tone, that a listener could easily miss.\nmild: a listener would notice it, but the speaker keeps it in check.\nmoderate: the feeling is plain in what the speaker says and how; most of the line carries it.\nstrong: the feeling takes over the line; the speaker can barely hold it back, or does not try.\nListen for what a listener hears: the choice of words, intensity words, repetition, short or broken sentences, exclamations, insults, pleading, apology, boasting. A calm line that reports something bad shows little of the feeling. Judge only how this line is said, not what may have happened to the speaker. Answer with the one word only.",
+          "user": "unchanged from eval/judge_prompt.json",
+          "retry_reminder": "unchanged",
+          "feeling_names": "unchanged",
+          "answers": "unchanged"
+        },
+        "how_read": "Each candidate reads every line of label set 4 through eval/judge.py's transformers path on one H100 on Modal, with the strength read as it is now (the expected word from the five words' log-probabilities) and the tie width unchanged. No held-out eval or fresh item is read by any candidate.",
+        "selection_data": "Label set 4 and the team lead's answers to it (100 pairs, 63 decided), scored as pilot/score_order.py scores them (a tie counts half).",
+        "selection_rule": "The candidate with the highest score on label set 4 is chosen, but a candidate other than J0 replaces J0 only if its score is at least 3 above J0's (48), that is 51 or more of 63, the old pass mark. Among candidates within that rule, ties go to the 12B model (cheaper, and within the eval's time on one GPU), then to the frozen prompt. If no candidate clears it, J0 stays.",
+        "fit": "The chosen judge must score one eval run within the eval's 2 hours on one H100, with its peak memory measured and recorded as judge_memory; a 31B judge that does not fit is passed over for the next candidate in rank order.",
+        "what_set4_score_means": "The chosen judge's score on label set 4 is a selection figure, read after choosing among four; it is not a validation. The writeup reports it as such.",
+        "validation": "Label set 5, labelled by the team lead, is the judge check of the chosen judge: the pass mark 0.8, min_decided and the per-writer flags of amendment 3 unchanged. Set 5's answers are read only after the judge is chosen.",
+        "label_set_5": {
+          "draw": "pilot/make_pair_items.py with label set 4's settings (amendment 6): --heldout-bank on data-3's held-out bank, --note v2 --per-word --shown-only --feeling-cap 0.5, 100 pairs, from seeds after 9055714 (label set 4's next_draw_after), so no seed, item or line repeats label set 4; reserve blocks drawn after it as amendment 6 does.",
+          "writers": "Split 60 teacher, 40 base within each high word (amendment 5). Teacher lines: the writer's plain-speech prompt (plain3), first candidate passing the speech checks and the addressee read (amendment 6). Base lines: gen_lines.py with the protocol's settings; a base pair failing a check is redrawn from the reserve (amendment 6).",
+          "new": "A pair whose two lines are the same after trimming and case is also redrawn from the reserve, as it cannot be ordered (label set 4 had 11 such pairs).",
+          "checked_before_the_page": "A check run over the finished set, recorded beside it: every pair's asked feeling has a higher word in its high copy than in its low copy; every line passes the speech checks (dash, semicolon, ellipsis, calling someone else by name, a stated feeling word); no two lines of a pair are the same; no pair seed, item id or line text occurs in label set 4; 60 teacher and 40 base pairs. The page goes up only when it passes."
+        }
+      },
+      "does_not_change": "The pass mark, min_decided, the tie width, the per-writer flags, the pair rule of the eval and its items, the frozen eval settings of the scoring step's run, and the reading of label set 4's answers. The held-out eval is not read again until the final model and the final judge are fixed (coordinator, 8 December)."
+    },
+    {
+      "id": "7-correction-1",
+      "date": "2026-12-08",
+      "written_before": "Any line of label set 5 was read by a person or a judge. Its teacher lines and its base lines were being written; none had been looked at.",
+      "why": "Amendment 7's check before the page requires that no line names a feeling its note states, but amendment 6's pick and redraw rules (which amendment 7 reuses) apply only line_problems. As written, a set could be drawn that its own check then refuses.",
+      "rule": "For label set 5, the label tool (pilot/label2.py --amendment 7) applies one line rule everywhere amendment 6 applies line_problems: line_problems plus entry/datagen/speech.py stated_feeling_words with filter_settings.json feeling_nouns. The teacher takes each item's first candidate that passes it and the addressee read, and asks an item again alone once when none does, as amendment 6 sets. A base pair is redrawn from the reserve when either line fails it or when its two lines are the same after trimming and case (amendment 7's 'new'). The check before the page is unchanged.",
+      "does_not_change": "Amendment 7's candidates, selection data and rule, the draw, the writer split and the check before the page; label set 4 and its tools' default behaviour."
+    },
+    {
+      "id": 8,
+      "date": "2026-12-08",
+      "written_before": "Label set 5's page was published or any answer to it existed. Set 4's answers and the four candidates' set-4 scores were known (J0 48 of 63, a FAIL); amendment 7 kept J0.",
+      "why": "Set 5 tests the current judge J0 against fresh labels after J0 failed on set 4 (Halo coordinator, 8 December). A pass on set 5 alone would be a second try that hides the first, so the verdict reads both sets.",
+      "rule": {
+        "judge": "J0: google/gemma-4-12B-it at 43c9d014 with eval/judge_prompt.json, its grid on set 5 written on the eval's runtime (transformers on CUDA, amendment 1) after the answers are in, by the same command as set 4's.",
+        "per_set": "Each set is scored as score_order.py scores label set 2 (sources.json per writer, tie width 0.10, a tie counts half, neither counts as same).",
+        "verdict": "J0 passes the judge check if, over the decided pairs of sets 4 and 5 pooled, its score is at least 0.80 of the pooled decided count, with at least 40 decided in each set. Set 4 contributes 48 of 63 as already scored.",
+        "flags": "Each writer (teacher, base) is flagged if its pooled share is under 0.80, as amendment 3 does per set.",
+        "report": "The writeup reports set 4, set 5 and the pooled figure side by side, with the verdict on the pooled figure; never set 5 alone.",
+        "if_fewer_than_40": "If set 5 has fewer than 40 decided pairs, there is no verdict and no top-up: the seeds for further draws are used up (reserve block 2 took the last 75 pairs the pilot seeds allow).",
+        "no_rereads": "Set 5's answers are read once, by this rule; no answer, pair or line is changed after reading."
+      },
+      "does_not_change": "Amendment 7's judge choice (J0), the pass mark, the tie width, the pair rule of the eval, and set 4's answers and score."
+    },
+    {
+      "id": "7-correction-2",
+      "date": "2026-12-08",
+      "written_before": "Label set 5's page was published or any answer to it existed.",
+      "why": "The check before the page failed on one base line, pair-9086115-lo, 'The path stayed clear after a short pause.', the same text as set 4's base line pair-9032730-hi (a different scene). The redraw rule did not look at set 4's lines, so the check refused a set the redraw allowed.",
+      "rule": "Under --amendment 7 the redraw also replaces a base pair either of whose lines has the same text (trimmed, case ignored) as any line of label set 4 (label2.py redraw --avoid-lines DIR). The set is redrawn from label set 5's draw and both reserve blocks with that rule; everything else as amendment 7 and 7-correction-1.",
+      "does_not_change": "The check before the page, amendment 8's pass rule, and the teacher's lines."
+    }
+  ]
+}

@@ -1,0 +1,28 @@
+{
+ "about": "Gentler versions of the data4 recipe, and the rule that keeps or drops each one, written and committed before any variant is trained (Halo coordinator, 8 December: Justin picked the four improvements). The held-out eval is not read for this choice; it runs once more at the end, on the final model with the final judge.",
+ "incumbent": "data4-sft-det-1 (entry/train/sft_feeling_lines_lora.yaml on data-4: LoRA r 64, alpha 128, learning rate 1e-4, 2 epochs, 124 steps, full_determinism, seed 42)",
+ "variants": {
+  "V1-rank16": "the incumbent's recipe with lora_r 16 and lora_alpha 32 (the same alpha-to-rank ratio, a quarter of the rank); nothing else changed",
+  "V2-lr5e-5": "the incumbent's recipe with learning_rate 5e-5; nothing else changed",
+  "V3-human10": "the incumbent's recipe on data-4 plus human-written instruction rows making up 10% of the training rows: OpenAssistant/oasst1 at fdf72ae0827c1cda404aff25b6603abec9e3399b (apache-2.0 on its dataset card), English, the top-ranked assistant reply to a first prompter message only (two-turn rows), messages flagged synthetic or deleted left out, rows over 512 tokens left out, drawn with a fixed seed (42). No OpenAI output is chosen on purpose and no text written by Claude is used; the card calls the corpus human-generated, and whether a volunteer pasted model text cannot be checked, which the writeup states."
+ },
+ "same_for_all": "Each variant runs once, deterministic (full_determinism, seed 42), on the same Modal H100 setup as the incumbent; warmup_steps is 5% of its own steps.",
+ "dev_score": "S_m on the same 600 dev items (300 pairs, training bank, eval/dev_items.py), 3 samples each, scored by the judge chosen under amendment 7 of the order protocol with the eval's order rule. If that judge is not J0, the incumbent's existing dev lines are scored again by it, so every model is read by the same judge.",
+ "spread": "spread = the larger of the incumbent's and the variant's per-sample ranges (max_s S_m,s - min_s S_m,s), as in dev-strength-rule.json.",
+ "general_drop": "G_m = the mean over the four tasks (ifeval, gsm8k, mmlu_pro, bfcl) and three runs (seeds 0, 1, 2) of base minus model, each run scoring its own base as before (data4-sft-det-1-checks.json). The incumbent's G is taken from its existing record.",
+ "keep": "A variant is kept if both hold: (1) S_variant >= S_incumbent - spread; (2) G_variant < G_incumbent and no task in any run shows a clear drop (the 95% interval of the difference wholly below zero).",
+ "choose": "Among the kept variants, the one with the smallest G replaces the incumbent; ties go to the higher S. If no variant is kept, data4-sft-det-1 stays the candidate.",
+ "budget": "Up to $25 of Modal for training, dev lines and general checks of all variants together; a variant whose run would pass it is not started.",
+ "report": "Every figure is reported with the judge's validation status from label set 5; the writeup says the model choice was reopened after the first eval, and why.",
+ "amendments": [
+  {
+   "id": 1,
+   "date": "2026-12-08",
+   "written_before": "Any variant was trained or any V3 row was built.",
+   "why": "Halo coordinator, 8 December: oasst1 was written in 2023 by volunteers and no one can fully check that no row holds ChatGPT text, which would break the team lead's rule that no OpenAI output touches training rows. The human rows must predate ChatGPT (30 November 2022) and carry a licence that allows the use.",
+   "V3-human10": "Replaces oasst1 with Super-NaturalInstructions (allenai/natural-instructions, Apache-2.0 repository) at commit e0fd31052b21acea5bd95fb00253e1ee1f5d8259 (28 October 2022). Rows: a task's human-written Definition and an instance's input as the user turn, the instance's first output as the assistant turn; English input, output and instruction only. Only tasks whose Source is one of these human-authored datasets, all published before GPT-3's API opened in June 2020 and written by crowdworkers or experts without model output: quoref, squad, drop, cosmosqa, commonsenseqa, social_i_qa, mctaco, ropes, winogrande, qasc, multirc, boolq, openbookqa. Excluded by name because their data or distractors came from a language model: swag, hellaswag, wanli, and any task whose Source is not on the list. A task is used only if its Instance License is CC BY 4.0, CC BY-SA 4.0, CC BY-SA 3.0, MIT, Apache 2.0 or CC0 (checked at build; others are left out and counted). Rows over 512 tokens are left out; 10% of the training rows, drawn with seed 42, at most 40 rows from any one task. None of these sources is a task of the general check (ifeval, gsm8k, mmlu_pro, bfcl).",
+   "if_not_enough": "If fewer rows than 10% of the training set pass, V3 is dropped and the report says why.",
+   "does_not_change": "V1, V2, the dev score, the spread, the general-check drop, the keep and choose rules, and the budget."
+  }
+ ]
+}
